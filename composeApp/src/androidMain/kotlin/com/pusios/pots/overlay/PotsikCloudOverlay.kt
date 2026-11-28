@@ -66,7 +66,6 @@ import com.pusios.pots.ui.potsik.PotsikScreenMode
 import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
 import com.pusios.pots.ui.potsik.PotsikShot
-import com.pusios.pots.ui.potsik.PotsikShotUi
 import com.pusios.pots.ui.potsik.isScreenTrouble
 import com.pusios.pots.ui.potsik.potsikCloudInputTop
 import com.pusios.pots.ui.potsik.potsikCloudInputsEnabled
@@ -203,9 +202,6 @@ internal class PotsikCloudOverlay(
      * double tap asks for consent again.
      */
     private val screenMode = PotsikScreenMode(AndroidScreenProjector(context))
-
-    /** The frame on the pill, already decoded for Compose. */
-    private val screenShot = mutableStateOf<PotsikShotUi?>(null)
 
     /**
      * The text of the screen taken at the assist invocation, while it is still
@@ -405,7 +401,6 @@ internal class PotsikCloudOverlay(
         // session that lands after this point has nobody to hand a frame to.
         PotsikScreenProjection.listener = null
         screenMode.exit()
-        screenShot.value = null
         // A frame nobody asked about yet goes with the window: the next cloud is
         // a new moment of the screen.
         question.dropShot()
@@ -720,14 +715,11 @@ internal class PotsikCloudOverlay(
      * «Текст»: the field opens in the cloud itself, not in the app.
      *
      * The window keeps its place over his head (raised into the top half, where
-     * the keyboard cannot reach it) and takes input focus for the phase. A frame
-     * the screen mode is holding is *not* this tap's casualty: it stays attached,
-     * and the field previews it — that is the whole point of «после снимка можно
-     * напечатать».
+     * the keyboard cannot reach it) and takes input focus for the phase.
      */
     fun onText() {
         if (!potsikCloudInputsEnabled(state.phase)) return
-        setState(question.textInputState())
+        setState(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
     }
 
     /** [Отправить] on the field: the same asker the voice loop uses, so the answer lands on the same pill. */
@@ -763,6 +755,11 @@ internal class PotsikCloudOverlay(
                     // the picture stay where they are, and the pill says why.
                     PotsikCloudQuestion.Outcome.ScreenFailed ->
                         setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenCaptureFailed))
+
+                    // Unreachable from [PotsikCloudQuestion.ask]: it is only
+                    // reported by the shot path, which names the frame it asked
+                    // about. Listed so the `when` stays exhaustive.
+                    PotsikCloudQuestion.Outcome.FrameLost -> Unit
 
                     PotsikCloudQuestion.Outcome.Nothing -> Unit
                 }
@@ -802,6 +799,10 @@ internal class PotsikCloudOverlay(
                         )
                     }
 
+                    // Unreachable from [PotsikCloudQuestion.ask], which never
+                    // names a frame; listed so the `when` stays exhaustive.
+                    PotsikCloudQuestion.Outcome.FrameLost -> Unit
+
                     PotsikCloudQuestion.Outcome.Nothing -> Unit
                 }
             } finally {
@@ -810,9 +811,8 @@ internal class PotsikCloudOverlay(
         }
     }
 
-    /** The frame has gone out with a question: the thumbnail and the mode's own copy go with it, the session stays. */
+    /** The frame has gone out with a question: the mode's own copy goes with it, the session stays. */
     private fun releaseShot() {
-        screenShot.value = null
         screenMode.clearShot()
     }
 
@@ -868,35 +868,6 @@ internal class PotsikCloudOverlay(
                 PotsikScreenStep.Captured -> showScreen(announce = true)
             }
         }
-    }
-
-    /**
-     * [×]: the frame goes, the session stays — the next tap takes another one.
-     *
-     * On the field's preview the [×] means the picture only: the draft and the
-     * field stay, because dropping a shot is not closing the question.
-     */
-    fun onRemoveShot() {
-        screenMode.clearShot()
-        question.dropShot()
-        screenShot.value = null
-        if (state.phase == PotsikCloudPhase.TextInput) {
-            setState(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
-        } else {
-            showScreen()
-        }
-    }
-
-    /**
-     * The question about the frame, in the cloud's own field.
-     *
-     * The frame stays in hand and the cloud stays open: no activity, no closed
-     * capsule. The field that opens is the one Flow 2 already has, with the
-     * thumbnail above it — the owner's «написать или сказать про этот снимок,
-     * не переключаясь в приложение» is exactly this phase.
-     */
-    private fun openQuestionAboutShot() {
-        setState(question.textInputState())
     }
 
     /**
@@ -964,10 +935,7 @@ internal class PotsikCloudOverlay(
 
             // Back to the menu: the session is the mode's own business and
             // survives a removed frame.
-            PotsikScreenPhase.Off -> {
-                screenShot.value = null
-                setState(PotsikCloudState())
-            }
+            PotsikScreenPhase.Off -> setState(PotsikCloudState())
         }
     }
 
@@ -989,32 +957,40 @@ internal class PotsikCloudOverlay(
         scope.launch {
             awaitConversation()
             val caption = potsikScreenshotCaption(repository?.chatHistory?.value.orEmpty())
-            when (question.ask(caption, ::questionWithScreen)) {
+            when (question.askAboutShot(shot, caption, ::questionWithScreen)) {
                 is PotsikCloudQuestion.Outcome.Sent -> releaseShot()
 
-                // The frame was taken but never became an attachment: nothing
-                // was sent bare, the picture is still in hand, and the pill
-                // says which of the two failures this is.
+                // The frame was taken but never became an attachment: the PNG
+                // could not be written. Nothing was sent bare, the frame is back
+                // in hand, and the pill says why.
                 PotsikCloudQuestion.Outcome.ScreenFailed -> setState(
                     PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ShotNotSaved),
                 )
 
-                // Unreachable in practice — the caption is a resource string,
-                // and the phase keeps a second question out while one is being
-                // prepared — but a question dropped in silence is the one
-                // outcome the spec forbids, so it is reported.
-                PotsikCloudQuestion.Outcome.Nothing -> setState(
-                    PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenCaptureFailed),
-                )
+                // The frame is not in hand any more, and this question is not
+                // the reason: the cloud was closed (its `dropShot` threw the
+                // frame away) or a newer capture took its place while the
+                // conversation was being restored. Nothing is sent — a caption
+                // about a picture nobody can see is the one message the spec
+                // forbids — and the pill is left alone, because in both cases
+                // something else already owns it: a closed window, or the newer
+                // capture's own «Снимаю экран…» and its own question.
+                PotsikCloudQuestion.Outcome.FrameLost -> Unit
+
+                // Unreachable: the caption is a resource string, so it is never
+                // blank. Listed so the `when` stays exhaustive; a frame that
+                // nobody asked about does not stay attached to the next question.
+                PotsikCloudQuestion.Outcome.Nothing -> {
+                    releaseShot()
+                    setState(PotsikCloudState())
+                }
             }
         }
     }
 
-    /** A tap on the pill: the barge-in while he is talking, the question on a shot, a fresh attempt otherwise. */
+    /** A tap on the pill: the barge-in while he is talking, a fresh attempt otherwise. */
     fun onPillTap() {
         when (state.phase) {
-            PotsikCloudPhase.Shot -> openQuestionAboutShot()
-
             PotsikCloudPhase.Speaking, PotsikCloudPhase.Listening ->
                 // The voice loop's barge-in — but a reply to a typed question
                 // has no loop behind it, and [Стоп] must still dismiss it.
@@ -1094,7 +1070,6 @@ internal class PotsikCloudOverlay(
                 PotsikCloudCapsule(
                     state = state,
                     voiceAvailable = voiceAvailable,
-                    shot = screenShot.value,
                     draft = draft,
                     onDraftChange = PotsikCloudDraft::set,
                     onSendText = tapped(::onSendText),
@@ -1105,7 +1080,6 @@ internal class PotsikCloudOverlay(
                     onPillTap = tapped(::onPillTap),
                     onCancel = tapped(::onCancel),
                     onRetry = tapped(::onRetry),
-                    onRemoveShot = tapped(::onRemoveShot),
                     onOpenSettings = tapped(::onOpenSettings),
                     modifier = Modifier.graphicsLayer {
                         alpha = appear.value

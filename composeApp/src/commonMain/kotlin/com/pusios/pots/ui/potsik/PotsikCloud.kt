@@ -85,9 +85,6 @@ enum class PotsikCloudPhase {
      * the same request.
      */
     Capturing,
-
-    /** A frame of the screen is in hand and is waiting for its question. */
-    Shot,
 }
 
 /** Why the pill went into [PotsikCloudPhase.Error]. */
@@ -181,11 +178,6 @@ data class PotsikCloudState(
      * nobody can see is a context nobody agreed to.
      */
     val assistContext: Boolean = false,
-    /**
-     * True while a frame of the screen rides with the question in the field:
-     * the field draws its preview, and the window grows by that row.
-     */
-    val shotAttached: Boolean = false,
 )
 
 /** The voice button is dead without a recognizer — and says so, rather than failing at the tap. */
@@ -207,9 +199,8 @@ fun potsikCloudSendEnabled(text: String): Boolean = text.isNotBlank()
  *   user is waiting for. A capture that `PotsikCloudAsker.ask` cancels silently
  *   is worse than a dead button: it ends the answer nobody asked to end.
  * - [PotsikCloudPhase.AwaitingConsent] is the modal system dialog's moment —
- *   there is nothing to tap behind it — [PotsikCloudPhase.Capturing] is a frame
- *   already on its way, and [PotsikCloudPhase.Shot] is a frame already in hand,
- *   waiting for the question it was taken for.
+ *   there is nothing to tap behind it — and [PotsikCloudPhase.Capturing] is a
+ *   frame already on its way.
  * - [PotsikCloudPhase.Menu] and [PotsikCloudPhase.TextInput] are the two
  *   surfaces that exist to take input, and [PotsikCloudPhase.Error] stays open
  *   on purpose: its [Повторить] is a new turn of the same flow.
@@ -225,7 +216,6 @@ fun potsikCloudInputsEnabled(phase: PotsikCloudPhase): Boolean = when (phase) {
     PotsikCloudPhase.Speaking,
     PotsikCloudPhase.AwaitingConsent,
     PotsikCloudPhase.Capturing,
-    PotsikCloudPhase.Shot,
     -> false
 }
 
@@ -256,7 +246,6 @@ fun potsikPetLook(cloud: PotsikCloudPhase?): PotsikPetLook = when (cloud) {
     // A capture in flight is a wait of the same kind — the frame is being taken
     // off the screen, and the character has nothing to add to it.
     PotsikCloudPhase.Capturing,
-    PotsikCloudPhase.Shot,
     -> PotsikPetLook(PotsikPhase.IDLE, null, leaning = false)
 
     PotsikCloudPhase.Listening -> PotsikPetLook(PotsikPhase.IDLE, null, leaning = true)
@@ -412,9 +401,9 @@ fun potsikCloudWindowSize(state: PotsikCloudState, voiceAvailable: Boolean = tru
  * True when the cloud carries the line about the screen text taken at the
  * assist invocation.
  *
- * Only the phases that draw the capsule plus a line above it: the text field
- * and the shot pill are windows of their own size, and the consent phase is the
- * system dialog's moment, not the context's.
+ * Only the phases that draw the capsule plus a line above it: the text field is
+ * a window of its own size, and the consent phase is the system dialog's
+ * moment, not the context's.
  */
 fun potsikCloudShowsAssistNote(state: PotsikCloudState): Boolean = state.assistContext && state.phase in ASSIST_NOTE_PHASES
 
@@ -445,33 +434,21 @@ private fun baseCloudSize(state: PotsikCloudState, voiceAvailable: Boolean): Pot
     PotsikCloudPhase.Capturing,
     -> PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
 
-    // The shot pill holds a 64 dp thumbnail, so it is taller and wider than a
-    // pill of text: the caption «Скриншот 1080×2400» has to fit beside it.
-    PotsikCloudPhase.Shot -> PotsikCloudSize(POTSIK_CLOUD_SHOT_WIDTH_DP, POTSIK_CLOUD_SHOT_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
-
     // The field of Flow 2: wider than the menu (a sentence has to be readable
     // while it is typed) and taller, because an OutlinedTextField needs 56 dp of
-    // its own inside the capsule's padding. A frame riding with the question
-    // gets a row of its own above the field, so the window grows by it — the
-    // capsule's bounds are the content's bounds, or the preview is clipped.
-    PotsikCloudPhase.TextInput -> PotsikCloudSize(
-        POTSIK_CLOUD_INPUT_WIDTH_DP,
-        POTSIK_CLOUD_INPUT_HEIGHT_DP + if (state.shotAttached) POTSIK_CLOUD_INPUT_SHOT_ROW_DP else 0f,
-    )
+    // its own inside the capsule's padding.
+    PotsikCloudPhase.TextInput -> PotsikCloudSize(POTSIK_CLOUD_INPUT_WIDTH_DP, POTSIK_CLOUD_INPUT_HEIGHT_DP)
 }
 
 /**
- * The text field's width: the shot pill's 288 dp plus the microphone, so a
- * typed question stays readable and the field keeps three 40/48 dp buttons
- * beside it — [×], the microphone and [Отправить].
+ * The text field's width: 320 dp, so a typed question stays readable and the
+ * field keeps three 40/48 dp buttons beside it — [×], the microphone and
+ * [Отправить].
  */
 const val POTSIK_CLOUD_INPUT_WIDTH_DP = 320f
 
 /** The text field's window: a 56 dp field in an 8 dp padding, plus the tail. */
 const val POTSIK_CLOUD_INPUT_HEIGHT_DP = 80f
-
-/** The row the attached frame's preview takes above the field: a 40 dp thumbnail and its 4 dp gap. */
-const val POTSIK_CLOUD_INPUT_SHOT_ROW_DP = 44f
 
 /**
  * How much of the screen's height the keyboard is assumed to take.
@@ -501,15 +478,6 @@ const val POTSIK_CLOUD_PILL_WIDTH_DP = 240f
 
 /** The pill's height: one 48 dp row, the same as the capsule's. */
 const val POTSIK_CLOUD_PILL_HEIGHT_DP = 48f
-
-/** The shot pill's height: a 64 dp thumbnail in an 8 dp padding. */
-const val POTSIK_CLOUD_SHOT_HEIGHT_DP = 80f
-
-/** The shot pill's width: the thumbnail, its gap, and a caption that fits beside them. */
-const val POTSIK_CLOUD_SHOT_WIDTH_DP = 288f
-
-/** The thumbnail's side, both on the pill and in the question panel. */
-const val POTSIK_CLOUD_THUMBNAIL_DP = 64f
 
 /** The thumbnail's corner radius, from the Pots canon. */
 const val POTSIK_CLOUD_THUMBNAIL_RADIUS_DP = 12f

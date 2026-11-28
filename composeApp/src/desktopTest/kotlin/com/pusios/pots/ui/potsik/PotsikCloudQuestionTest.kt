@@ -70,6 +70,60 @@ class PotsikCloudQuestionTest {
     }
 
     @Test
+    fun `the question about a shot goes out with the frame it was started for`() = runTest {
+        val repository = FakeDataRepository()
+        val question = question(repository, testScheduler)
+        question.attach(shot)
+
+        val outcome = question.askAboutShot(shot, "что тут на экране")
+
+        assertIs<PotsikCloudQuestion.Outcome.Sent>(outcome)
+        advanceUntilIdle()
+        val call = repository.askCalls.single()
+        assertEquals("что тут на экране", call.first)
+        assertEquals(1, call.second.size, "the frame is the reason the question was asked")
+    }
+
+    @Test
+    fun `a frame dropped while the question waits is not sent as a bare caption`() = runTest {
+        // The cloud restores the conversation between the capture and the
+        // question, and a tap outside the pill closes it in that window —
+        // `close()` drops the frame there. The caption must not land in the chat
+        // alone: a message about a picture nobody can see is the one thing the
+        // spec forbids, and it would be a paid request as well.
+        val repository = FakeDataRepository()
+        val question = question(repository, testScheduler)
+        question.attach(shot)
+
+        question.dropShot()
+        val outcome = question.askAboutShot(shot, "что тут на экране")
+
+        assertIs<PotsikCloudQuestion.Outcome.FrameLost>(outcome)
+        advanceUntilIdle()
+        assertTrue(repository.askCalls.isEmpty(), "no caption without the picture it was asked about")
+    }
+
+    @Test
+    fun `a newer frame is not spent by the question about the older one`() = runTest {
+        // The same window, the other way round: a second capture lands while the
+        // first question is still restoring the conversation. The older question
+        // must not take the newer picture — it is a picture of the screen as it
+        // was a moment ago, and the newer question owns it.
+        val repository = FakeDataRepository()
+        val fresh = PotsikShot(width = 8, height = 5, png = byteArrayOf(4, 5, 6))
+        val question = question(repository, testScheduler)
+        question.attach(shot)
+        question.attach(fresh)
+
+        val outcome = question.askAboutShot(shot, "что тут на экране")
+
+        assertIs<PotsikCloudQuestion.Outcome.FrameLost>(outcome)
+        advanceUntilIdle()
+        assertTrue(repository.askCalls.isEmpty())
+        assertSame(fresh, question.shot.value, "the newer frame is still in hand")
+    }
+
+    @Test
     fun `a shot rides with the spoken question too`() = runTest {
         // The voice loop submits through this same call; the transcript is what
         // the recognizer returned, and the frame is whatever is in hand.
