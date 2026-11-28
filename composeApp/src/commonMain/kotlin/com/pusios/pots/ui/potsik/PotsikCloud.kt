@@ -318,6 +318,70 @@ fun potsikCloudPlacement(
     return clampCloud(aboveX, aboveY, cloudWidthPx, cloudHeightPx, screenWidth, screenHeight, margin, PotsikCloudSide.Above)
 }
 
+/** Which way the voice bubble's tail points: down at his head, or up at him from below. */
+enum class PotsikVoiceTail { Down, Up }
+
+/** Where the voice bubble goes, and which way its tail points. */
+data class PotsikVoicePlacement(val x: Int, val y: Int, val tail: PotsikVoiceTail)
+
+/**
+ * Where the voice bubble goes: over his head, or under his feet when the head is
+ * too close to the top edge for a 288×96 dp plate.
+ *
+ * The pill's own rules ([potsikCloudPlacement]) do not carry over, and the
+ * difference is arithmetic, not taste: a bubble that does not fit above falls
+ * back to «beside him», and 288 dp never fit beside a character on a phone — the
+ * side branch always ends in «above, clamped», which for a 104 dp window at the
+ * top edge means covering his head by 16 dp. So the bubble has its own order:
+ *
+ * 1. above — centred on his head, [POTSIK_CLOUD_GAP_ABOVE_HEAD_DP] above it;
+ * 2. not enough room above → below him, its tail pointing up: the plate covers
+ *    his body, but not his head, and he draws no speech bubble of his own while
+ *    the cloud is open;
+ * 3. not enough room below either (a tiny screen, a pinched-up character) →
+ *    above with the same clamp the pill uses, which is the honest last resort.
+ *
+ * There is no side branch on purpose: at 288 dp wide it can never fit.
+ *
+ * All arguments are pixels; [density] only turns the dp margins into them.
+ */
+fun potsikVoiceBubblePlacement(
+    petX: Int,
+    petY: Int,
+    petWidth: Int,
+    petHeight: Int,
+    characterPx: Int,
+    screenWidth: Int,
+    screenHeight: Int,
+    density: Float,
+    bubbleWidthPx: Int,
+    bubbleHeightPx: Int,
+): PotsikVoicePlacement {
+    val margin = (POTSIK_CLOUD_EDGE_MARGIN_DP * density).roundToInt()
+    val gap = (POTSIK_CLOUD_GAP_ABOVE_HEAD_DP * density).roundToInt()
+    // His head is the top of the character inside the window: the band above it
+    // belongs to his speech bubble, which is not drawn while the cloud is open.
+    val headTop = petY + (petHeight - characterPx)
+    val centredX = petX + petWidth / 2 - bubbleWidthPx / 2
+    fun clamped(y: Int, tail: PotsikVoiceTail): PotsikVoicePlacement {
+        val inner = clampWindowOffset(
+            x = centredX - margin,
+            y = y - margin,
+            windowWidth = bubbleWidthPx,
+            windowHeight = bubbleHeightPx,
+            screenWidth = (screenWidth - 2 * margin).coerceAtLeast(1),
+            screenHeight = (screenHeight - 2 * margin).coerceAtLeast(1),
+        )
+        return PotsikVoicePlacement(inner.x + margin, inner.y + margin, tail)
+    }
+    val aboveY = headTop - gap - bubbleHeightPx
+    if (aboveY >= margin) return clamped(aboveY, PotsikVoiceTail.Down)
+    // Below the whole window: his feet, plus the band his own bubble would use.
+    val belowY = petY + petHeight + gap
+    if (belowY + bubbleHeightPx <= screenHeight - margin) return clamped(belowY, PotsikVoiceTail.Up)
+    return clamped(aboveY, PotsikVoiceTail.Down)
+}
+
 /**
  * Keeps the capsule on the screen with [margin] of room at every edge.
  *
@@ -403,7 +467,15 @@ private fun baseCloudSize(state: PotsikCloudState, voiceAvailable: Boolean): Pot
             PotsikCloudSize(POTSIK_CLOUD_WIDTH_DP, POTSIK_CLOUD_WINDOW_HEIGHT_DP + POTSIK_CLOUD_NOTICE_HEIGHT_DP)
         }
 
-    PotsikCloudPhase.Listening,
+    // The voice bubble: the wave, the LED clock, the live text and four 48 dp
+    // actions in two rows. It is a window of its own size — the pill's 240 dp
+    // would clip the fourth action, and the bubble is the only phase whose
+    // window must hold all four.
+    PotsikCloudPhase.Listening -> PotsikCloudSize(
+        POTSIK_CLOUD_VOICE_WIDTH_DP,
+        POTSIK_CLOUD_VOICE_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
+    )
+
     PotsikCloudPhase.Thinking,
     PotsikCloudPhase.Speaking,
     PotsikCloudPhase.Error,
@@ -463,6 +535,25 @@ fun potsikCloudInputTop(y: Int, windowHeightPx: Int, screenHeightPx: Int): Int {
 
 /** The pill's fixed width: wide enough for two lines of an answer, not the whole screen. */
 const val POTSIK_CLOUD_PILL_WIDTH_DP = 240f
+
+/**
+ * The voice bubble's width.
+ *
+ * The bubble has two rows — the wave with the LED clock, then the live text with
+ * four 48 dp actions — because the four actions do not fit beside the wave: 78
+ * (wave) + 8 + 48…60 (clock) + 204 (four actions and their gaps) is 346 dp. The
+ * width is the widest row: four 48 dp actions, three 4 dp gaps and the plate's
+ * 8 dp padding on both sides = 272, and the live text beside them needs room, so
+ * 288. On a 320 dp screen that is 288 + 2×8 of margin = 304 — it still fits.
+ */
+const val POTSIK_CLOUD_VOICE_WIDTH_DP = 288f
+
+/**
+ * The voice bubble's plate height: an 8 dp padding, a 28 dp wave row, a 4 dp gap
+ * and a 48 dp action row = 96 dp. The window adds the tail
+ * ([POTSIK_CLOUD_TAIL_HEIGHT_DP]) to that.
+ */
+const val POTSIK_CLOUD_VOICE_HEIGHT_DP = 96f
 
 /** The pill's height: one 48 dp row, the same as the capsule's. */
 const val POTSIK_CLOUD_PILL_HEIGHT_DP = 48f

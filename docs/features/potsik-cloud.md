@@ -102,7 +102,7 @@ asynchronous, so reusing one instance made the second «Голос» of a sessio
 
 | State | Pill | Character |
 |---|---|---|
-| `Listening` | pulse + three bars + «Слушаю…» | `IDLE_BREATHE` with the idle roll's own lean |
+| `Listening` | the voice bubble: the microphone's own wave, an LED clock, the live text and four actions (see below) | `IDLE_BREATHE` with the idle roll's own lean |
 | `Thinking` | «Думаю…» + three dots, [Отмена] after 3 s | `WORKING` |
 | `Speaking` | two lines of the answer + [Стоп] | `SPEAKING` |
 | `Error` | one line of the reason + [Повторить] | `ERROR` |
@@ -120,6 +120,66 @@ Failure branches, all of them keeping what the user said:
 | The microphone permission is missing | «Нет доступа к микрофону» + [Повторить]; the dialog itself lives in the app, an overlay cannot raise it |
 | The screen is off | «Слушаю только при включённом экране» — the microphone is not started |
 | The question could not be sent | the transcript stays on the pill marked as not sent, [Повторить] |
+
+## The voice bubble
+
+While a phrase is being recorded the capsule is not a pill with an animation: it
+is the chat's own recording indicator, `RecordingPlate` in `ui/recording`, with
+the overlay's actions in its slot. One implementation, two hosts — the chat draws
+it above the composer with its own glass (`background = true`), the capsule draws
+it inside a surface it already has (`background = false`). A second copy of the
+wave is how two surfaces start disagreeing about what the microphone is doing.
+
+The wave is real data. `HandsFreeRecording.level` comes from the audio the engine
+is recognising (RMS of the PCM buffer for Vosk, `onRmsChanged` for the system
+recognizer); the overlay runs the same `HandsFreeController` the chat does, so the
+value is already there — it just has to be collected (`handsFree.recording` in
+`PotsikCloudRoot`) and passed to the capsule as its own parameter, not stuffed
+into `PotsikCloudState`: the state carries a `TimeMark`, and a data class holding
+one compares badly.
+
+**Size and glass.** The bubble is 288 × 96 dp plus the 8 dp tail. It needs two
+rows because the four actions do not fit beside the wave (78 + 8 + 48…60 + 204 =
+346 dp); the width is the widest row — four 48 dp targets, three 4 dp gaps and
+the plate's 8 dp padding = 272 — plus room for the live text. The capsule's
+surface is α 0.94 rather than the chat's 0.55: the overlay sits over somebody
+else's application, and a 0.55 plate over a white screen drops the neon wave to
+2.08:1, under the 3:1 a non-text element needs.
+
+**Placement.** `potsikVoiceBubblePlacement` (pure, in `PotsikCloud.kt`) is its own
+order, not the pill's: above his head; if there is no room there, below him with
+the tail flipped to point up (the plate covers his body, never his head); if
+neither fits, above with the pill's own clamp. There is no «beside him» branch —
+at 288 dp it can never fit, and the pill's side branch would end up covering his
+head by 16 dp at the top edge.
+
+**Four actions**, all icon-only with a `contentDescription`, 48 dp targets,
+vector icons. What each one does is decided by `potsikVoiceOutcome` in
+`PotsikVoiceBubble.kt`, so a test can prove it:
+
+| Action | Sends? | What happens |
+|---|---|---|
+| «Начать заново» | no | the session is dropped and a new one opens |
+| «Вставить в поле без отправки» | **no** | the loop stops, the phrase lands in the draft and the field opens |
+| «Отмена» | **no** | the loop stops, the cloud returns to the menu; the phrase still lands in the draft |
+| «Отправить» | yes | the phrase is submitted at once; disabled while nothing is recognised |
+| «Повторить» (error only) | no | the paused loop asks again; it replaces «Отправить» |
+
+A phrase said over a typed draft keeps both (`joinDictation`), exactly as the
+loop's own submit does.
+
+**A recording is not closed out from under the user.** A tap beside the window, a
+drag of the character and a rotation are things done *around* him while talking,
+and each used to kill the session. Now the outside tap is ignored while
+`isRecording`, a drag no longer fades the cloud, a rotation moves the bubble with
+him instead of closing it, and every path that *does* close the cloud — the app
+coming back, the screen going off, a double tap — folds whatever was recognised
+into `PotsikCloudDraft` first. Nothing said is thrown away.
+
+Tested without a device: `PotsikCloudPlacementTest` (the bubble's size, its fit
+on a 320 dp screen, above / below / clamped) and `PotsikVoiceBubbleTest` (cancel
+and keep-text send nothing, send with an empty transcript does nothing, the
+button set per phase).
 
 ## Flow 2 — text
 

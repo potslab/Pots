@@ -47,8 +47,10 @@ import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.ThemeMode
 import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
+import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.SpeechToTextError
 import com.pusios.pots.handsfree.createSpeechToText
+import com.pusios.pots.handsfree.joinDictation
 import com.pusios.pots.shared.R
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
@@ -66,6 +68,9 @@ import com.pusios.pots.ui.potsik.PotsikScreenMode
 import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
 import com.pusios.pots.ui.potsik.PotsikShotUi
+import com.pusios.pots.ui.potsik.PotsikVoiceAction
+import com.pusios.pots.ui.potsik.PotsikVoiceOutcome
+import com.pusios.pots.ui.potsik.PotsikVoiceTail
 import com.pusios.pots.ui.potsik.isScreenTrouble
 import com.pusios.pots.ui.potsik.potsikCloudInputTop
 import com.pusios.pots.ui.potsik.potsikCloudInputsEnabled
@@ -73,6 +78,8 @@ import com.pusios.pots.ui.potsik.potsikCloudPlacement
 import com.pusios.pots.ui.potsik.potsikCloudSendEnabled
 import com.pusios.pots.ui.potsik.potsikCloudWindowSize
 import com.pusios.pots.ui.potsik.potsikScreenshotSizeLabel
+import com.pusios.pots.ui.potsik.potsikVoiceBubblePlacement
+import com.pusios.pots.ui.potsik.potsikVoiceOutcome
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import com.pusios.pots.ui.tts.createPiperTextToSpeech
@@ -189,6 +196,15 @@ internal class PotsikCloudOverlay(
 
     private val cloudState = mutableStateOf(PotsikCloudState())
 
+    /**
+     * True when the voice bubble had to go under the character, so its tail
+     * points up at him.
+     *
+     * Written by [place], read by the capsule: which side the window ends up on
+     * is the placement's decision, which way the tail points is the picture's.
+     */
+    private val tailAbove = mutableStateOf(false)
+
     /** The pill's state; a Compose `State`, so the capsule redraws when it changes. */
     private val state: PotsikCloudState get() = cloudState.value
 
@@ -225,6 +241,20 @@ internal class PotsikCloudOverlay(
             android.content.pm.PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
+    /**
+     * True while a phrase is being recorded.
+     *
+     * A session is not closed out from under the user by a drag, a rotation or a
+     * tap beside the window: those are things done *around* the character while
+     * talking, and a phrase lost to one of them is the defect this bubble
+     * exists to close. The window follows him instead ([onPetMoved]).
+     */
+    val isRecording: Boolean
+        get() = when (handsFree.recording.value?.phase) {
+            RecordingPhase.Listening, RecordingPhase.SpeechDetected, RecordingPhase.Finalising -> true
+            else -> false
+        }
+
     /** The screen is off or the device is locked: the microphone would not start anyway. */
     private fun screenInteractive(): Boolean = runCatching {
         (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
@@ -246,7 +276,10 @@ internal class PotsikCloudOverlay(
         if (isOpen) return
         val params = petParams() ?: return
         cloudState.value = PotsikCloudState()
-        val view = CloudShell(context).apply { onOutsideTouch = { close() } }
+        // A tap beside the bubble is ignored while a phrase is being recorded:
+        // the window is 288×104 dp over somebody else's application, and a stray
+        // touch next to it must not throw the phrase away. [×] is the way out.
+        val view = CloudShell(context).apply { onOutsideTouch = { if (!isRecording) close() } }
         val owner = CloudWindowOwner()
         view.attachContent(owner) { PotsikCloudRoot() }
         val windowParams = buildParams(params)
@@ -367,6 +400,14 @@ internal class PotsikCloudOverlay(
         view.animate().cancel()
         watcherJob?.cancel()
         watcherJob = null
+        // Whatever was recognised and not sent is not thrown away with the
+        // window: it goes into the field's draft, so «ничего не терять» holds on
+        // every path that closes the cloud — the app coming back, the screen
+        // going off, a double tap on the character.
+        val said = handsFree.transcript.value.trim()
+        if (said.isNotEmpty()) {
+            PotsikCloudDraft.set(joinDictation(PotsikCloudDraft.text.value, said))
+        }
         handsFree.stop()
         PotsikCloudVoice.setActive(false)
         asker.reset()
@@ -433,6 +474,28 @@ internal class PotsikCloudOverlay(
 
     private fun place(params: WindowManager.LayoutParams, pet: WindowManager.LayoutParams) {
         val metrics = context.resources.displayMetrics
+        // The voice bubble is wider than the pill and never fits beside him, so
+        // it has its own order — above, then below, then above clamped — and its
+        // tail follows the side it ended up on.
+        if (state.phase == PotsikCloudPhase.Listening && handsFree.recording.value != null) {
+            val bubble = potsikVoiceBubblePlacement(
+                petX = pet.x,
+                petY = pet.y,
+                petWidth = pet.width,
+                petHeight = pet.height,
+                characterPx = characterPx(),
+                screenWidth = metrics.widthPixels,
+                screenHeight = metrics.heightPixels,
+                density = metrics.density,
+                bubbleWidthPx = params.width,
+                bubbleHeightPx = params.height,
+            )
+            params.x = bubble.x
+            params.y = bubble.y
+            tailAbove.value = bubble.tail == PotsikVoiceTail.Up
+            return
+        }
+        tailAbove.value = false
         val placement = potsikCloudPlacement(
             petX = pet.x,
             petY = pet.y,
@@ -547,7 +610,15 @@ internal class PotsikCloudOverlay(
                     PotsikCloudVoice.setActive(status != HandsFreeStatus.Idle)
                     setState(
                         when (status) {
-                            HandsFreeStatus.Idle -> PotsikCloudState(phase = PotsikCloudPhase.Menu)
+                            // A stopped loop does not take the text field down
+                            // with it: «вставить в поле» ends the session on
+                            // purpose, and the field that opens right after is
+                            // where the recognised text was put.
+                            HandsFreeStatus.Idle -> if (state.phase == PotsikCloudPhase.TextInput) {
+                                state
+                            } else {
+                                PotsikCloudState(phase = PotsikCloudPhase.Menu)
+                            }
 
                             HandsFreeStatus.Listening -> PotsikCloudState(
                                 phase = PotsikCloudPhase.Listening,
@@ -907,6 +978,44 @@ internal class PotsikCloudOverlay(
         setState(PotsikCloudState())
     }
 
+    /**
+     * One tap on the voice bubble.
+     *
+     * The decision — what stops, what is kept, what is sent — belongs to
+     * [potsikVoiceOutcome], in commonMain, where a test proves that «Отмена» and
+     * «Вставить в поле без отправки» send nothing. This only carries it out, so
+     * the overlay stays a window and not a second copy of the rules.
+     */
+    fun onVoiceAction(action: PotsikVoiceAction) {
+        val outcome = potsikVoiceOutcome(
+            action = action,
+            transcript = handsFree.transcript.value,
+            draft = PotsikCloudDraft.text.value,
+        )
+        when (outcome) {
+            PotsikVoiceOutcome.Nothing -> Unit
+
+            PotsikVoiceOutcome.Restart -> handsFree.restartListening()
+
+            is PotsikVoiceOutcome.KeepText -> {
+                outcome.text?.let(PotsikCloudDraft::set)
+                handsFree.finishListening()
+                // The field is where the text goes. The loop already let go of
+                // the microphone, so opening it cannot collide with a session.
+                setState(question.textInputState())
+            }
+
+            is PotsikVoiceOutcome.Cancel -> {
+                outcome.text?.let(PotsikCloudDraft::set)
+                onCancel()
+            }
+
+            is PotsikVoiceOutcome.Send -> handsFree.sendNow(outcome.text)
+
+            PotsikVoiceOutcome.Retry -> handsFree.resume()
+        }
+    }
+
     fun onRetry() {
         if (state.unsent) {
             // A retry is already in flight: the frame rides with the asker's
@@ -965,11 +1074,17 @@ internal class PotsikCloudOverlay(
         CompositionLocalProvider(LocalAppLanguageCode provides languageCode) {
             MaterialTheme(colorScheme = if (dark) DarkColorScheme else LightColorScheme) {
                 val draft by PotsikCloudDraft.text.collectAsState()
+                // The live session: the same controller the chat drives, so the
+                // bubble's wave is the microphone's own level and not an
+                // animation that merely looks like one.
+                val liveRecording by handsFree.recording.collectAsState()
                 PotsikCloudCapsule(
                     state = state,
                     voiceAvailable = voiceAvailable,
                     shot = screenShot.value,
                     draft = draft,
+                    recording = liveRecording,
+                    tailAbove = tailAbove.value,
                     onDraftChange = PotsikCloudDraft::set,
                     onSendText = tapped(::onSendText),
                     onCloseText = tapped(::onCloseText),
@@ -981,6 +1096,13 @@ internal class PotsikCloudOverlay(
                     onRetry = tapped(::onRetry),
                     onRemoveShot = tapped(::onRemoveShot),
                     onOpenSettings = tapped(::onOpenSettings),
+                    // The bubble's actions are taps like the rest: the haptic
+                    // is the same confirmation, and the decision is the
+                    // overlay's [onVoiceAction].
+                    onVoiceAction = { action ->
+                        shell?.haptic(HapticFeedbackConstants.CONFIRM)
+                        onVoiceAction(action)
+                    },
                     modifier = Modifier.graphicsLayer {
                         alpha = appear.value
                         val scale = 0.92f + 0.08f * appear.value

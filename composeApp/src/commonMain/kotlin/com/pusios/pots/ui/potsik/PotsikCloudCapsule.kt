@@ -62,13 +62,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pusios.pots.handsfree.HandsFreeRecording
 import com.pusios.pots.ui.potsAdaptiveCardBorder
+import com.pusios.pots.ui.recording.RecordingAction
+import com.pusios.pots.ui.recording.RecordingPlate
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import pots.composeapp.generated.resources.Res
+import pots.composeapp.generated.resources.handsfree_action_keep_text
+import pots.composeapp.generated.resources.handsfree_action_restart
+import pots.composeapp.generated.resources.handsfree_action_retry
+import pots.composeapp.generated.resources.handsfree_action_send_now
 import pots.composeapp.generated.resources.ic_close
 import pots.composeapp.generated.resources.ic_handsfree
+import pots.composeapp.generated.resources.ic_mic_done
+import pots.composeapp.generated.resources.ic_refresh
+import pots.composeapp.generated.resources.ic_restart_dictation
 import pots.composeapp.generated.resources.ic_screen_ask
 import pots.composeapp.generated.resources.ic_send
 import pots.composeapp.generated.resources.ic_stop
@@ -132,6 +142,17 @@ fun PotsikCloudCapsule(
     shot: PotsikShotUi?,
     /** What is typed in [PotsikCloudPhase.TextInput]; the draft is process-wide. */
     draft: String,
+    /**
+     * The live session, when there is one: [PotsikCloudPhase.Listening] draws the
+     * voice bubble from it — the real wave, the LED clock and the transcript.
+     *
+     * Null in the chat's own host and in any Listening state the loop has already
+     * left; the pill then keeps drawing the old shape, so the capsule never
+     * depends on a session that is not there.
+     */
+    recording: HandsFreeRecording? = null,
+    /** True when the bubble ended up under the character: its tail points up at him. */
+    tailAbove: Boolean = false,
     onDraftChange: (String) -> Unit,
     onSendText: () -> Unit,
     onCloseText: () -> Unit,
@@ -143,6 +164,8 @@ fun PotsikCloudCapsule(
     onRetry: () -> Unit,
     onRemoveShot: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** The bubble's own four actions; the chat's bar has its own three. */
+    onVoiceAction: (PotsikVoiceAction) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(POTSIK_CLOUD_RADIUS_DP.dp)
@@ -185,6 +208,18 @@ fun PotsikCloudCapsule(
                     .padding(bottom = 4.dp),
             )
         }
+        // The tail points at his head, so it is drawn on the side the character
+        // is on: under the plate when the bubble is above him, above the plate
+        // when it had to go under him.
+        if (tailAbove) {
+            PotsikCloudTail(
+                color = container,
+                flipped = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(POTSIK_CLOUD_TAIL_HEIGHT_DP.dp),
+            )
+        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -201,6 +236,29 @@ fun PotsikCloudCapsule(
                     onText = onText,
                     onScreen = onScreen,
                 )
+
+                // The voice bubble replaces the pill while a session lives: the
+                // same plate the chat draws, with the overlay's four actions.
+                PotsikCloudPhase.Listening -> {
+                    val session = recording
+                    if (session != null) {
+                        PotsikCloudVoiceBubble(
+                            recording = session,
+                            transcript = state.transcript,
+                            onAction = onVoiceAction,
+                        )
+                    } else {
+                        PotsikCloudPill(
+                            state = state,
+                            shot = shot,
+                            onPillTap = onPillTap,
+                            onCancel = onCancel,
+                            onRetry = onRetry,
+                            onRemoveShot = onRemoveShot,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
+                }
 
                 PotsikCloudPhase.TextInput -> PotsikCloudTextInput(
                     draft = draft,
@@ -224,12 +282,14 @@ fun PotsikCloudCapsule(
                 )
             }
         }
-        PotsikCloudTail(
-            color = container,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(POTSIK_CLOUD_TAIL_HEIGHT_DP.dp),
-        )
+        if (!tailAbove) {
+            PotsikCloudTail(
+                color = container,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(POTSIK_CLOUD_TAIL_HEIGHT_DP.dp),
+            )
+        }
     }
 }
 
@@ -722,19 +782,96 @@ fun potsikCloudTroubleText(trouble: PotsikCloudTrouble?): StringResource = when 
     PotsikCloudTrouble.ScreenCaptureFailed -> Res.string.potsik_cloud_screen_failed
 }
 
-/** The tail under the capsule, pointing at his head. */
+/** The tail under the capsule, pointing at his head — or up at him when the bubble went below. */
 @Composable
-private fun PotsikCloudTail(color: Color, modifier: Modifier = Modifier) {
+private fun PotsikCloudTail(color: Color, modifier: Modifier = Modifier, flipped: Boolean = false) {
     Canvas(modifier = modifier) {
         val tailWidth = POTSIK_CLOUD_TAIL_WIDTH_DP.dp.toPx()
         val left = (size.width - tailWidth) / 2f
+        // The base is the edge that touches the plate, the tip is the point that
+        // touches him: below the plate the tip is at the bottom, above it the tip
+        // is at the top.
+        val baseY = if (flipped) size.height else 0f
+        val tipY = if (flipped) 0f else size.height
         val path = Path().apply {
-            moveTo(left, 0f)
-            lineTo(left + tailWidth, 0f)
-            lineTo(left + tailWidth / 2f, size.height)
+            moveTo(left, baseY)
+            lineTo(left + tailWidth, baseY)
+            lineTo(left + tailWidth / 2f, tipY)
             close()
         }
         drawPath(path, color)
+    }
+}
+
+/**
+ * The voice bubble inside the capsule: the chat's [RecordingPlate] with the
+ * overlay's four actions.
+ *
+ * The plate draws no background of its own here — the capsule's surface around
+ * this composable is the plate, so the glass, the border and the tail are drawn
+ * exactly once. The opacity is the capsule's 0.94 rather than the chat's 0.55 on
+ * purpose: the overlay sits over somebody else's application, and a 0.55 plate
+ * over a white screen drops the neon wave to 2.08:1 — below the 3:1 a non-text
+ * element needs.
+ *
+ * The send is gated on there being something to send: the button stays visible
+ * and goes dead, which is honest about why it does nothing.
+ */
+@Composable
+private fun PotsikCloudVoiceBubble(
+    recording: HandsFreeRecording,
+    transcript: String,
+    onAction: (PotsikVoiceAction) -> Unit,
+) {
+    val buttons = potsikVoiceButtons(recording.phase)
+    RecordingPlate(
+        recording = recording,
+        transcript = transcript,
+        background = false,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (buttons.visible) {
+            if (buttons.retry) {
+                RecordingAction(
+                    icon = Res.drawable.ic_refresh,
+                    description = stringResource(Res.string.handsfree_action_retry),
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { onAction(PotsikVoiceAction.Retry) },
+                )
+            }
+            RecordingAction(
+                // The same undo arrow the chat uses: the two neighbours of it
+                // do opposite things, so they must not differ by tint alone.
+                icon = Res.drawable.ic_restart_dictation,
+                description = stringResource(Res.string.handsfree_action_restart),
+                tint = MaterialTheme.colorScheme.error,
+                enabled = buttons.restart,
+                onClick = { onAction(PotsikVoiceAction.Restart) },
+            )
+            RecordingAction(
+                icon = Res.drawable.ic_mic_done,
+                description = stringResource(Res.string.handsfree_action_keep_text),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                enabled = buttons.keepText,
+                onClick = { onAction(PotsikVoiceAction.KeepText) },
+            )
+            RecordingAction(
+                icon = Res.drawable.ic_close,
+                description = stringResource(Res.string.potsik_cloud_cancel),
+                tint = MaterialTheme.colorScheme.onSurface,
+                enabled = buttons.cancel,
+                onClick = { onAction(PotsikVoiceAction.Cancel) },
+            )
+            if (!buttons.retry) {
+                RecordingAction(
+                    icon = Res.drawable.ic_send,
+                    description = stringResource(Res.string.handsfree_action_send_now),
+                    tint = MaterialTheme.colorScheme.primary,
+                    enabled = buttons.send && transcript.isNotBlank(),
+                    onClick = { onAction(PotsikVoiceAction.Send) },
+                )
+            }
+        }
     }
 }
 
