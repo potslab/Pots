@@ -76,6 +76,8 @@ class PotsikCloudStateTest {
         assertEquals(PotsikPhase.WORKING, potsikPetLook(PotsikCloudPhase.Thinking).phase)
         assertEquals(PotsikPhase.SPEAKING, potsikPetLook(PotsikCloudPhase.Speaking).phase)
         assertEquals(PotsikPhase.ERROR, potsikPetLook(PotsikCloudPhase.Error).phase)
+        // A capture in flight is a wait like the consent dialog: he breathes.
+        assertEquals(PotsikPhase.IDLE, potsikPetLook(PotsikCloudPhase.Capturing).phase)
     }
 
     @Test
@@ -142,6 +144,9 @@ class PotsikCloudStateTest {
         assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.AwaitingConsent))
         // A frame in hand is waiting for its own question, not for another.
         assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.Shot))
+        // A capture in flight: a second tap would take a second frame for the
+        // same request, and the question about it would be asked twice.
+        assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.Capturing))
     }
 
     @Test
@@ -181,5 +186,15 @@ class PotsikCloudStateTest {
         // did not grow for is a preview clipped by its own edge.
         assertEquals(POTSIK_CLOUD_INPUT_SHOT_ROW_DP, withShot.heightDp - plain.heightDp)
         assertEquals(plain.widthDp, withShot.widthDp)
+    }
+
+    @Test
+    fun `a capture in flight is a pill, not the menu`() {
+        // The window is the content's bounds: the menu's 176×64 cannot hold
+        // «Снимаю экран…» and its indicator, and a window that keeps the menu's
+        // size would clip them.
+        val pill = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Capturing))
+        assertEquals(POTSIK_CLOUD_PILL_WIDTH_DP, pill.widthDp)
+        assertEquals(POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP, pill.heightDp)
     }
 }

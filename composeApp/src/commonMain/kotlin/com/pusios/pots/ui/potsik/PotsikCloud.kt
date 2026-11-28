@@ -76,6 +76,16 @@ enum class PotsikCloudPhase {
     /** «Экран» was tapped and the system consent dialog is open: nothing is captured yet. */
     AwaitingConsent,
 
+    /**
+     * «Экран» was tapped with a live session and the frame is being taken.
+     *
+     * Its own phase because the capture is a suspend round trip to the
+     * projection: without it the pill would still show the menu while the
+     * frame is on its way, and a second tap would start a second capture for
+     * the same request.
+     */
+    Capturing,
+
     /** A frame of the screen is in hand and is waiting for its question. */
     Shot,
 }
@@ -120,6 +130,17 @@ enum class PotsikCloudTrouble {
 
     /** The session never came up, or the mirror had no frame to give. */
     ScreenCaptureFailed,
+
+    /**
+     * The frame was taken but never became an attachment: the PNG could not be
+     * written to the cache, so the question about it never left. The frame is
+     * still in hand for the retry, and saying «снимок не сохранился» is the
+     * honest version of a failure that is not a capture failure.
+     */
+    ShotNotSaved,
+
+    /** The active model cannot be shown a picture: no capture is worth paying for. */
+    ShotNoVision,
 }
 
 /**
@@ -131,7 +152,12 @@ enum class PotsikCloudTrouble {
  */
 fun PotsikCloudTrouble?.isScreenTrouble(): Boolean = this == PotsikCloudTrouble.ScreenConsentDenied ||
     this == PotsikCloudTrouble.ScreenConsentRevoked ||
-    this == PotsikCloudTrouble.ScreenCaptureFailed
+    this == PotsikCloudTrouble.ScreenCaptureFailed ||
+    // The frame was taken but not attached, and a model that cannot see the
+    // picture may have been replaced since: both are retried by taking a fresh
+    // frame, which is also the only way to re-run the vision check.
+    this == PotsikCloudTrouble.ShotNotSaved ||
+    this == PotsikCloudTrouble.ShotNoVision
 
 /**
  * What the cloud is doing right now.
@@ -181,8 +207,9 @@ fun potsikCloudSendEnabled(text: String): Boolean = text.isNotBlank()
  *   user is waiting for. A capture that `PotsikCloudAsker.ask` cancels silently
  *   is worse than a dead button: it ends the answer nobody asked to end.
  * - [PotsikCloudPhase.AwaitingConsent] is the modal system dialog's moment —
- *   there is nothing to tap behind it — and [PotsikCloudPhase.Shot] is a frame
- *   already in hand, waiting for the question it was taken for.
+ *   there is nothing to tap behind it — [PotsikCloudPhase.Capturing] is a frame
+ *   already on its way, and [PotsikCloudPhase.Shot] is a frame already in hand,
+ *   waiting for the question it was taken for.
  * - [PotsikCloudPhase.Menu] and [PotsikCloudPhase.TextInput] are the two
  *   surfaces that exist to take input, and [PotsikCloudPhase.Error] stays open
  *   on purpose: its [Повторить] is a new turn of the same flow.
@@ -197,6 +224,7 @@ fun potsikCloudInputsEnabled(phase: PotsikCloudPhase): Boolean = when (phase) {
     PotsikCloudPhase.Thinking,
     PotsikCloudPhase.Speaking,
     PotsikCloudPhase.AwaitingConsent,
+    PotsikCloudPhase.Capturing,
     PotsikCloudPhase.Shot,
     -> false
 }
@@ -225,6 +253,9 @@ fun potsikPetLook(cloud: PotsikCloudPhase?): PotsikPetLook = when (cloud) {
     // Waiting for the consent dialog is the same "nothing is happening yet" as
     // the menu: he breathes, and the pill is where the waiting is written.
     PotsikCloudPhase.AwaitingConsent,
+    // A capture in flight is a wait of the same kind — the frame is being taken
+    // off the screen, and the character has nothing to add to it.
+    PotsikCloudPhase.Capturing,
     PotsikCloudPhase.Shot,
     -> PotsikPetLook(PotsikPhase.IDLE, null, leaning = false)
 
@@ -392,6 +423,9 @@ private val ASSIST_NOTE_PHASES = setOf(
     PotsikCloudPhase.Listening,
     PotsikCloudPhase.Thinking,
     PotsikCloudPhase.Speaking,
+    // The capture happens with the note still up: the snapshot is owed to the
+    // question the frame is about to ride with.
+    PotsikCloudPhase.Capturing,
     PotsikCloudPhase.Error,
 )
 
@@ -408,6 +442,7 @@ private fun baseCloudSize(state: PotsikCloudState, voiceAvailable: Boolean): Pot
     PotsikCloudPhase.Speaking,
     PotsikCloudPhase.Error,
     PotsikCloudPhase.AwaitingConsent,
+    PotsikCloudPhase.Capturing,
     -> PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
 
     // The shot pill holds a 64 dp thumbnail, so it is taller and wider than a

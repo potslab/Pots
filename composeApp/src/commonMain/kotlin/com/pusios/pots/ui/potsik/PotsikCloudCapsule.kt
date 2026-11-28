@@ -100,6 +100,9 @@ import pots.composeapp.generated.resources.potsik_cloud_screenshot_caption
 import pots.composeapp.generated.resources.potsik_cloud_send
 import pots.composeapp.generated.resources.potsik_cloud_service_unavailable
 import pots.composeapp.generated.resources.potsik_cloud_settings
+import pots.composeapp.generated.resources.potsik_cloud_shot_capturing
+import pots.composeapp.generated.resources.potsik_cloud_shot_no_vision
+import pots.composeapp.generated.resources.potsik_cloud_shot_not_saved
 import pots.composeapp.generated.resources.potsik_cloud_speak_aloud
 import pots.composeapp.generated.resources.potsik_cloud_stop
 import pots.composeapp.generated.resources.potsik_cloud_text
@@ -516,6 +519,10 @@ private fun PotsikCloudPill(
 
             PotsikCloudPhase.Thinking -> PotsikCloudDots(content)
 
+            // A capture in flight is a wait with something happening in it: the
+            // same dots, so the button reads as busy rather than dead.
+            PotsikCloudPhase.Capturing -> PotsikCloudDots(content)
+
             PotsikCloudPhase.Speaking -> PotsikCloudWaveform(content)
 
             else -> Unit
@@ -703,6 +710,7 @@ private fun potsikCloudPillText(state: PotsikCloudState): String = when (state.p
     PotsikCloudPhase.Speaking -> state.reply
     PotsikCloudPhase.Error -> stringResource(potsikCloudTroubleText(state.trouble))
     PotsikCloudPhase.AwaitingConsent -> stringResource(Res.string.potsik_cloud_screen_waiting)
+    PotsikCloudPhase.Capturing -> stringResource(Res.string.potsik_cloud_shot_capturing)
     else -> ""
 }
 
@@ -720,6 +728,8 @@ fun potsikCloudTroubleText(trouble: PotsikCloudTrouble?): StringResource = when 
     PotsikCloudTrouble.ScreenConsentDenied -> Res.string.potsik_cloud_screen_denied
     PotsikCloudTrouble.ScreenConsentRevoked -> Res.string.potsik_cloud_screen_revoked
     PotsikCloudTrouble.ScreenCaptureFailed -> Res.string.potsik_cloud_screen_failed
+    PotsikCloudTrouble.ShotNotSaved -> Res.string.potsik_cloud_shot_not_saved
+    PotsikCloudTrouble.ShotNoVision -> Res.string.potsik_cloud_shot_no_vision
 }
 
 /** The tail under the capsule, pointing at his head. */

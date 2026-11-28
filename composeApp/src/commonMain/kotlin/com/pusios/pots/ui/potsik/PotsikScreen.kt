@@ -1,9 +1,14 @@
 package com.pusios.pots.ui.potsik
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.pusios.pots.ui.chat.History
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.jetbrains.compose.resources.getString
+import pots.composeapp.generated.resources.Res
+import pots.composeapp.generated.resources.potsik_cloud_shot_caption_first
+import pots.composeapp.generated.resources.potsik_cloud_shot_caption_next
 
 /*
  * Flow 3 — «Экран»: one tap, one frame of the screen, one question about it.
@@ -24,6 +29,53 @@ data class PotsikShotUi(val preview: ImageBitmap?, val label: String)
 
 /** The multiplication sign, not the letter: «Скриншот 1080×2400». */
 fun potsikScreenshotSizeLabel(width: Int, height: Int): String = "$width×$height"
+
+/** Which default caption a screenshot question carries. */
+enum class PotsikScreenshotTurn {
+    /** The conversation's first user turn: describe the screen and ask what to do. */
+    First,
+
+    /** A later turn: keep the context and act on it, do not start over. */
+    Continue,
+}
+
+/**
+ * The turn a screenshot question is asked in.
+ *
+ * The caption is not decoration: the chat's send path drops a question with no
+ * text at all (`ask(question = null, files)` adds no message), so a screenshot
+ * without one is a paid picture nobody answers. Which of the two captions it
+ * gets depends on whether the conversation has been spoken in before: the first
+ * frame of a dialogue has to say what it is and ask for the task, a later one
+ * has to continue it instead of starting over.
+ */
+fun potsikScreenshotTurn(history: List<History>): PotsikScreenshotTurn =
+    if (history.any { it.role == History.Role.USER }) PotsikScreenshotTurn.Continue else PotsikScreenshotTurn.First
+
+/**
+ * The caption that goes to the chat with a frame of the screen, in the app's
+ * language.
+ *
+ * A resource and not a constant: the person reading the chat sees it in their
+ * own language, and the agent gets the same meaning either way.
+ */
+suspend fun potsikScreenshotCaption(history: List<History>): String = when (potsikScreenshotTurn(history)) {
+    PotsikScreenshotTurn.First -> getString(Res.string.potsik_cloud_shot_caption_first)
+    PotsikScreenshotTurn.Continue -> getString(Res.string.potsik_cloud_shot_caption_next)
+}
+
+/** The extensions a frame of the screen can be attached with. */
+private val potsikScreenshotExtensions = setOf("png", "jpg", "jpeg", "webp")
+
+/**
+ * True when the active model can be shown a picture at all.
+ *
+ * Asked before the frame is taken, not after: a capture the model cannot look
+ * at is a paid request with nothing to answer, and the user would learn about
+ * it from a refusal at the provider instead of from the pill.
+ */
+fun potsikScreenshotVisionSupported(fileExtensions: List<String>): Boolean =
+    fileExtensions.any { it.lowercase() in potsikScreenshotExtensions }
 
 /** Bytes of one RGBA pixel — the format the reader is created with. */
 private const val RGBA_PIXEL_BYTES = 4
@@ -183,6 +235,15 @@ class PotsikScreenMode(private val projector: PotsikScreenProjector) {
 
     private val _state = MutableStateFlow(PotsikScreenState())
     val state: StateFlow<PotsikScreenState> = _state.asStateFlow()
+
+    /**
+     * True while a consent-granted session lives.
+     *
+     * The caller needs this before it calls [tap]: a tap on a live session
+     * captures at once, and the pill has to say «снимаю» from the moment of
+     * the tap rather than showing a menu that is about to change.
+     */
+    val sessionActive: Boolean get() = projector.sessionActive
 
     /** A tap on «Экран»: ask for consent, or take a frame from the session that already lives. */
     suspend fun tap(): PotsikScreenStep {

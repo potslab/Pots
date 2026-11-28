@@ -163,8 +163,25 @@ class PotsikScreenModeTest {
         assertTrue(PotsikCloudTrouble.ScreenConsentDenied.isScreenTrouble())
         assertTrue(PotsikCloudTrouble.ScreenConsentRevoked.isScreenTrouble())
         assertTrue(PotsikCloudTrouble.ScreenCaptureFailed.isScreenTrouble())
+        // The frame was taken but not attached, and a model that cannot see
+        // pictures may have been replaced since: both retries take a new frame.
+        assertTrue(PotsikCloudTrouble.ShotNotSaved.isScreenTrouble())
+        assertTrue(PotsikCloudTrouble.ShotNoVision.isScreenTrouble())
         assertFalse(PotsikCloudTrouble.NoNetwork.isScreenTrouble())
         assertFalse(PotsikCloudTrouble.NoMatch.isScreenTrouble())
         assertFalse(null.isScreenTrouble())
+    }
+
+    @Test
+    fun `a live session is visible before the tap`() = runTest {
+        // The pill says «снимаю» from the moment of the tap, so the caller has
+        // to know whether the tap will capture at once or open the dialog.
+        val projector = FakeProjector()
+        val mode = PotsikScreenMode(projector)
+
+        assertFalse(mode.sessionActive)
+
+        projector.active = true
+        assertTrue(mode.sessionActive)
     }
 }
