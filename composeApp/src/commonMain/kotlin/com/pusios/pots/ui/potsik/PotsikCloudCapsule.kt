@@ -110,6 +110,9 @@ import pots.composeapp.generated.resources.potsik_cloud_screenshot_caption
 import pots.composeapp.generated.resources.potsik_cloud_send
 import pots.composeapp.generated.resources.potsik_cloud_service_unavailable
 import pots.composeapp.generated.resources.potsik_cloud_settings
+import pots.composeapp.generated.resources.potsik_cloud_shot_capturing
+import pots.composeapp.generated.resources.potsik_cloud_shot_no_vision
+import pots.composeapp.generated.resources.potsik_cloud_shot_not_saved
 import pots.composeapp.generated.resources.potsik_cloud_speak_aloud
 import pots.composeapp.generated.resources.potsik_cloud_stop
 import pots.composeapp.generated.resources.potsik_cloud_text
@@ -138,8 +141,6 @@ import kotlin.math.sin
 fun PotsikCloudCapsule(
     state: PotsikCloudState,
     voiceAvailable: Boolean,
-    /** The frame the screen mode is holding, if any: the pill draws its thumbnail. */
-    shot: PotsikShotUi?,
     /** What is typed in [PotsikCloudPhase.TextInput]; the draft is process-wide. */
     draft: String,
     /**
@@ -162,7 +163,6 @@ fun PotsikCloudCapsule(
     onPillTap: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onRemoveShot: () -> Unit,
     onOpenSettings: () -> Unit,
     /** The bubble's own four actions; the chat's bar has its own three. */
     onVoiceAction: (PotsikVoiceAction) -> Unit = {},
@@ -267,22 +267,18 @@ fun PotsikCloudCapsule(
 
                 PotsikCloudPhase.TextInput -> PotsikCloudTextInput(
                     draft = draft,
-                    shot = shot,
                     voiceAvailable = voiceAvailable,
                     onDraftChange = onDraftChange,
                     onSend = onSendText,
                     onClose = onCloseText,
-                    onRemoveShot = onRemoveShot,
                     onSpeak = onVoice,
                 )
 
                 else -> PotsikCloudPill(
                     state = state,
-                    shot = shot,
                     onPillTap = onPillTap,
                     onCancel = onCancel,
                     onRetry = onRetry,
-                    onRemoveShot = onRemoveShot,
                     onOpenSettings = onOpenSettings,
                 )
             }
@@ -406,11 +402,9 @@ private fun CloudActionButton(
  * the keyboard. The keyboard itself is drawn *above* any overlay, so the window
  * is also kept in the top half of the screen — see [potsikCloudInputTop].
  *
- * The frame of Flow 3 rides here: a shot taken with «Экран» is previewed above
- * the field, and the same phase offers the microphone, because «после снимка
- * напечатать или сказать» is one step of one dialogue, not two screens. The
- * preview's [×] drops the picture and keeps the field — the question being
- * typed is not the picture's hostage.
+ * The frame of Flow 3 does not ride here: «Экран» sends the picture at once, so
+ * there is no pending shot for the field to preview. The field still offers the
+ * microphone, because «напечатать или сказать» is one step of one dialogue.
  *
  * The draft is not this composable's state: it lives in [PotsikCloudDraft] so
  * that closing the cloud, or the process being killed, does not throw away what
@@ -419,12 +413,10 @@ private fun CloudActionButton(
 @Composable
 private fun PotsikCloudTextInput(
     draft: String,
-    shot: PotsikShotUi?,
     voiceAvailable: Boolean,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onClose: () -> Unit,
-    onRemoveShot: () -> Unit,
     onSpeak: () -> Unit,
 ) {
     // The field is the reason this phase exists, so it takes the keyboard by
@@ -444,33 +436,6 @@ private fun PotsikCloudTextInput(
             .padding(POTSIK_CLOUD_GAP_DP.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (shot != null) {
-            // What is being asked about, above the question about it.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(POTSIK_CLOUD_INPUT_SHOT_ROW_DP.dp - 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PotsikCloudThumbnail(shot = shot, side = 40.dp)
-                Text(
-                    text = stringResource(Res.string.potsik_cloud_screenshot_caption, shot.label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onRemoveShot, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = vectorResource(Res.drawable.ic_close),
-                        contentDescription = stringResource(Res.string.potsik_cloud_screen_remove),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -485,11 +450,7 @@ private fun PotsikCloudTextInput(
                     .weight(1f)
                     .focusRequester(focusRequester),
                 placeholder = {
-                    Text(
-                        stringResource(
-                            if (shot != null) Res.string.potsik_cloud_screen_placeholder else Res.string.potsik_cloud_input_placeholder,
-                        ),
-                    )
+                    Text(stringResource(Res.string.potsik_cloud_input_placeholder))
                 },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium,
@@ -540,31 +501,24 @@ private fun PotsikCloudTextInput(
 }
 
 /**
- * The state pill: listening, thinking, speaking, the reason it stopped, the
- * wait for the consent dialog, or the frame the screen mode took.
+ * The state pill: listening, thinking, speaking, the reason it stopped, or the
+ * wait for the consent dialog.
  *
  * A tap on it is the barge-in while he is talking — the speech stops first and
- * the microphone opens after, which is the order the whole app uses. On the
- * shot pill the same tap opens the question about the frame.
+ * the microphone opens after, which is the order the whole app uses.
  */
 @Composable
 private fun PotsikCloudPill(
     state: PotsikCloudState,
-    shot: PotsikShotUi?,
     onPillTap: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onRemoveShot: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val content = if (state.phase == PotsikCloudPhase.Error) {
         MaterialTheme.colorScheme.onErrorContainer
     } else {
         MaterialTheme.colorScheme.onSurface
-    }
-    if (state.phase == PotsikCloudPhase.Shot) {
-        PotsikCloudShotRow(shot = shot, content = content, onTap = onPillTap, onRemove = onRemoveShot)
-        return
     }
     Row(
         modifier = Modifier
@@ -580,6 +534,10 @@ private fun PotsikCloudPill(
             }
 
             PotsikCloudPhase.Thinking -> PotsikCloudDots(content)
+
+            // A capture in flight is a wait with something happening in it: the
+            // same dots, so the button reads as busy rather than dead.
+            PotsikCloudPhase.Capturing -> PotsikCloudDots(content)
 
             PotsikCloudPhase.Speaking -> PotsikCloudWaveform(content)
 
@@ -640,50 +598,6 @@ private fun PotsikCloudPill(
             // owns the screen, so the pill carries the words and no buttons.
             else -> Unit
         }
-    }
-}
-
-/**
- * The shot pill: the thumbnail, its size, and [×].
- *
- * A tap anywhere but [×] opens the question about the frame — the field is the
- * next step of the flow, and the pill is the only thing to tap for it.
- */
-@Composable
-private fun PotsikCloudShotRow(
-    shot: PotsikShotUi?,
-    content: Color,
-    onTap: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(onClick = onTap)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        PotsikCloudThumbnail(shot = shot, side = POTSIK_CLOUD_THUMBNAIL_DP.dp)
-        Text(
-            text = shot?.let { stringResource(Res.string.potsik_cloud_screenshot_caption, it.label) }.orEmpty(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = content,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        PillButton(
-            icon = {
-                Icon(
-                    imageVector = vectorResource(Res.drawable.ic_close),
-                    contentDescription = stringResource(Res.string.potsik_cloud_screen_remove),
-                    tint = content,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-            onClick = onRemove,
-        )
     }
 }
 
@@ -768,6 +682,7 @@ private fun potsikCloudPillText(state: PotsikCloudState): String = when (state.p
     PotsikCloudPhase.Speaking -> state.reply
     PotsikCloudPhase.Error -> stringResource(potsikCloudTroubleText(state.trouble))
     PotsikCloudPhase.AwaitingConsent -> stringResource(Res.string.potsik_cloud_screen_waiting)
+    PotsikCloudPhase.Capturing -> stringResource(Res.string.potsik_cloud_shot_capturing)
     else -> ""
 }
 
@@ -785,6 +700,8 @@ fun potsikCloudTroubleText(trouble: PotsikCloudTrouble?): StringResource = when 
     PotsikCloudTrouble.ScreenConsentDenied -> Res.string.potsik_cloud_screen_denied
     PotsikCloudTrouble.ScreenConsentRevoked -> Res.string.potsik_cloud_screen_revoked
     PotsikCloudTrouble.ScreenCaptureFailed -> Res.string.potsik_cloud_screen_failed
+    PotsikCloudTrouble.ShotNotSaved -> Res.string.potsik_cloud_shot_not_saved
+    PotsikCloudTrouble.ShotNoVision -> Res.string.potsik_cloud_shot_no_vision
 }
 
 /** The tail under the capsule, pointing at his head — or up at him when the bubble went below. */

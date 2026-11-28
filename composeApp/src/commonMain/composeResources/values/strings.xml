@@ -1147,6 +1147,11 @@
     <string name="potsik_cloud_screen_denied">Without permission the screenshot is unavailable</string>
     <string name="potsik_cloud_screen_revoked">Screen access was closed</string>
     <string name="potsik_cloud_screen_failed">Couldn\'t take the screenshot</string>
+    <string name="potsik_cloud_shot_capturing">Capturing the screen…</string>
+    <string name="potsik_cloud_shot_caption_first">This is a screenshot of my screen. Look at it: say briefly what you see, then ask what to do.</string>
+    <string name="potsik_cloud_shot_caption_next">Another screenshot of my screen — continuing our conversation. Keep the context and say what to do about it; ask if it is unclear.</string>
+    <string name="potsik_cloud_shot_no_vision">The current model can\'t see images</string>
+    <string name="potsik_cloud_shot_not_saved">The screenshot wasn\'t saved</string>
     <string name="potsik_cloud_chip_what">What\'s here?</string>
     <string name="potsik_cloud_chip_translate">Translate</string>
     <string name="potsik_cloud_chip_wrong">What\'s wrong?</string>

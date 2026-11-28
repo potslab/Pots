@@ -1148,6 +1148,11 @@
     <string name="potsik_cloud_screen_denied">Без разрешения снимок недоступен</string>
     <string name="potsik_cloud_screen_revoked">Доступ к экрану закрыт</string>
     <string name="potsik_cloud_screen_failed">Не удалось снять экран</string>
+    <string name="potsik_cloud_shot_capturing">Снимаю экран…</string>
+    <string name="potsik_cloud_shot_caption_first">Это скриншот моего экрана. Посмотри, что на нём: коротко скажи, что видишь, и спроси, что нужно сделать.</string>
+    <string name="potsik_cloud_shot_caption_next">Ещё один скриншот текущего экрана — продолжаем наш разговор. Учти контекст и скажи, что по нему нужно сделать; если непонятно — спроси.</string>
+    <string name="potsik_cloud_shot_no_vision">Текущая модель не видит изображения</string>
+    <string name="potsik_cloud_shot_not_saved">Снимок не сохранился</string>
     <string name="potsik_cloud_chip_what">Что здесь?</string>
     <string name="potsik_cloud_chip_translate">Переведи</string>
     <string name="potsik_cloud_chip_wrong">Что не так?</string>

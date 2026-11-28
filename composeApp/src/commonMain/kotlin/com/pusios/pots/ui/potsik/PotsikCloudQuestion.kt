@@ -8,11 +8,10 @@ import kotlinx.coroutines.flow.asStateFlow
 /*
  * One question asked from the cloud, and the frame of the screen it may carry.
  *
- * Both entries end here — the field and the voice loop — and the frame of Flow 3
- * goes out with whichever asked first. That is the owner's flow: take a shot,
- * type or say the question about it, and get the answer in the cloud without
- * leaving it. The rules of the frame live in one place because a rule kept in
- * two call sites ends up true in one of them.
+ * The frame has one owner: «Экран» takes it and asks the caption about it at
+ * once ([askAboutShot]), so a picture of the screen cannot be left behind in a
+ * field the user has walked away from. The field and the voice loop ask through
+ * the same [ask], which spends a frame only if one is still in hand.
  */
 
 /**
@@ -50,11 +49,28 @@ class PotsikCloudQuestion(
 
         /** A frame was in hand and could not be attached: nothing was sent. */
         data object ScreenFailed : Outcome
+
+        /**
+         * The frame this question was started for is no longer in hand: the
+         * cloud was closed (its [dropShot] threw the frame away) or another
+         * capture took its place while the conversation was being restored.
+         *
+         * Nothing was sent. A caption about a picture nobody can see is the one
+         * message the spec forbids, and the frame was the whole point of the
+         * question.
+         */
+        data object FrameLost : Outcome
     }
 
     private val _shot = MutableStateFlow<PotsikShot?>(null)
 
-    /** The frame in hand, if any: the pill draws it and the field previews it. */
+    /**
+     * The frame in hand, if any: the one a question may still ride with.
+     *
+     * «Экран» attaches and asks in one go, so the window between the two is
+     * short; what is left here is the frame of a question that never went out
+     * (the PNG write failed, and it came back).
+     */
     val shot: StateFlow<PotsikShot?> = _shot.asStateFlow()
 
     /**
@@ -73,22 +89,10 @@ class PotsikCloudQuestion(
         _shot.value = shot
     }
 
-    /** The frame goes, without a question: [×] on the field, or the cloud itself going away. */
+    /** The frame goes, without a question: the cloud itself going away, or a question that gave it up. */
     fun dropShot() {
         _shot.value = null
     }
-
-    /**
-     * The state the field opens in — the frame in hand stays attached to it.
-     *
-     * Opening the field is not a decision about the picture: the user asked for
-     * a keyboard, not for the frame to be thrown away. That is also what makes
-     * «Текст» after a shot keep the shot.
-     */
-    fun textInputState(): PotsikCloudState = PotsikCloudState(
-        phase = PotsikCloudPhase.TextInput,
-        shotAttached = _shot.value != null,
-    )
 
     /**
      * Asks [draft] in the current chat.
@@ -99,8 +103,37 @@ class PotsikCloudQuestion(
      * Suspends while the frame is written to the cache: the tap that asked
      * returns to the screen at once, and the question follows the file.
      */
-    suspend fun ask(draft: String, decorate: (String) -> String = { it }): Outcome {
+    suspend fun ask(draft: String, decorate: (String) -> String = { it }): Outcome =
+        askInternal(draft, decorate, expected = null)
+
+    /**
+     * Asks [draft] about [shot] — the frame the screen mode has just taken.
+     *
+     * The frame is checked, not looked up: between the capture and this call the
+     * cloud may be closed (its [dropShot] throws the frame away) or a second
+     * capture may take its place. In both cases the question no longer has the
+     * picture it was started for, and it does not go out at all — [Outcome.FrameLost]
+     * instead of a caption about a picture nobody can see.
+     */
+    suspend fun askAboutShot(
+        shot: PotsikShot,
+        draft: String,
+        decorate: (String) -> String = { it },
+    ): Outcome = askInternal(draft, decorate, expected = shot)
+
+    private suspend fun askInternal(
+        draft: String,
+        decorate: (String) -> String,
+        expected: PotsikShot?,
+    ): Outcome {
         if (draft.isBlank()) return Outcome.Nothing
+        val pending = _shot.value
+        // The frame this question was started for is the only one it may go out
+        // with: «is it still the one in hand» is asked before anything is spent.
+        // This also answers the question that enters during another frame's
+        // write — that write has already taken its frame out of [shot], so the
+        // expected one is gone and this question has nothing to ride with.
+        if (expected != null && pending !== expected) return Outcome.FrameLost
         // A question is already preparing its frame: this one is the second half
         // of a double tap, and it has nothing to say that the first does not.
         if (claiming) return Outcome.Nothing
@@ -109,7 +142,6 @@ class PotsikCloudQuestion(
         // still in hand and attach the same picture again — two questions, two
         // paid vision requests, one tap of [Отправить]. «Кадр занят этим
         // вопросом» has to be true from the moment the frame is claimed.
-        val pending = _shot.value
         _shot.value = null
         val file = if (pending == null) {
             null

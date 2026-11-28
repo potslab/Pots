@@ -1,11 +1,8 @@
 package com.pusios.pots.ui.potsik
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -76,6 +73,8 @@ class PotsikCloudStateTest {
         assertEquals(PotsikPhase.WORKING, potsikPetLook(PotsikCloudPhase.Thinking).phase)
         assertEquals(PotsikPhase.SPEAKING, potsikPetLook(PotsikCloudPhase.Speaking).phase)
         assertEquals(PotsikPhase.ERROR, potsikPetLook(PotsikCloudPhase.Error).phase)
+        // A capture in flight is a wait like the consent dialog: he breathes.
+        assertEquals(PotsikPhase.IDLE, potsikPetLook(PotsikCloudPhase.Capturing).phase)
     }
 
     @Test
@@ -140,8 +139,9 @@ class PotsikCloudStateTest {
         // The microphone has one owner, and the consent dialog is modal.
         assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.Listening))
         assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.AwaitingConsent))
-        // A frame in hand is waiting for its own question, not for another.
-        assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.Shot))
+        // A capture in flight: a second tap would take a second frame for the
+        // same request, and the question about it would be asked twice.
+        assertFalse(potsikCloudInputsEnabled(PotsikCloudPhase.Capturing))
     }
 
     @Test
@@ -156,30 +156,12 @@ class PotsikCloudStateTest {
     }
 
     @Test
-    fun `opening the field keeps the frame in hand`() {
-        val question = PotsikCloudQuestion(
-            asker = PotsikCloudAsker(CoroutineScope(Job()), repository = null),
-            // Never reached here: the frame is only looked at, not sent.
-            toFile = { null },
-        )
-        question.attach(PotsikShot(width = 6, height = 4, png = byteArrayOf(1, 2, 3)))
-
-        val state = question.textInputState()
-
-        assertEquals(PotsikCloudPhase.TextInput, state.phase)
-        assertTrue(state.shotAttached, "«Текст» after a shot must keep the shot")
-        assertNotNull(question.shot.value, "the frame is still owed to the question")
-    }
-
-    @Test
-    fun `the field grows by the preview row when a frame rides with it`() {
-        val plain = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
-        val withShot = potsikCloudWindowSize(
-            PotsikCloudState(phase = PotsikCloudPhase.TextInput, shotAttached = true),
-        )
-        // The capsule's bounds are the content's bounds: a preview the window
-        // did not grow for is a preview clipped by its own edge.
-        assertEquals(POTSIK_CLOUD_INPUT_SHOT_ROW_DP, withShot.heightDp - plain.heightDp)
-        assertEquals(plain.widthDp, withShot.widthDp)
+    fun `a capture in flight is a pill, not the menu`() {
+        // The window is the content's bounds: the menu's 176×64 cannot hold
+        // «Снимаю экран…» and its indicator, and a window that keeps the menu's
+        // size would clip them.
+        val pill = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Capturing))
+        assertEquals(POTSIK_CLOUD_PILL_WIDTH_DP, pill.widthDp)
+        assertEquals(POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP, pill.heightDp)
     }
 }
