@@ -117,10 +117,21 @@ recognizer may need the network, so it is never a silent substitute. The
 fallback is not silent either: the settings card renders the reason before the
 user taps the microphone.
 
+The decision is re-read at **every session start**, not once when the screen is
+built: `SessionRoutedSpeechToText` swaps the engine when the answer changed, so
+a model downloaded while the chat or the pill is open is used by the next
+phrase instead of after a restart.
+
 The neural engine is an **offline** recognizer — it transcribes a phrase that
 has already ended, so there are no word-by-word partials. The session keeps
 Vosk's end-of-speech rules (3 s of silence, 120 s cap), keeps listening after a
 pause, and appends each decoded phrase to the transcript.
+
+The decode runs inline on the microphone read loop, so audio is not drained
+while a phrase is being transcribed. It fires inside the 3 s silence window
+that preceded it and costs RTF 0.14 on ARM (≈0.2 s for a short phrase), so on a
+phone this is not visible; a very long phrase on a slow device could lose the
+beginning of the next one. Moving the decode off the read loop is a follow-up.
 
 ## Size and licensing
 

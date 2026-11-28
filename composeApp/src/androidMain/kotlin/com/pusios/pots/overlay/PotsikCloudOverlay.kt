@@ -48,7 +48,7 @@ import com.pusios.pots.data.ThemeMode
 import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.handsfree.SpeechToTextError
-import com.pusios.pots.handsfree.createSpeechToText
+import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.shared.R
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
@@ -162,7 +162,13 @@ internal class PotsikCloudOverlay(
         if (engine == null) {
             null
         } else {
-            createSpeechToText(engine, settings?.getSttVoskModel().orEmpty(), settings?.getSttNeuralModel().orEmpty())
+            // Re-decides the engine on every session start, so a model
+            // downloaded while the pill is up is used without a restart.
+            createSessionRoutedSpeechToText(
+                engine,
+                settings?.getSttVoskModel().orEmpty(),
+                settings?.getSttNeuralModel().orEmpty(),
+            )
         }
     }
 

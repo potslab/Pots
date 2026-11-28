@@ -91,7 +91,8 @@ class SherpaSpeechToText(
         val recognizer = SherpaSttModels.recognizer(context, modelId)
         if (recognizer == null) {
             if (!cancelRequested) post { listener.onError(SpeechToTextError.Failed) }
-            worker = null
+            // A newer session may already own the field: only clear our own.
+            if (worker === Thread.currentThread()) worker = null
             return
         }
 
@@ -186,7 +187,9 @@ class SherpaSpeechToText(
             } catch (_: Throwable) {
             }
             recorder?.release()
-            worker = null
+            // A session that outlived its join timeout must not clear the field
+            // a newer session has already taken.
+            if (worker === Thread.currentThread()) worker = null
         }
     }
 

@@ -552,6 +552,35 @@ Verification performed for this implementation:
   as a shortfall, an unknown stored engine name reading back as Vosk, and the
   new keys staying out of the settings export.
 
+### Fixed in review (same release)
+
+- **The neural recognizer must be built with `assetManager = null`.** The model
+  lives in `filesDir`, and sherpa-onnx v2.0.1 sends every path of a non-null
+  `AssetManager` through `AAssetManager_open`, even an absolute one; a miss
+  ends in `SHERPA_ONNX_EXIT(-1)`, which is `_Exit` — the process dies and no
+  `runCatching` sees it. Piper already loads its voice the same way, for the
+  same reason. `SherpaSttModels.recognizer` now does too, and says so in a
+  comment, because the wrong form compiles and passes CI.
+- **The engine is re-decided at every session start, not once per
+  composition.** `SessionRoutedSpeechToText` wraps the platform recognizer for
+  the chat and the overlay: `start()` re-reads `routeSttEngine`, and when the
+  answer changed (the model finished downloading, memory ran short) it
+  cancels and releases the old engine before opening the new one. Without
+  this, a model downloaded while the app was open was used only after a
+  restart, silently.
+- **«Не удалось записать» is its own sentence.** `SttMicTestError.RecordingFailed`
+  used to render the permission message; it now has
+  `settings_stt_test_recording_failed` («Микрофон не ответил — попробуйте ещё
+  раз») in both languages.
+- `SherpaSpeechToText` clears its worker thread only when that thread is still
+  the current one, so a session that outlived its join timeout cannot orphan
+  the recognizer a newer session is using.
+- Tests: `SessionRoutedSpeechToTextTest` (7) covers the per-session decision —
+  Vosk while the model is missing, the switch to Neural after the download,
+  no rebuild when the answer is unchanged, the move back to Vosk on a memory
+  shortfall, `stop`/`cancel`/`release` reaching the running engine, and a
+  platform without a recognizer reporting `Unavailable` instead of crashing.
+
 Still unverified, and why: RTF and memory on a real phone (the measurement is a
 Raspberry Pi 5 proxy), GigaAM v3 accuracy on names, numbers and addresses (no
 public Russian WER for the CTC export), and the exact APK delta (local Gradle

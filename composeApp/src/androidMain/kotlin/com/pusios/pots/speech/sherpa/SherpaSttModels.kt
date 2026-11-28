@@ -248,7 +248,12 @@ internal object SherpaSttModels {
                 debug = false,
             ),
         )
-        val created = runCatching { OfflineRecognizer(ctx.assets, config) }
+        // assetManager must stay null: the model lives in filesDir, not in
+        // assets. With a non-null one, sherpa-onnx sends every path through
+        // AAssetManager_open — even an absolute one — and exits the process
+        // from native code when the asset is not found (no exception to catch).
+        // Piper loads its voice the same way, for the same reason.
+        val created = runCatching { OfflineRecognizer(null, config) }
             .onFailure { Log.w(TAG, "load failed: ${spec.id}", it) }
             .getOrNull()
         if (created != null) {

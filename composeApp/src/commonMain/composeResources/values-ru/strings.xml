@@ -965,6 +965,7 @@
     <string name="settings_stt_test_result">Распознано: %1$s</string>
     <string name="settings_stt_test_empty">Ничего не распознано — попробуйте ближе к микрофону</string>
     <string name="settings_stt_test_no_permission">Не удалось записать — проверьте разрешение на микрофон</string>
+    <string name="settings_stt_test_recording_failed">Микрофон не ответил — попробуйте ещё раз</string>
     <string name="settings_stt_test_no_model">Модель не загрузилась — скачайте её ещё раз</string>
     <string name="settings_animated_background">Анимированный фон</string>
     <string name="settings_animated_background_description">Анимированный фон за чатом, перенесён из прошивки PotSquad</string>

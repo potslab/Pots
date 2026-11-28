@@ -1086,6 +1086,7 @@
     <string name="settings_stt_test_result">Recognized: %1$s</string>
     <string name="settings_stt_test_empty">Nothing recognized — try closer to the microphone</string>
     <string name="settings_stt_test_no_permission">Could not record — check the microphone permission</string>
+    <string name="settings_stt_test_recording_failed">The microphone did not answer — try again</string>
     <string name="settings_stt_test_no_model">The model could not be loaded — download it again</string>
     <string name="settings_animated_background">Animated background</string>
     <string name="settings_animated_background_description">Animated backdrop behind the chat, ported from the PotSquad firmware</string>

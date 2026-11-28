@@ -75,6 +75,7 @@ import pots.composeapp.generated.resources.settings_stt_test_mic
 import pots.composeapp.generated.resources.settings_stt_test_no_model
 import pots.composeapp.generated.resources.settings_stt_test_no_permission
 import pots.composeapp.generated.resources.settings_stt_test_recording
+import pots.composeapp.generated.resources.settings_stt_test_recording_failed
 import pots.composeapp.generated.resources.settings_stt_test_result
 
 /**
@@ -429,7 +430,7 @@ private fun MicTestOutcome(state: MicTestState) {
                 is SttMicTestResult.Failed -> when (result.reason) {
                     SttMicTestError.PermissionDenied -> stringResource(Res.string.settings_stt_test_no_permission)
                     SttMicTestError.ModelMissing -> stringResource(Res.string.settings_stt_test_no_model)
-                    SttMicTestError.RecordingFailed -> stringResource(Res.string.settings_stt_test_no_permission)
+                    SttMicTestError.RecordingFailed -> stringResource(Res.string.settings_stt_test_recording_failed)
                 }
             }
             if (line != null) {
