@@ -187,6 +187,7 @@ import pots.composeapp.generated.resources.settings_update_done
 import pots.composeapp.generated.resources.settings_update_done_manual
 import pots.composeapp.generated.resources.settings_update_done_restart
 import pots.composeapp.generated.resources.settings_update_downloading
+import pots.composeapp.generated.resources.settings_update_error_checksum
 import pots.composeapp.generated.resources.settings_update_error_corrupt
 import pots.composeapp.generated.resources.settings_update_error_incomplete
 import pots.composeapp.generated.resources.settings_update_error_invalid_response
@@ -196,6 +197,7 @@ import pots.composeapp.generated.resources.settings_update_error_not_enough_spac
 import pots.composeapp.generated.resources.settings_update_error_not_found
 import pots.composeapp.generated.resources.settings_update_error_rate_limited
 import pots.composeapp.generated.resources.settings_update_error_server
+import pots.composeapp.generated.resources.settings_update_error_signature
 import pots.composeapp.generated.resources.settings_update_error_unsupported
 import pots.composeapp.generated.resources.settings_update_installing
 import pots.composeapp.generated.resources.settings_update_release_page
