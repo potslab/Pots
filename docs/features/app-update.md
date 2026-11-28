@@ -11,7 +11,8 @@ downloads anything.
 
 The section is the last card of the Services tab, right after the PotsGame club card. It holds
 the «Онбординг» button, the «Обновить приложение» button and, once an update is in flight, the
-progress area for that update.
+progress area for that update. Under the update button sits the «Страница релиза» link, which
+opens the release page in the browser.
 
 ## Onboarding replay
 
@@ -28,7 +29,8 @@ The channel is the manifest `pots_publish.py` rewrites on every publish:
 `versionName`, the build's own `versionCode`, `notes`, `notesUrl` and one entry per published
 file (`os`, `arch`, `format`, `name`, `url`, `sizeBytes`, `sha256`, and `signatureSha256` for
 the APK) — plus a `history` tail the app does not read. The notes themselves are not shown in
-the app; the page behind `notesUrl` is what the «открыть страницу релиза» link points at.
+the app: the «Страница релиза» link under the update button opens the page behind `notesUrl`,
+and points at `https://pots.guru/apps/` until a check has found an update to download.
 
 GitHub's `GET /repos/pusi-os/pots/releases/latest` is kept only as a fallback and is requested
 solely after the manifest request failed (no answer, 404, 5xx, or a body that is not a
@@ -131,8 +133,8 @@ unsupported. A failed run can be retried from the same button.
 | `composeApp/src/androidMain/.../update/UpdatePlatform.android.kt` | Installed `versionCode` and APK signing certificate through `PackageManager` |
 | `composeApp/src/desktopMain/.../update/UpdateInstaller.desktop.kt` | Hands the file to the desktop OS handler |
 | `composeApp/src/androidMain/.../update/UpdateInstaller.android.kt` | Hands the APK to the package installer through the existing FileProvider opener |
-| `composeApp/src/commonMain/.../ui/settings/AppUpdateUiState.kt` | Update phases and the state the settings section renders |
-| `composeApp/src/commonMain/.../ui/settings/ServicesSettings.kt` | `AppMaintenanceSection` — the two buttons and the progress area |
+| `composeApp/src/commonMain/.../ui/settings/AppUpdateUiState.kt` | Update phases, the state the settings section renders, and the page the release link opens |
+| `composeApp/src/commonMain/.../ui/settings/ServicesSettings.kt` | `AppMaintenanceSection` — the two buttons, the release-page link and the progress area |
 | `composeApp/src/commonMain/.../ui/settings/SettingsViewModel.kt` | Drives the check, the download and the installer hand-off |
 | `composeApp/src/commonMain/.../ui/chat/ChatViewModel.kt` | `restartOnboarding()` — reopens the wizard on a fresh chat |
 | `composeApp/src/commonTest/.../update/` | Mock-HTTP tests: manifest and GitHub parsing, version order, asset selection, channel fallback, checksums, signatures, every error branch |

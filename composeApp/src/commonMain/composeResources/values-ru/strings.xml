@@ -61,6 +61,7 @@
     <string name="settings_update_downloading">Загрузка… %1$s · %2$s/с</string>
     <string name="settings_update_unpacking">Распаковываем и проверяем архив…</string>
     <string name="settings_update_installing">Передаём файл установщику…</string>
+    <string name="settings_update_release_page">Страница релиза</string>
     <string name="settings_update_up_to_date">Установлена последняя версия (%1$s).</string>
     <string name="settings_update_done">Загружено: %1$s.</string>
     <string name="settings_update_done_restart">Завершите установку в окне установщика и перезапустите Pots.</string>

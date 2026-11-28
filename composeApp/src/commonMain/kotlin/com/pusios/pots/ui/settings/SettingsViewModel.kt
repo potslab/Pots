@@ -441,6 +441,7 @@ class SettingsViewModel(
                 update = it.update.copy(
                     phase = UpdatePhase.Checking,
                     versionName = null,
+                    pageUrl = null,
                     progress = null,
                     error = null,
                     fileName = null,
@@ -463,6 +464,7 @@ class SettingsViewModel(
                             update = it.update.copy(
                                 phase = UpdatePhase.Downloading,
                                 versionName = check.release.versionName,
+                                pageUrl = check.release.pageUrl,
                                 error = null,
                             ),
                         )

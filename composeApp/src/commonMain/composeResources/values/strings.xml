@@ -67,6 +67,7 @@
     <string name="settings_update_downloading">Downloading… %1$s · %2$s/s</string>
     <string name="settings_update_unpacking">Unpacking and checking the archive…</string>
     <string name="settings_update_installing">Handing the file to the installer…</string>
+    <string name="settings_update_release_page">Release page</string>
     <string name="settings_update_up_to_date">You are on the latest version (%1$s).</string>
     <string name="settings_update_done">Downloaded %1$s.</string>
     <string name="settings_update_done_restart">Finish the installation in the installer window, then restart Pots.</string>

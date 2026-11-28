@@ -7,8 +7,9 @@ import kotlin.test.assertTrue
 
 /**
  * The manifest is the contract with `pots_publish.py`: `latest` carries the version, the build
- * number the APK was built with, and one entry per published file. The fixture below is a real
- * 3.21.5 publish with the APK and both Linux containers.
+ * number the APK was built with, and one entry per published file. The fixture below is
+ * schema-identical to what `pots_publish.py` writes for a 3.21.5 publish — the APK and both
+ * Linux containers — with synthetic sizes, dates and checksums.
  */
 class ManifestParsingTest {
 

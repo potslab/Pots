@@ -198,6 +198,7 @@ import pots.composeapp.generated.resources.settings_update_error_rate_limited
 import pots.composeapp.generated.resources.settings_update_error_server
 import pots.composeapp.generated.resources.settings_update_error_unsupported
 import pots.composeapp.generated.resources.settings_update_installing
+import pots.composeapp.generated.resources.settings_update_release_page
 import pots.composeapp.generated.resources.settings_update_retry
 import pots.composeapp.generated.resources.settings_update_unpacking
 import pots.composeapp.generated.resources.settings_update_unsupported
@@ -307,6 +308,8 @@ internal fun PotsGameSection(
  *
  * Both buttons are deliberate, one-shot actions: nothing is downloaded until «Обновить
  * приложение» is pressed, and the onboarding restart only rewrites the persisted wizard flags.
+ * The link under them opens the release page: the notes page the channel published once a check
+ * found an update, and the public apps page before that.
  */
 @Composable
 internal fun AppMaintenanceSection(
@@ -375,6 +378,14 @@ internal fun AppMaintenanceSection(
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(Res.string.settings_update_app))
+            }
+
+            val uriHandler = LocalUriHandler.current
+            TextButton(
+                onClick = { uriHandler.openUri(update.releasePageUrl) },
+                modifier = Modifier.handCursor(),
+            ) {
+                Text(stringResource(Res.string.settings_update_release_page))
             }
 
             UpdateStatusContent(
