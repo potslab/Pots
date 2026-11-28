@@ -34,14 +34,14 @@ winget install pusi-os.Pots
 
 | Platform | Format | Download |
 |----------|--------|----------|
-| Android | APK | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| macOS | DMG | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Windows | MSI | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Linux | DEB | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Linux | RPM | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Linux | AppImage | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Linux | Flatpak | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
-| Linux | Tarball | [GitHub Releases](https://github.com/pusi-os/pots/releases) |
+| Android | APK | [pots.guru/apps](https://pots.guru/apps/) |
+| macOS | DMG | [pots.guru/apps](https://pots.guru/apps/) |
+| Windows | MSI | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | DEB | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | RPM | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | AppImage | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | Flatpak | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | Tarball | [pots.guru/apps](https://pots.guru/apps/) |
 
 ## First Steps
 

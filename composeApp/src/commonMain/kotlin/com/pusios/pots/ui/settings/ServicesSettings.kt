@@ -519,6 +519,8 @@ private fun updateErrorText(error: UpdateError?): String = when (error) {
     UpdateError.NotEnoughSpace -> stringResource(Res.string.settings_update_error_not_enough_space)
     UpdateError.IncompleteDownload -> stringResource(Res.string.settings_update_error_incomplete)
     UpdateError.CorruptArchive -> stringResource(Res.string.settings_update_error_corrupt)
+    UpdateError.ChecksumMismatch -> stringResource(Res.string.settings_update_error_checksum)
+    UpdateError.SignatureMismatch -> stringResource(Res.string.settings_update_error_signature)
     UpdateError.NoAssetForPlatform -> stringResource(Res.string.settings_update_error_no_asset)
     UpdateError.UnsupportedPlatform, null -> stringResource(Res.string.settings_update_error_unsupported)
 }

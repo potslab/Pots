@@ -1,9 +1,9 @@
 # App update and onboarding replay
 
-**Last verified:** 2026-11-17
+**Last verified:** 2026-11-28
 
 Two deliberate, one-shot actions live in **Settings → Services**, in the card directly under
-PotsGame: replaying the first-launch wizard and updating Pots from its own GitHub releases.
+PotsGame: replaying the first-launch wizard and updating Pots from its own update channel.
 Neither runs on its own — an idle settings screen never touches the network and never
 downloads anything.
 
@@ -23,24 +23,43 @@ button starts a fresh chat and navigates back to it; the previous conversation s
 
 ## Update source
 
-The check reads `GET /repos/pusi-os/pots/releases/latest` and takes the single newest published
-release: GitHub already excludes drafts and pre-releases from that endpoint. Only the assets of
-that release are considered; the release notes are not shown in the app.
+The channel is the manifest `pots_publish.py` rewrites on every publish:
+`https://pots.guru/apps/manifest.json`. It carries the newest release under `latest` —
+`versionName`, the build's own `versionCode`, `notes`, `notesUrl` and one entry per published
+file (`os`, `arch`, `format`, `name`, `url`, `sizeBytes`, `sha256`, and `signatureSha256` for
+the APK) — plus a `history` tail the app does not read. The notes themselves are not shown in
+the app; the page behind `notesUrl` is what the «открыть страницу релиза» link points at.
+
+GitHub's `GET /repos/pusi-os/pots/releases/latest` is kept only as a fallback and is requested
+solely after the manifest request failed (no answer, 404, 5xx, or a body that is not a
+manifest). The project's GitHub account no longer exists, so the manifest is always the
+preferred answer; when both channels fail the app reports the manifest's error.
 
 ### Version comparison
 
-The comparison is numeric, never lexical. A GitHub release publishes only its tag (`v3.13.1`) —
-the APK's Android `versionCode` never leaves the build — so both sides are encoded through the
-same scheme: `major * 1_000_000 + minor * 1_000 + patch`, with minor and patch required to stay
-below 1000. `3.9.0` therefore sorts below `3.13.0`, which a string comparison gets backwards.
+The comparison is numeric, never lexical: `3.9.0` sorts below `3.13.0`, which a string
+comparison gets backwards.
+
+The version names decide first, encoded through the same scheme on both sides —
+`major * 1_000_000 + minor * 1_000 + patch`, with minor and patch required to stay below 1000 —
+because the release numbering is monotonic and is the one scale both sides always carry. Only
+when the names are equal can a build number settle it: the manifest's `versionCode` is compared
+with the installed package's own `versionCode` (read through `PackageManager` on Android), which
+is what makes a rebuild of the same version name an update. A GitHub tag publishes no build
+number, so a fallback release never compares its name-derived stand-in (`3.21.5` → 3021005)
+against the APK's real number (234) — that would call every release newer than the app. On
+desktop there is no installed build number to read, so the name decides alone.
+
 A local version string that cannot be encoded (a development build, for example) refuses to
 compare instead of guessing, and the update reports an unreadable-version error.
 
 ### Asset selection
 
-Assets follow the release job's naming: `Pots-<version>-<os>.<ext>`, plus
-`Pots-<version>-linux-<arch>.tar.gz` for the tarball, which carries an architecture token between
-the OS and the extension. Selection picks one asset for the running OS and CPU family:
+Selection picks one asset for the running OS and CPU family. `os` and `arch` are read from the
+manifest entry; for a channel that publishes only file names (GitHub) they are read from the
+release job's naming — `Pots-<version>-<os>.<ext>`, plus `Pots-<version>-linux-<arch>.tar.gz`
+for the tarball, which carries an architecture token between the OS and the extension. The
+container format is ranked from the file name in both cases:
 
 - Android → `.apk`
 - Windows → `.msi`
@@ -75,25 +94,45 @@ Before a byte is requested the app checks free space on the target volume, keepi
 headroom above the download size so a full disk cannot swallow the database. A transfer that
 lands fewer bytes than the release declares is rejected as incomplete.
 
+## Integrity
+
+What landed on disk is checked against what the channel published, and a file that fails any
+check is deleted instead of being handed to the installer:
+
+- the container header must match the file type its name promises, so a proxy error page saved
+  as an APK never reaches the package installer;
+- the file's SHA-256 must equal the manifest's `sha256` — hashed while streaming, so the file is
+  never assembled in memory;
+- an APK whose manifest entry carries `signatureSha256` must be signed with the same certificate
+  the installed package is signed with (`PackageManager.GET_SIGNING_CERTIFICATES`). A different
+  key cannot be installed over this app, and an unreadable local certificate is refused rather
+  than trusted.
+
+A GitHub fallback release publishes no checksum, so only the header check applies there.
+
 ## Errors
 
-Every failure ends with a concrete next step rather than an exception name: no connection,
-GitHub rate limiting (wait, or download from the releases page), release not found, server error,
-unreadable response, not enough space, interrupted transfer, corrupted container, no build for
-this platform, and self-update unsupported. A failed run can be retried from the same button.
+Every failure ends with a concrete next step rather than an exception name: no connection, the
+update server limiting requests (wait, or download from pots.guru/apps), release not found,
+server error, unreadable response, not enough space, interrupted transfer, corrupted container,
+checksum mismatch, APK signed with another key, no build for this platform, and self-update
+unsupported. A failed run can be retried from the same button.
 
 ## Key Files
 
 | File | Purpose |
 |---|---|
-| `composeApp/src/commonMain/.../update/AppUpdate.kt` | Release parsing, numeric version encoding, asset selection, container header checks, error taxonomy |
-| `composeApp/src/commonMain/.../update/AppUpdateManager.kt` | Release check and chunked download with progress, speed, disk-space guard and cancellation |
-| `composeApp/src/commonMain/.../update/UpdatePlatform.kt` | Platform contract: update file sink, host architecture, installer hand-off |
+| `composeApp/src/commonMain/.../update/AppUpdate.kt` | Manifest and GitHub parsing, numeric version encoding, version comparison, asset selection, container header checks, error taxonomy |
+| `composeApp/src/commonMain/.../update/AppUpdateManager.kt` | Channel order (manifest, then GitHub), release check, chunked download with progress, speed, disk-space guard, checksum and signature checks, cancellation |
+| `composeApp/src/commonMain/.../update/Sha256.kt` | Streaming SHA-256 in common code, so the manifest checksum works on every target |
+| `composeApp/src/commonMain/.../update/UpdatePlatform.kt` | Platform contract: update file sink, host architecture, installed versionCode and signing certificate, installer hand-off |
 | `composeApp/src/jvmShared/.../update/UpdatePlatform.jvmShared.kt` | Android/desktop sink and architecture detection |
+| `composeApp/src/desktopMain/.../update/UpdatePlatform.desktop.kt` | No installed build number or certificate on desktop |
+| `composeApp/src/androidMain/.../update/UpdatePlatform.android.kt` | Installed `versionCode` and APK signing certificate through `PackageManager` |
 | `composeApp/src/desktopMain/.../update/UpdateInstaller.desktop.kt` | Hands the file to the desktop OS handler |
 | `composeApp/src/androidMain/.../update/UpdateInstaller.android.kt` | Hands the APK to the package installer through the existing FileProvider opener |
 | `composeApp/src/commonMain/.../ui/settings/AppUpdateUiState.kt` | Update phases and the state the settings section renders |
 | `composeApp/src/commonMain/.../ui/settings/ServicesSettings.kt` | `AppMaintenanceSection` — the two buttons and the progress area |
 | `composeApp/src/commonMain/.../ui/settings/SettingsViewModel.kt` | Drives the check, the download and the installer hand-off |
 | `composeApp/src/commonMain/.../ui/chat/ChatViewModel.kt` | `restartOnboarding()` — reopens the wizard on a fresh chat |
-| `composeApp/src/commonTest/.../update/` | Mock-HTTP tests: parsing, version order, asset selection, every error branch |
+| `composeApp/src/commonTest/.../update/` | Mock-HTTP tests: manifest and GitHub parsing, version order, asset selection, channel fallback, checksums, signatures, every error branch |

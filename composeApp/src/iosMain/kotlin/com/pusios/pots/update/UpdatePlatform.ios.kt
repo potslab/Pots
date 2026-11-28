@@ -8,5 +8,11 @@ actual fun openUpdateFileSink(fileName: String): UpdateFileSink? = null
 
 actual val hostArchitecture: UpdateArch = UpdateArch.Arm64
 
+/** The App Store owns the installed build; there is no versionCode or certificate to read. */
+actual fun installedVersionCode(): Long? = null
+
+/** The App Store owns signing; nothing here can be compared with a channel's APK certificate. */
+actual fun installedSignatureSha256(): String? = null
+
 /** Nothing to launch: the App Store owns installation. */
 actual fun openDownloadedUpdate(fileName: String): Boolean = false

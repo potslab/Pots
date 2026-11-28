@@ -30,6 +30,20 @@ expect fun openUpdateFileSink(fileName: String): UpdateFileSink?
 expect val hostArchitecture: UpdateArch
 
 /**
+ * The installed build's own `versionCode`, where the platform tracks one (Android), or null.
+ *
+ * The update channel publishes a build number of its own; only a platform that can read the
+ * installed one may compare the two — everywhere else the version name is the only scale.
+ */
+expect fun installedVersionCode(): Long?
+
+/**
+ * Lowercase hex SHA-256 of the certificate the installed package is signed with, or null where
+ * the platform cannot tell. An update signed by another key cannot be installed over this app.
+ */
+expect fun installedSignatureSha256(): String?
+
+/**
  * Hands a downloaded update to the platform installer: the APK package installer on Android,
  * the OS handler for `.dmg`/`.msi`/`.deb`/`.rpm`/`.AppImage` on desktop.
  *

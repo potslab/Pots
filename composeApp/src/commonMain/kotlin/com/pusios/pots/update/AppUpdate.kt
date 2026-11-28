@@ -4,49 +4,74 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** GitHub's "latest published release" endpoint for Pots. */
+/**
+ * The Pots update channel: the manifest the release job rewrites on every publish
+ * (`pots_publish.py`), next to the builds it describes.
+ */
+const val POTS_MANIFEST_URL = "https://pots.guru/apps/manifest.json"
+
+/**
+ * The old GitHub Releases endpoint. The project's GitHub account is gone, so this is only a
+ * fallback for when the manifest above cannot be read — never the primary source.
+ */
 const val POTS_RELEASES_URL = "https://api.github.com/repos/pusi-os/pots/releases/latest"
 
 /** Public page a user can fall back to when the in-app update cannot run. */
-const val POTS_RELEASES_PAGE = "https://github.com/pusi-os/pots/releases/latest"
+const val POTS_RELEASES_PAGE = "https://pots.guru/apps/"
 
 /** One downloadable file attached to a release. */
 data class ReleaseAsset(
     val name: String,
     val sizeBytes: Long,
     val downloadUrl: String,
+    /** Lowercase hex SHA-256 of the file, when the channel publishes one (the manifest does). */
+    val sha256: String? = null,
+    /** Lowercase hex SHA-256 of the APK signing certificate, when the channel publishes one. */
+    val signatureSha256: String? = null,
+    /** The OS the channel declares for this asset; null means "read it from the name". */
+    val declaredOs: UpdateOs? = null,
+    /** The CPU family the channel declares for this asset; null means "read it from the name". */
+    val declaredArch: UpdateArch? = null,
 ) {
     /**
-     * The OS this asset belongs to, read from the `<name>-<os>.<ext>` convention of the release
-     * job — and from `<name>-<os>-<arch>.<ext>` for the tarball, which carries an architecture
-     * token before the extension.
+     * The OS this asset belongs to: what the channel declared, or — for a channel that only
+     * publishes file names (GitHub) — the `<name>-<os>.<ext>` convention of the release job,
+     * and `<name>-<os>-<arch>.<ext>` for the tarball, which carries an architecture token
+     * before the extension.
      */
     val os: UpdateOs?
-        get() = UpdateOs.entries.firstOrNull {
+        get() = declaredOs ?: UpdateOs.entries.firstOrNull {
             name.contains("-${it.assetToken}.") || name.contains("-${it.assetToken}-")
         }
 
     /**
-     * The CPU family the asset is built for, or null when its name does not say — the
+     * The CPU family the asset is built for, or null when nothing says — the
      * `.deb`/`.rpm`/`.AppImage`/`.flatpak` builds are named without an architecture token,
      * the tarball is the only one that carries it.
      */
     val arch: UpdateArch?
-        get() = when {
+        get() = declaredArch ?: when {
             name.contains("aarch64") || name.contains("arm64") -> UpdateArch.Arm64
             name.contains("x86_64") || name.contains("amd64") || name.contains("x64") -> UpdateArch.X64
             else -> null
         }
 }
 
-/** A parsed GitHub release. */
+/** A parsed release from the update channel. */
 data class AppRelease(
     val versionName: String,
-    /** [versionCodeOf] of [versionName] — the only comparable signal a release publishes. */
+    /** The build number to compare: the channel's own when it publishes one, else [versionCodeOf]. */
     val versionCode: Long,
     val notes: String,
     val pageUrl: String,
     val assets: List<ReleaseAsset>,
+    /**
+     * The channel's own build number, or null when it publishes none (a GitHub tag carries
+     * only a name). Only a published number may be compared with the installed package's
+     * `versionCode`: a name-derived stand-in lives on another scale (`3.21.5` → 3021005 against
+     * the APK's 234), so mixing the two would call every release older than the app.
+     */
+    val publishedVersionCode: Long? = null,
 )
 
 enum class UpdateOs(val assetToken: String, val formats: List<String>) {
@@ -62,12 +87,23 @@ enum class UpdateOs(val assetToken: String, val formats: List<String>) {
 
 enum class UpdateArch { X64, Arm64 }
 
+/** The OS an update channel's `os` field names, or null when it names an unknown one. */
+fun osFromToken(token: String): UpdateOs? =
+    UpdateOs.entries.firstOrNull { it.assetToken == token.trim().lowercase() }
+
+/** The CPU family an update channel's `arch` field names, or null when it names an unknown one. */
+fun archFromToken(token: String): UpdateArch? = when (token.trim().lowercase()) {
+    "arm64", "aarch64" -> UpdateArch.Arm64
+    "x64", "x86_64", "amd64" -> UpdateArch.X64
+    else -> null
+}
+
 /** Why an update could not be checked, downloaded or handed over. */
 enum class UpdateError {
-    /** The request never reached GitHub: offline, DNS, timeout. */
+    /** The request never reached the update server: offline, DNS, timeout. */
     NetworkError,
 
-    /** GitHub answered 403/429 — the unauthenticated rate limit. */
+    /** The server answered 403/429 — a rate limit or a refused request. */
     RateLimited,
     NotFound,
     ServerError,
@@ -82,6 +118,12 @@ enum class UpdateError {
 
     /** The container header does not match the file type its name promises. */
     CorruptArchive,
+
+    /** The downloaded bytes do not hash to the SHA-256 the update channel publishes for them. */
+    ChecksumMismatch,
+
+    /** The APK is signed with a different certificate than the installed app. */
+    SignatureMismatch,
 
     /** The release has no build for this OS/architecture. */
     NoAssetForPlatform,
@@ -141,7 +183,7 @@ fun versionCodeOf(versionName: String): Long? {
     return major * 1_000_000 + minor * 1_000 + patch
 }
 
-private val releaseJson = Json { ignoreUnknownKeys = true }
+private val channelJson = Json { ignoreUnknownKeys = true }
 
 @Serializable
 private data class ReleaseDto(
@@ -161,7 +203,7 @@ private data class AssetDto(
 /** Parses a `GET /releases/latest` body; null when it carries no usable version or assets. */
 fun parseRelease(body: String): AppRelease? {
     val dto = try {
-        releaseJson.decodeFromString<ReleaseDto>(body)
+        channelJson.decodeFromString<ReleaseDto>(body)
     } catch (_: Exception) {
         return null
     }
@@ -181,12 +223,105 @@ fun parseRelease(body: String): AppRelease? {
     )
 }
 
+@Serializable
+private data class ManifestDto(
+    val latest: ManifestReleaseDto? = null,
+)
+
+@Serializable
+private data class ManifestReleaseDto(
+    val versionName: String = "",
+    val versionCode: Long = 0,
+    val notes: String = "",
+    val notesUrl: String = "",
+    val assets: List<ManifestAssetDto> = emptyList(),
+)
+
+@Serializable
+private data class ManifestAssetDto(
+    val os: String = "",
+    val arch: String = "",
+    val name: String = "",
+    val url: String = "",
+    val sizeBytes: Long = 0,
+    val sha256: String = "",
+    val signatureSha256: String? = null,
+)
+
+/**
+ * Parses `https://pots.guru/apps/manifest.json` — schema 1, written by `pots_publish.py` on
+ * every publish. Null when the body carries no usable latest release.
+ *
+ * `versionCode` is the manifest's own build number, exactly as published; [versionCodeOf] is
+ * only the fallback for a manifest that omits it. The `format` field is not read: the container
+ * is ranked from the file name, exactly as for the GitHub payload. An asset without a SHA-256 is
+ * dropped — the manifest always carries one, and a file the channel cannot vouch for must not be
+ * offered.
+ */
+fun parseManifest(body: String): AppRelease? {
+    val latest = try {
+        channelJson.decodeFromString<ManifestDto>(body).latest
+    } catch (_: Exception) {
+        return null
+    } ?: return null
+
+    val versionName = latest.versionName.trim().removePrefix("v").removePrefix("V")
+    if (versionName.isBlank()) return null
+    val publishedCode = latest.versionCode.takeIf { it > 0L }
+    val versionCode = publishedCode ?: versionCodeOf(versionName) ?: return null
+
+    val assets = latest.assets.mapNotNull { asset ->
+        if (asset.name.isBlank() || asset.url.isBlank()) return@mapNotNull null
+        val sha256 = asset.sha256.trim().lowercase().takeIf { it.length == 64 } ?: return@mapNotNull null
+        ReleaseAsset(
+            name = asset.name.substringAfterLast('/'),
+            sizeBytes = asset.sizeBytes,
+            downloadUrl = asset.url,
+            sha256 = sha256,
+            signatureSha256 = asset.signatureSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+            declaredOs = osFromToken(asset.os),
+            declaredArch = archFromToken(asset.arch),
+        )
+    }
+    if (assets.isEmpty()) return null
+
+    return AppRelease(
+        versionName = versionName,
+        versionCode = versionCode,
+        notes = latest.notes.trim(),
+        pageUrl = latest.notesUrl.trim().ifBlank { POTS_RELEASES_PAGE },
+        assets = assets,
+        publishedVersionCode = publishedCode,
+    )
+}
+
+/**
+ * Compares [release] with the running build: positive when the release is newer, zero when it is
+ * the same build, negative when it is older. Null when [currentVersionName] cannot be encoded, so
+ * the caller can report an unreadable local version instead of guessing.
+ *
+ * The version names decide first — that numbering is monotonic and is the one scale both sides
+ * always carry. Only when the names are equal can a build number settle it, and only the
+ * channel's own number may be compared with the installed package's `versionCode`.
+ */
+fun compareVersions(release: AppRelease, currentVersionName: String, currentVersionCode: Long?): Int? {
+    val currentNameCode = versionCodeOf(currentVersionName) ?: return null
+    val releaseNameCode = versionCodeOf(release.versionName) ?: return null
+    if (releaseNameCode != currentNameCode) return releaseNameCode.compareTo(currentNameCode)
+
+    val published = release.publishedVersionCode ?: return 0
+    if (currentVersionCode == null) return 0
+    return published.compareTo(currentVersionCode)
+}
+
 /**
  * The single asset that should be installed on [os]/[arch].
  *
  * Assets built for another CPU family are dropped rather than ranked, so an arm64 host
  * never receives an x86_64 tarball; names without an architecture token (`.deb`, `.rpm`,
  * `.AppImage`, `.flatpak`, `.dmg`, `.msi`, `.apk`) are architecture-neutral as published.
+ * The manifest declares `os`/`arch` for every asset; for a channel that publishes only names
+ * (GitHub) both are read from the file name.
  */
 fun selectAsset(release: AppRelease, os: UpdateOs, arch: UpdateArch): ReleaseAsset? = release.assets
     .filter { it.os == os && os.formatRank(it.name) >= 0 }

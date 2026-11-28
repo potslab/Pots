@@ -132,7 +132,8 @@ class AppUpdateManagerCheckTest {
         }
         manager(engine).check()
 
-        assertEquals(listOf(POTS_RELEASES_URL), requests)
+        // The manifest is the channel; GitHub is only read because this body is not a manifest.
+        assertEquals(listOf(POTS_MANIFEST_URL, POTS_RELEASES_URL), requests)
     }
 
     @Test

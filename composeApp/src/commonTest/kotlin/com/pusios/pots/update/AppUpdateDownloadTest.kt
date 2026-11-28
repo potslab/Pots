@@ -51,13 +51,15 @@ class AppUpdateDownloadTest {
         override fun freeSpaceBytes(): Long = freeBytes
     }
 
-    private fun manager(engine: MockEngine, sink: UpdateFileSink): AppUpdateManager = AppUpdateManager(
-        client = HttpClient(engine),
-        currentVersionName = "3.13.1",
-        os = UpdateOs.Android,
-        arch = UpdateArch.Arm64,
-        sinkFactory = { sink },
-    )
+    private fun manager(engine: MockEngine, sink: UpdateFileSink, installedSignature: String? = null): AppUpdateManager =
+        AppUpdateManager(
+            client = HttpClient(engine),
+            currentVersionName = "3.13.1",
+            os = UpdateOs.Android,
+            arch = UpdateArch.Arm64,
+            installedSignature = { installedSignature },
+            sinkFactory = { sink },
+        )
 
     private fun assetHost(payload: ByteArray, status: HttpStatusCode = HttpStatusCode.OK) = MockEngine { _ ->
         respond(
@@ -224,5 +226,97 @@ class AppUpdateDownloadTest {
         val result = manager.download(ReleaseAsset("Pots-3.14.0-android.apk", 1, "https://example/a.apk"))
 
         assertEquals(UpdateDownload.Failed(UpdateError.UnsupportedPlatform), result)
+    }
+
+    @Test
+    fun aFileThatDoesNotMatchTheManifestChecksumIsNotInstalled() = runTest {
+        val payload = apkPayload()
+        val sink = RecordingSink()
+
+        val result = manager(assetHost(payload), sink).download(
+            ReleaseAsset(
+                name = "Pots-3.21.5-android.apk",
+                sizeBytes = payload.size.toLong(),
+                downloadUrl = "https://example/a.apk",
+                sha256 = "0".repeat(64),
+            ),
+        )
+
+        assertEquals(UpdateDownload.Failed(UpdateError.ChecksumMismatch), result)
+        assertTrue(sink.deleted, "a file the manifest does not vouch for must not stay on disk")
+    }
+
+    @Test
+    fun aFileThatMatchesTheManifestChecksumIsInstalled() = runTest {
+        val payload = apkPayload()
+        val sink = RecordingSink()
+
+        val result = manager(assetHost(payload), sink).download(
+            ReleaseAsset(
+                name = "Pots-3.21.5-android.apk",
+                sizeBytes = payload.size.toLong(),
+                downloadUrl = "https://example/a.apk",
+                sha256 = sha256Hex(payload),
+            ),
+        )
+
+        assertEquals(UpdateDownload.Ready("Pots-3.21.5-android.apk"), result)
+        assertFalse(sink.deleted)
+    }
+
+    @Test
+    fun anApkSignedByAnotherKeyIsRefused() = runTest {
+        val payload = apkPayload()
+        val sink = RecordingSink()
+
+        val result = manager(assetHost(payload), sink, installedSignature = "1".repeat(64)).download(
+            ReleaseAsset(
+                name = "Pots-3.21.5-android.apk",
+                sizeBytes = payload.size.toLong(),
+                downloadUrl = "https://example/a.apk",
+                sha256 = sha256Hex(payload),
+                signatureSha256 = "2".repeat(64),
+            ),
+        )
+
+        assertEquals(UpdateDownload.Failed(UpdateError.SignatureMismatch), result)
+        assertTrue(sink.deleted)
+    }
+
+    @Test
+    fun anApkSignedByTheInstalledKeyIsInstalled() = runTest {
+        val payload = apkPayload()
+        val sink = RecordingSink()
+
+        val result = manager(assetHost(payload), sink, installedSignature = "2".repeat(64)).download(
+            ReleaseAsset(
+                name = "Pots-3.21.5-android.apk",
+                sizeBytes = payload.size.toLong(),
+                downloadUrl = "https://example/a.apk",
+                sha256 = sha256Hex(payload),
+                signatureSha256 = "2".repeat(64),
+            ),
+        )
+
+        assertEquals(UpdateDownload.Ready("Pots-3.21.5-android.apk"), result)
+    }
+
+    @Test
+    fun anApkWhoseInstalledSignatureCannotBeReadIsRefused() = runTest {
+        val payload = apkPayload()
+        val sink = RecordingSink()
+
+        val result = manager(assetHost(payload), sink, installedSignature = null).download(
+            ReleaseAsset(
+                name = "Pots-3.21.5-android.apk",
+                sizeBytes = payload.size.toLong(),
+                downloadUrl = "https://example/a.apk",
+                sha256 = sha256Hex(payload),
+                signatureSha256 = "2".repeat(64),
+            ),
+        )
+
+        assertEquals(UpdateDownload.Failed(UpdateError.SignatureMismatch), result)
+        assertTrue(sink.deleted)
     }
 }
