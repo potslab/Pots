@@ -35,8 +35,8 @@ data class PotsikVoiceButtons(
  *
  * Listening and speech take every action. Finalising is the engine producing the
  * result: the buttons stay on screen, disabled, because a command during that
- * moment would race the result it is waiting for. An error replaces [Повторить]
- * for [Отправить] — there is nothing to send, and the loop is paused.
+ * moment would race the result it is waiting for. An error swaps the send for a
+ * retry: there is nothing to send, and the loop is paused.
  */
 fun potsikVoiceButtons(phase: RecordingPhase): PotsikVoiceButtons = when (phase) {
     RecordingPhase.Listening,
@@ -137,5 +137,40 @@ fun potsikVoiceOutcome(
         }
 
         PotsikVoiceAction.Retry -> PotsikVoiceOutcome.Retry
+    }
+}
+
+/**
+ * The bridge between the loop's transcript and the field's draft.
+ *
+ * The loop keeps its transcript after a session ends — the chat's composer is
+ * where that text goes — so the overlay has two writers of the same phrase: a
+ * bubble action, which moves it into the draft, and the overlay's `close`,
+ * which folds whatever was recognised before the window goes away. Without a
+ * memory of what has already been folded, the two write it twice, and a window
+ * reopened on the same transcript folds it again.
+ *
+ * [onTranscript] is fed every transcript value; a blank one means the loop
+ * cleared it for a new session, so a phrase said again is folded again.
+ */
+class PotsikVoiceFold {
+
+    /** The phrase an action has already put into the draft, trimmed. */
+    private var folded: String = ""
+
+    /** The loop's transcript changed: an empty one starts the memory over. */
+    fun onTranscript(transcript: String) {
+        if (transcript.isBlank()) folded = ""
+    }
+
+    /** [transcript] has just been put into the draft by an action. */
+    fun folded(transcript: String) {
+        folded = transcript.trim()
+    }
+
+    /** What [PotsikCloudOverlay.close] still has to fold, or null when it is already there. */
+    fun remainder(transcript: String): String? {
+        val said = transcript.trim()
+        return said.takeIf { it.isNotEmpty() && it != folded }
     }
 }

@@ -69,6 +69,7 @@ import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
 import com.pusios.pots.ui.potsik.PotsikShotUi
 import com.pusios.pots.ui.potsik.PotsikVoiceAction
+import com.pusios.pots.ui.potsik.PotsikVoiceFold
 import com.pusios.pots.ui.potsik.PotsikVoiceOutcome
 import com.pusios.pots.ui.potsik.PotsikVoiceTail
 import com.pusios.pots.ui.potsik.isScreenTrouble
@@ -76,6 +77,7 @@ import com.pusios.pots.ui.potsik.potsikCloudInputTop
 import com.pusios.pots.ui.potsik.potsikCloudInputsEnabled
 import com.pusios.pots.ui.potsik.potsikCloudPlacement
 import com.pusios.pots.ui.potsik.potsikCloudSendEnabled
+import com.pusios.pots.ui.potsik.potsikCloudShowsVoiceBubble
 import com.pusios.pots.ui.potsik.potsikCloudWindowSize
 import com.pusios.pots.ui.potsik.potsikScreenshotSizeLabel
 import com.pusios.pots.ui.potsik.potsikVoiceBubblePlacement
@@ -195,6 +197,16 @@ internal class PotsikCloudOverlay(
     }
 
     private val cloudState = mutableStateOf(PotsikCloudState())
+
+    /**
+     * What the overlay has already moved from the loop's transcript into the
+     * field's draft.
+     *
+     * The loop keeps its transcript after a session ends, so [close] and a
+     * bubble action would both fold the same phrase; the memory makes the fold
+     * happen once, and stops a reopened window from folding it again.
+     */
+    private val voiceFold = PotsikVoiceFold()
 
     /**
      * True when the voice bubble had to go under the character, so its tail
@@ -403,9 +415,10 @@ internal class PotsikCloudOverlay(
         // Whatever was recognised and not sent is not thrown away with the
         // window: it goes into the field's draft, so «ничего не терять» holds on
         // every path that closes the cloud — the app coming back, the screen
-        // going off, a double tap on the character.
-        val said = handsFree.transcript.value.trim()
-        if (said.isNotEmpty()) {
+        // going off, a double tap on the character. A phrase a bubble action
+        // already moved there is not folded a second time: the loop keeps its
+        // transcript after the session ends, so the remainder is what close owes.
+        voiceFold.remainder(handsFree.transcript.value)?.let { said ->
             PotsikCloudDraft.set(joinDictation(PotsikCloudDraft.text.value, said))
         }
         handsFree.stop()
@@ -452,7 +465,7 @@ internal class PotsikCloudOverlay(
     }
 
     private fun buildParams(pet: WindowManager.LayoutParams): WindowManager.LayoutParams {
-        val size = potsikCloudWindowSize(state, voiceAvailable)
+        val size = potsikCloudWindowSize(state, voiceAvailable, voiceBubble = isVoiceBubble(state))
         val density = context.resources.displayMetrics.density
         val params = WindowManager.LayoutParams(
             (size.widthDp * density).roundToInt(),
@@ -472,12 +485,21 @@ internal class PotsikCloudOverlay(
         return params
     }
 
+    /**
+     * True when the window holds the voice bubble: a live session, or one that
+     * failed and waits for its retry. Both are the plate with its four actions,
+     * so both take the bubble's own size and its placement order.
+     */
+    private fun isVoiceBubble(state: PotsikCloudState): Boolean =
+        potsikCloudShowsVoiceBubble(state, handsFree.recording.value != null)
+
     private fun place(params: WindowManager.LayoutParams, pet: WindowManager.LayoutParams) {
         val metrics = context.resources.displayMetrics
         // The voice bubble is wider than the pill and never fits beside him, so
         // it has its own order — above, then below, then above clamped — and its
-        // tail follows the side it ended up on.
-        if (state.phase == PotsikCloudPhase.Listening && handsFree.recording.value != null) {
+        // tail follows the side it ended up on. A failed session is the same
+        // bubble, so it is placed the same way.
+        if (isVoiceBubble(state)) {
             val bubble = potsikVoiceBubblePlacement(
                 petX = pet.x,
                 petY = pet.y,
@@ -535,7 +557,7 @@ internal class PotsikCloudOverlay(
         if (previous.phase != next.phase) onPhase(next.phase)
         val view = shell ?: return
         val params = view.windowParams ?: return
-        val size = potsikCloudWindowSize(next, voiceAvailable)
+        val size = potsikCloudWindowSize(next, voiceAvailable, voiceBubble = isVoiceBubble(next))
         val density = context.resources.displayMetrics.density
         val width = (size.widthDp * density).roundToInt()
         val height = (size.heightDp * density).roundToInt()
@@ -639,11 +661,15 @@ internal class PotsikCloudOverlay(
                             // loop reopens the microphone by itself in two seconds.
                             HandsFreeStatus.NoMatch -> PotsikCloudState(
                                 phase = PotsikCloudPhase.Error,
+                                transcript = handsFree.transcript.value,
                                 trouble = PotsikCloudTrouble.NoMatch,
                             )
 
                             HandsFreeStatus.Error -> PotsikCloudState(
                                 phase = PotsikCloudPhase.Error,
+                                // What was recognised before the failure stays on
+                                // the bubble: the error row replaces only the send.
+                                transcript = handsFree.transcript.value,
                                 trouble = when (handsFree.error.value) {
                                     SpeechToTextError.PermissionDenied -> PotsikCloudTrouble.PermissionDenied
 
@@ -666,6 +692,9 @@ internal class PotsikCloudOverlay(
             }
             launch {
                 handsFree.transcript.collect { partial ->
+                    // The loop cleared its transcript for a new session: what
+                    // the draft already holds is no longer «the current phrase».
+                    voiceFold.onTranscript(partial)
                     if (state.phase == PotsikCloudPhase.Listening) {
                         cloudState.value = state.copy(transcript = partial)
                     }
@@ -999,6 +1028,8 @@ internal class PotsikCloudOverlay(
 
             is PotsikVoiceOutcome.KeepText -> {
                 outcome.text?.let(PotsikCloudDraft::set)
+                // The phrase is in the draft now; close() must not fold it again.
+                voiceFold.folded(handsFree.transcript.value)
                 handsFree.finishListening()
                 // The field is where the text goes. The loop already let go of
                 // the microphone, so opening it cannot collide with a session.
@@ -1007,6 +1038,8 @@ internal class PotsikCloudOverlay(
 
             is PotsikVoiceOutcome.Cancel -> {
                 outcome.text?.let(PotsikCloudDraft::set)
+                // Same as keep-text: the phrase is in the draft, not pending.
+                voiceFold.folded(handsFree.transcript.value)
                 onCancel()
             }
 

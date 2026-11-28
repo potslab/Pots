@@ -237,9 +237,14 @@ fun PotsikCloudCapsule(
                     onScreen = onScreen,
                 )
 
-                // The voice bubble replaces the pill while a session lives: the
-                // same plate the chat draws, with the overlay's four actions.
-                PotsikCloudPhase.Listening -> {
+                // The voice bubble replaces the pill while a session lives, and
+                // stays for a session that failed: the reason, the live text and
+                // «Повторить» are the plate's own row, and the pill is too narrow
+                // to hold them. Every other error has no recording behind it and
+                // falls through to the pill.
+                PotsikCloudPhase.Listening,
+                PotsikCloudPhase.Error,
+                -> {
                     val session = recording
                     if (session != null) {
                         PotsikCloudVoiceBubble(

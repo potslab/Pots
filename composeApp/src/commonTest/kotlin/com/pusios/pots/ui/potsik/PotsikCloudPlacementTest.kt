@@ -2,6 +2,7 @@ package com.pusios.pots.ui.potsik
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -195,6 +196,34 @@ class PotsikCloudPlacementTest {
         // and the text needs room beside them, which is what the 288 buys.
         assertTrue(bubble.widthDp >= 4f * POTSIK_CLOUD_BUTTON_DP + 3 * 4 + 2 * POTSIK_CLOUD_GAP_DP)
         assertTrue(bubble.widthDp > POTSIK_CLOUD_PILL_WIDTH_DP)
+    }
+
+    @Test
+    fun `a failed voice session keeps the bubble, not the pill`() {
+        // With a recording behind it, the error is the plate's own row — the
+        // reason, the live text and «Повторить» — and the pill cannot hold it.
+        val failed = PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.NoMatch)
+        assertEquals(
+            potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Listening)),
+            potsikCloudWindowSize(failed, voiceBubble = true),
+        )
+        // An error without a session behind it — a failed screen capture, an
+        // unsent question — stays the pill it always was.
+        assertEquals(
+            potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Thinking)),
+            potsikCloudWindowSize(failed),
+        )
+    }
+
+    @Test
+    fun `the bubble is drawn for a live session and for a failed one`() {
+        val listening = PotsikCloudState(phase = PotsikCloudPhase.Listening)
+        val error = PotsikCloudState(phase = PotsikCloudPhase.Error)
+        assertTrue(potsikCloudShowsVoiceBubble(listening, hasRecording = true))
+        assertTrue(potsikCloudShowsVoiceBubble(error, hasRecording = true))
+        assertFalse(potsikCloudShowsVoiceBubble(error, hasRecording = false))
+        assertFalse(potsikCloudShowsVoiceBubble(PotsikCloudState(phase = PotsikCloudPhase.Menu), hasRecording = true))
+        assertFalse(potsikCloudShowsVoiceBubble(PotsikCloudState(phase = PotsikCloudPhase.TextInput), hasRecording = true))
     }
 
     @Test

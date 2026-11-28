@@ -105,7 +105,7 @@ asynchronous, so reusing one instance made the second «Голос» of a sessio
 | `Listening` | the voice bubble: the microphone's own wave, an LED clock, the live text and four actions (see below) | `IDLE_BREATHE` with the idle roll's own lean |
 | `Thinking` | «Думаю…» + three dots, [Отмена] after 3 s | `WORKING` |
 | `Speaking` | two lines of the answer + [Стоп] | `SPEAKING` |
-| `Error` | one line of the reason + [Повторить] | `ERROR` |
+| `Error` | a failed voice session keeps the bubble: the reason, the live text and [Повторить]; every other error is one line of the reason + [Повторить] | `ERROR` |
 
 The character is driven by the app's own `PotsikPhase` — no new poses were
 added for the cloud.
@@ -168,6 +168,25 @@ vector icons. What each one does is decided by `potsikVoiceOutcome` in
 A phrase said over a typed draft keeps both (`joinDictation`), exactly as the
 loop's own submit does.
 
+**A failed session is the same bubble.** The recognizer's error and the 15 s
+watchdog leave the plate on screen: the reason replaces the live text and
+[Повторить] replaces [Отправить] (`potsikVoiceButtons(RecordingPhase.Error)`), so
+the user retries from the surface that was recording instead of watching it turn
+into a different-shaped pill. `potsikCloudShowsVoiceBubble` is the rule — a
+recording plus the `Listening` or `Error` phase — and
+`potsikCloudWindowSize(..., voiceBubble = true)` keeps the window 288 dp wide for
+it. An error with no session behind it (a failed screen capture, a question that
+could not be sent) has no recording and stays the pill it always was.
+
+**One phrase, one fold.** The loop keeps its transcript after a session ends —
+the chat's composer is where that text goes — so two paths write the same phrase
+into `PotsikCloudDraft`: a bubble action, and `close`. `PotsikVoiceFold` is the
+memory between them: an action records what it moved, `close` folds only the
+remainder, and a transcript cleared by a new session resets the memory. Without
+it «вставить в поле без отправки», followed by a tap beside the window, put
+«привет привет» in the field — and a `close` after `clearIfAnswerTo` had wiped a
+sent field resurrected the phrase.
+
 **A recording is not closed out from under the user.** A tap beside the window, a
 drag of the character and a rotation are things done *around* him while talking,
 and each used to kill the session. Now the outside tap is ignored while
@@ -177,9 +196,11 @@ coming back, the screen going off, a double tap — folds whatever was recognise
 into `PotsikCloudDraft` first. Nothing said is thrown away.
 
 Tested without a device: `PotsikCloudPlacementTest` (the bubble's size, its fit
-on a 320 dp screen, above / below / clamped) and `PotsikVoiceBubbleTest` (cancel
-and keep-text send nothing, send with an empty transcript does nothing, the
-button set per phase).
+on a 320 dp screen, above / below / clamped, and that a failed session keeps the
+bubble's size while an error without a recording keeps the pill's) and
+`PotsikVoiceBubbleTest` (cancel and keep-text send nothing, send with an empty
+transcript does nothing, the button set per phase, and the chain «action →
+close» folding the phrase exactly once).
 
 ## Flow 2 — text
 

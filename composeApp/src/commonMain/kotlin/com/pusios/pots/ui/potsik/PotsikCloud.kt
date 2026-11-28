@@ -431,9 +431,17 @@ data class PotsikCloudSize(val widthDp: Float, val heightDp: Float)
  * without a recognizer the menu carries a line of explanation above the capsule,
  * and the window has to grow by [POTSIK_CLOUD_NOTICE_HEIGHT_DP] or the line is
  * clipped by the window's own bounds.
+ *
+ * [voiceBubble] is the other: a failed voice session keeps the bubble on screen
+ * (see [potsikCloudShowsVoiceBubble]), and the error row is the bubble's own
+ * size — the pill cannot hold four actions.
  */
-fun potsikCloudWindowSize(state: PotsikCloudState, voiceAvailable: Boolean = true): PotsikCloudSize {
-    val size = baseCloudSize(state, voiceAvailable)
+fun potsikCloudWindowSize(
+    state: PotsikCloudState,
+    voiceAvailable: Boolean = true,
+    voiceBubble: Boolean = false,
+): PotsikCloudSize {
+    val size = baseCloudSize(state, voiceAvailable, voiceBubble)
     // The assist note sits above the capsule like the no-recognizer line: the
     // window has to grow by it, or the line is clipped by the window's own
     // bounds and the user never learns the screen was read.
@@ -459,7 +467,24 @@ private val ASSIST_NOTE_PHASES = setOf(
     PotsikCloudPhase.Error,
 )
 
-private fun baseCloudSize(state: PotsikCloudState, voiceAvailable: Boolean): PotsikCloudSize = when (state.phase) {
+/**
+ * True when the cloud draws the voice bubble rather than the pill.
+ *
+ * A live session ([PotsikCloudPhase.Listening]) and a session that failed and
+ * waits for its retry ([PotsikCloudPhase.Error]) are the two phases where the
+ * bubble's four actions exist. Every other error — a screen capture that failed,
+ * an unsent question — has no recording behind it and stays a pill. The
+ * recording is a parameter and not a field of [PotsikCloudState]: it carries a
+ * `TimeMark`, and a data class holding one compares badly.
+ */
+fun potsikCloudShowsVoiceBubble(state: PotsikCloudState, hasRecording: Boolean): Boolean =
+    hasRecording && (state.phase == PotsikCloudPhase.Listening || state.phase == PotsikCloudPhase.Error)
+
+private fun baseCloudSize(
+    state: PotsikCloudState,
+    voiceAvailable: Boolean,
+    voiceBubble: Boolean,
+): PotsikCloudSize = when (state.phase) {
     PotsikCloudPhase.Menu ->
         if (voiceAvailable) {
             PotsikCloudSize(POTSIK_CLOUD_WIDTH_DP, POTSIK_CLOUD_WINDOW_HEIGHT_DP)
@@ -476,9 +501,19 @@ private fun baseCloudSize(state: PotsikCloudState, voiceAvailable: Boolean): Pot
         POTSIK_CLOUD_VOICE_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
     )
 
+    // A failed voice session stays in the bubble: the reason, the live text and
+    // «Повторить» are the plate's own row, and the pill is too narrow to hold it.
+    PotsikCloudPhase.Error -> if (voiceBubble) {
+        PotsikCloudSize(
+            POTSIK_CLOUD_VOICE_WIDTH_DP,
+            POTSIK_CLOUD_VOICE_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
+        )
+    } else {
+        PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
+    }
+
     PotsikCloudPhase.Thinking,
     PotsikCloudPhase.Speaking,
-    PotsikCloudPhase.Error,
     PotsikCloudPhase.AwaitingConsent,
     -> PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
 

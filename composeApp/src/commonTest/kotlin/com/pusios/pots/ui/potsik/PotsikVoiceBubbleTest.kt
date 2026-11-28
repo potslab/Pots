@@ -1,6 +1,7 @@
 package com.pusios.pots.ui.potsik
 
 import com.pusios.pots.handsfree.RecordingPhase
+import com.pusios.pots.handsfree.joinDictation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -110,5 +111,122 @@ class PotsikVoiceBubbleTest {
         assertTrue(buttons.visible)
         assertTrue(buttons.restart && buttons.keepText && buttons.cancel && buttons.retry)
         assertFalse(buttons.send)
+    }
+
+    // ---- the overlay's two writers of one phrase -----------------------------
+
+    /**
+     * The overlay in miniature: a bubble action moves the phrase into the draft,
+     * and then the window closes, folding whatever the loop still holds. The loop
+     * keeps its transcript after a session ends, so these two paths write the
+     * same phrase — the chain, not each piece alone, is what has to hold.
+     */
+    private class Overlay {
+        val fold = PotsikVoiceFold()
+        var transcript = ""
+        var draft = ""
+
+        fun say(partial: String) {
+            transcript = partial
+            fold.onTranscript(partial)
+        }
+
+        fun action(action: PotsikVoiceAction) {
+            when (val outcome = potsikVoiceOutcome(action, transcript, draft)) {
+                is PotsikVoiceOutcome.KeepText -> {
+                    outcome.text?.let { draft = it }
+                    fold.folded(transcript)
+                }
+
+                is PotsikVoiceOutcome.Cancel -> {
+                    outcome.text?.let { draft = it }
+                    fold.folded(transcript)
+                }
+
+                is PotsikVoiceOutcome.Send -> {
+                    // The controller clears the transcript as it submits.
+                    draft = outcome.text
+                    transcript = ""
+                    fold.onTranscript("")
+                }
+
+                PotsikVoiceOutcome.Restart -> {
+                    transcript = ""
+                    fold.onTranscript("")
+                }
+
+                PotsikVoiceOutcome.Nothing, PotsikVoiceOutcome.Retry -> Unit
+            }
+        }
+
+        fun close() {
+            fold.remainder(transcript)?.let { draft = joinDictation(draft, it) }
+        }
+    }
+
+    @Test
+    fun `keep text then close puts the phrase in the draft once`() {
+        val overlay = Overlay().apply { say("привет") }
+        overlay.action(PotsikVoiceAction.KeepText)
+        overlay.close()
+        assertEquals("привет", overlay.draft)
+    }
+
+    @Test
+    fun `cancel then close puts the phrase in the draft once`() {
+        val overlay = Overlay().apply { say("пока") }
+        overlay.action(PotsikVoiceAction.Cancel)
+        overlay.close()
+        assertEquals("пока", overlay.draft)
+    }
+
+    @Test
+    fun `a window reopened on the same transcript does not fold it again`() {
+        val overlay = Overlay().apply { say("привет") }
+        overlay.action(PotsikVoiceAction.KeepText)
+        overlay.close()
+        // The same object serves the next opening of the cloud: the loop's
+        // transcript is still «привет», and it is already in the draft.
+        overlay.close()
+        assertEquals("привет", overlay.draft)
+    }
+
+    @Test
+    fun `a plain close still folds what was recognised`() {
+        // No action at all: the window goes down while the phrase is unsent.
+        val overlay = Overlay().apply { say("привет") }
+        overlay.close()
+        assertEquals("привет", overlay.draft)
+    }
+
+    @Test
+    fun `a phrase said again in a new session is folded again`() {
+        val overlay = Overlay().apply { say("привет") }
+        overlay.action(PotsikVoiceAction.KeepText)
+        overlay.close()
+        // A new session clears the transcript before it hears anything.
+        overlay.say("")
+        overlay.say("привет")
+        overlay.close()
+        assertEquals("привет привет", overlay.draft)
+    }
+
+    @Test
+    fun `send leaves nothing for close to fold`() {
+        val overlay = Overlay().apply { say("привет") }
+        overlay.action(PotsikVoiceAction.Send)
+        overlay.close()
+        assertEquals("привет", overlay.draft)
+    }
+
+    @Test
+    fun `a phrase said over a typed draft is folded onto it once`() {
+        val overlay = Overlay().apply {
+            draft = "заметка"
+            say("привет")
+        }
+        overlay.action(PotsikVoiceAction.KeepText)
+        overlay.close()
+        assertEquals("заметка привет", overlay.draft)
     }
 }
