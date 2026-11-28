@@ -49,8 +49,8 @@ import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.SpeechToTextError
-import com.pusios.pots.handsfree.createSpeechToText
 import com.pusios.pots.handsfree.joinDictation
+import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.shared.R
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
@@ -171,7 +171,17 @@ internal class PotsikCloudOverlay(
 
     private val speechToText by lazy {
         val engine = settings?.getSttEngine()
-        if (engine == null) null else createSpeechToText(engine, settings?.getSttVoskModel().orEmpty())
+        if (engine == null) {
+            null
+        } else {
+            // Re-decides the engine on every session start, so a model
+            // downloaded while the pill is up is used without a restart.
+            createSessionRoutedSpeechToText(
+                engine,
+                settings?.getSttVoskModel().orEmpty(),
+                settings?.getSttNeuralModel().orEmpty(),
+            )
+        }
     }
 
     private val textToSpeech: PotsTextToSpeech? by lazy {

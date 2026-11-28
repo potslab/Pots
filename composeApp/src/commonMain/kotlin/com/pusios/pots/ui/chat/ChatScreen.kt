@@ -99,7 +99,7 @@ import com.pusios.pots.getBackgroundDispatcher
 import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.handsfree.applyDictation
-import com.pusios.pots.handsfree.createSpeechToText
+import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.onDragAndDropEventDropped
 import com.pusios.pots.permissionQualifier
 import com.pusios.pots.ui.background.screenBackground
@@ -263,15 +263,21 @@ fun ChatScreenContent(
     }
 
     // The hands-free voice loop. The recognizer is created once per engine
-    // selection and released with the screen; the controller owns the listen
-    // → speak cycle.
+    // selection and released with the screen; it re-decides the engine on every
+    // session start, so a model downloaded while the chat is open is used by
+    // the next phrase rather than after a restart. The controller owns the
+    // listen → speak cycle.
     val isPreview = LocalInspectionMode.current
     val appSettings: com.pusios.pots.data.AppSettings? = if (!isPreview) koinInject() else null
     val sttEngine by (appSettings?.sttEngineFlow ?: remember { MutableStateFlow(SttEngine.System) })
         .collectAsStateWithLifecycle()
     val sttVoskModel by (appSettings?.sttVoskModelFlow ?: remember { MutableStateFlow(AppSettings.DEFAULT_STT_VOSK_MODEL) })
         .collectAsStateWithLifecycle()
-    val speechToText = remember(sttEngine, sttVoskModel) { createSpeechToText(sttEngine, sttVoskModel) }
+    val sttNeuralModel by (appSettings?.sttNeuralModelFlow ?: remember { MutableStateFlow(AppSettings.DEFAULT_STT_NEURAL_MODEL) })
+        .collectAsStateWithLifecycle()
+    val speechToText = remember(sttEngine, sttVoskModel, sttNeuralModel) {
+        createSessionRoutedSpeechToText(sttEngine, sttVoskModel, sttNeuralModel)
+    }
     val handsFreeScope = rememberCoroutineScope()
     val handsFree = remember(textToSpeech, speechToText) {
         HandsFreeController(
