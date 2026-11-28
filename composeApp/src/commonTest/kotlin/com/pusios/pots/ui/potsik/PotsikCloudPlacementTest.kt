@@ -2,6 +2,7 @@ package com.pusios.pots.ui.potsik
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -178,10 +179,139 @@ class PotsikCloudPlacementTest {
     }
 
     @Test
-    fun `the pill is shorter than the menu`() {
-        val pill = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Listening))
+    fun `the thinking pill is shorter than the menu`() {
+        val pill = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Thinking))
         assertEquals(POTSIK_CLOUD_PILL_WIDTH_DP, pill.widthDp)
         assertTrue(pill.heightDp < POTSIK_CLOUD_WINDOW_HEIGHT_DP)
+    }
+
+    @Test
+    fun `listening is the voice bubble, not the pill`() {
+        val bubble = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Listening))
+        assertEquals(POTSIK_CLOUD_VOICE_WIDTH_DP, bubble.widthDp)
+        assertEquals(POTSIK_CLOUD_VOICE_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP, bubble.heightDp)
+        assertEquals(104f, bubble.heightDp)
+        // The widest row is the live text plus the four 48 dp actions and their
+        // 4 dp gaps, inside the plate's 8 dp padding: 4×48 + 3×4 + 2×8 = 224,
+        // and the text needs room beside them, which is what the 288 buys.
+        assertTrue(bubble.widthDp >= 4f * POTSIK_CLOUD_BUTTON_DP + 3 * 4 + 2 * POTSIK_CLOUD_GAP_DP)
+        assertTrue(bubble.widthDp > POTSIK_CLOUD_PILL_WIDTH_DP)
+    }
+
+    @Test
+    fun `a failed voice session keeps the bubble, not the pill`() {
+        // With a recording behind it, the error is the plate's own row — the
+        // reason, the live text and «Повторить» — and the pill cannot hold it.
+        val failed = PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.NoMatch)
+        assertEquals(
+            potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Listening)),
+            potsikCloudWindowSize(failed, voiceBubble = true),
+        )
+        // An error without a session behind it — a failed screen capture, an
+        // unsent question — stays the pill it always was.
+        assertEquals(
+            potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.Thinking)),
+            potsikCloudWindowSize(failed),
+        )
+    }
+
+    @Test
+    fun `the bubble is drawn for a live session and for a failed one`() {
+        val listening = PotsikCloudState(phase = PotsikCloudPhase.Listening)
+        val error = PotsikCloudState(phase = PotsikCloudPhase.Error)
+        assertTrue(potsikCloudShowsVoiceBubble(listening, hasRecording = true))
+        assertTrue(potsikCloudShowsVoiceBubble(error, hasRecording = true))
+        assertFalse(potsikCloudShowsVoiceBubble(error, hasRecording = false))
+        assertFalse(potsikCloudShowsVoiceBubble(PotsikCloudState(phase = PotsikCloudPhase.Menu), hasRecording = true))
+        assertFalse(potsikCloudShowsVoiceBubble(PotsikCloudState(phase = PotsikCloudPhase.TextInput), hasRecording = true))
+    }
+
+    @Test
+    fun `the bubble fits a 320 dp screen with the edge margins`() {
+        // 288 + 2×8 = 304 ≤ 320: the narrowest phone the app supports.
+        assertTrue(POTSIK_CLOUD_VOICE_WIDTH_DP + 2 * POTSIK_CLOUD_EDGE_MARGIN_DP <= 320f)
+    }
+
+    /** The voice bubble at 2×: 288×96 dp, plus the 8 dp tail the window carries. */
+    private val bubbleWidth = 576
+    private val bubbleHeight = 208
+
+    private fun voicePlace(
+        petX: Int,
+        petY: Int,
+        screenWidth: Int = this.screenWidth,
+        screenHeight: Int = this.screenHeight,
+        petWidth: Int = this.petWidth,
+        petHeight: Int = this.petHeight,
+        characterPx: Int = this.characterPx,
+    ) = potsikVoiceBubblePlacement(
+        petX = petX,
+        petY = petY,
+        petWidth = petWidth,
+        petHeight = petHeight,
+        characterPx = characterPx,
+        screenWidth = screenWidth,
+        screenHeight = screenHeight,
+        density = density,
+        bubbleWidthPx = bubbleWidth,
+        bubbleHeightPx = bubbleHeight,
+    )
+
+    @Test
+    fun `the voice bubble sits over his head when there is room`() {
+        val placement = voicePlace(petX = 400, petY = 1000)
+        val headTop = 1000 + (petHeight - characterPx)
+        assertEquals(PotsikVoiceTail.Down, placement.tail)
+        assertEquals(400 + petWidth / 2, placement.x + bubbleWidth / 2)
+        assertEquals(headTop - aboveGap, placement.y + bubbleHeight)
+    }
+
+    @Test
+    fun `at the top edge the bubble goes under him instead of on his head`() {
+        // Dragged up past the top edge: there is no room above for 104 dp, and
+        // the pill's own «beside him» branch can never fit 288 dp — the old rule
+        // ended in «above, clamped», which covered his head by 16 dp.
+        val placement = voicePlace(petX = 300, petY = -100)
+        val headTop = -100 + (petHeight - characterPx)
+        assertTrue(headTop - aboveGap - bubbleHeight < margin, "the premise: no room above")
+        assertEquals(PotsikVoiceTail.Up, placement.tail)
+        // Below the whole window: his feet plus the same 8 dp gap.
+        assertEquals(-100 + petHeight + aboveGap, placement.y)
+        // And clear of his head, which is what the bubble is for.
+        assertTrue(placement.y >= headTop + characterPx)
+    }
+
+    @Test
+    fun `the voice bubble stays on the screen at every edge`() {
+        val corners = listOf(
+            0 to 0,
+            screenWidth - petWidth to 0,
+            0 to screenHeight - petHeight,
+            screenWidth - petWidth to screenHeight - petHeight,
+            -petWidth / 2 to -200,
+            screenWidth to screenHeight,
+        )
+        for ((x, y) in corners) {
+            val placement = voicePlace(petX = x, petY = y)
+            assertTrue(
+                placement.x >= margin && placement.x + bubbleWidth <= screenWidth - margin,
+                "x=${placement.x} with the character at ($x, $y)",
+            )
+            assertTrue(
+                placement.y >= margin && placement.y + bubbleHeight <= screenHeight - margin,
+                "y=${placement.y} with the character at ($x, $y)",
+            )
+        }
+    }
+
+    @Test
+    fun `nowhere to go falls back to above, clamped, with the tail down`() {
+        // A screen shorter than the character's own window: neither above nor
+        // below fits, and half a bubble on the screen beats none.
+        val placement = voicePlace(petX = 100, petY = 0, screenHeight = 300)
+        assertEquals(PotsikVoiceTail.Down, placement.tail)
+        assertEquals(margin, placement.y)
+        assertEquals(margin, placement.x)
     }
 
     @Test

@@ -202,13 +202,22 @@ class PotsOverlayService : Service() {
         // The cloud's window is placed from the character's, so a new screen
         // size invalidates both: it goes down here rather than in an
         // observer of its own, and the capsule is opened again on the new
-        // bounds by the next double tap.
-        closeCloud()
+        // bounds by the next double tap. A recording is the exception — the
+        // phrase is not cut short by a rotation, and the bubble is simply put
+        // where the character is now.
+        if (cloud?.isRecording == true) {
+            onPetMoved()
+        } else {
+            closeCloud()
+        }
         val view = pet ?: return
         val params = view.windowParams ?: return
         clampToScreen(params, resources.displayMetrics, characterPxNow())
         runCatching { wm?.updateViewLayout(view, params) }
         prefs().edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
+        // The character moved, and the bubble that survived the rotation follows
+        // him to his clamped place.
+        onPetMoved()
     }
 
     override fun onDestroy() {
@@ -343,8 +352,11 @@ class PotsOverlayService : Service() {
         shell.onDragStart = {
             // A drag with the cloud open would drag the capsule's window after
             // it, frame by frame, and both would judder — it goes down with a
-            // short fade instead of vanishing from under the finger.
-            fadeOutCloud()
+            // short fade instead of vanishing from under the finger. While a
+            // phrase is being recorded it stays: carrying him mid-sentence is
+            // not a reason to lose the phrase, and the capsule follows him
+            // through [onPetMoved] on every frame of the drag.
+            if (cloud?.isRecording != true) fadeOutCloud()
         }
         shell.onDragEnd = { nx, ny -> prefs.edit().putInt(KEY_X, nx).putInt(KEY_Y, ny).apply() }
         shell.onDragMoved = { onPetMoved() }
