@@ -2,9 +2,9 @@
 
 package com.pusios.pots.ui.settings
 
-// Row labels and the edit-dialog's date parsing, exercised without Compose: these are the bits
-// that used to print "PENDING" and a raw instant at the owner, and that must refuse a typo
-// before it reschedules a task.
+// Row labels and the schedule the editor's pickers produce, exercised without Compose: these are
+// the bits that used to print "PENDING" and a raw instant at the owner, and that must not move a
+// task by a day when the owner picks a date west of UTC.
 
 import com.pusios.pots.data.ScheduledTask
 import com.pusios.pots.data.TaskStatus
@@ -124,33 +124,51 @@ class ScheduledTaskFormattingTest {
     }
 
     @Test
-    fun `edit dialog round-trips a local wall clock`() {
-        val text = "2026-11-29 09:00"
-        val epochMs = parseTaskDateTime(text, utc)
-        // 2026-11-29T09:00:00Z — pinned, so a parser that quietly shifts the zone shows up here.
-        assertEquals(1795942800000L, epochMs)
-        assertEquals(text, formatTaskDateTimeInput(epochMs!!, utc))
+    fun `a picked day and a picked clock make one local wall clock`() {
+        // DatePicker reports midnight UTC of the chosen day: 2026-11-29.
+        val pickedDay = 1795910400000L
+        // In UTC+03:00, 29 Nov 09:00 local is 06:00Z — the day must not move.
+        assertEquals(1795932000000L, combineTaskDateAndTime(pickedDay, 9, 0, TimeZone.of("UTC+03:00")))
+        assertEquals(1795942800000L, combineTaskDateAndTime(pickedDay, 9, 0, utc))
     }
 
     @Test
-    fun `a typo in the date field is refused instead of becoming the epoch`() {
-        assertNull(parseTaskDateTime("29.11.2026 9:00", utc))
-        assertNull(parseTaskDateTime("2026-13-45 09:00", utc))
-        assertNull(parseTaskDateTime("", utc))
-        assertNull(parseTaskDateTime("tomorrow", utc))
+    fun `the picker round-trips a day west of UTC`() {
+        val minusFive = TimeZone.of("UTC-05:00")
+        // 2026-11-30T01:00Z is 29 Nov 20:00 local — a calendar day earlier than its UTC date.
+        val local = 1796000400000L
+        val pickerMillis = taskPickerDateMillis(local, minusFive)
+        // The picker must open on the 29th, not on the 30th the instant falls on in UTC.
+        assertEquals(1795910400000L, pickerMillis)
+        assertEquals(local, combineTaskDateAndTime(pickerMillis, 20, 0, minusFive))
+    }
+
+    @Test
+    fun `the clock picker opens on the hour and minute already set`() {
+        assertEquals(20, taskHourOf(1796000400000L, TimeZone.of("UTC-05:00")))
+        assertEquals(0, taskMinuteOf(1796000400000L, TimeZone.of("UTC-05:00")))
+        assertEquals(9, taskHourOf(1795942800000L, utc))
+        assertEquals(0, taskMinuteOf(1795942800000L, utc))
     }
 
     @Test
     fun `timestamps are readable and the epoch is not a date`() {
         assertEquals("—", formatTaskTimestamp(0L, utc))
         // 1_800_000_000_000 ms = 2027-01-15T08:00:00Z
-        assertEquals("15 Jan 2027 8:00", formatTaskTimestamp(1_800_000_000_000L, utc))
+        assertEquals("15.01.2027 8:00", formatTaskTimestamp(1_800_000_000_000L, utc))
     }
 
     /** Guards the offset used by the formatter: the zone, not the machine, decides the hour. */
     @Test
     fun `the zone shifts the rendered hour`() {
         val plusThree = TimeZone.of("UTC+03:00")
-        assertEquals("15 Jan 2027 11:00", formatTaskTimestamp(1_800_000_000_000L, plusThree))
+        assertEquals("15.01.2027 11:00", formatTaskTimestamp(1_800_000_000_000L, plusThree))
+    }
+
+    @Test
+    fun `the picker cells split the same instant into date and clock`() {
+        val plusThree = TimeZone.of("UTC+03:00")
+        assertEquals("29.11.2026", formatTaskDateShort(1795971900000L, plusThree))
+        assertEquals("20:05", formatTaskTimeShort(1795971900000L, plusThree))
     }
 }
