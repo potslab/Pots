@@ -177,14 +177,18 @@ class HermesApiServerBackend(
                         send(BackendEvent.Text(it, payload.text("message_id").orEmpty()))
                     }
 
-                    // Hermes splits reasoning from the answer: `tool.progress` is the thinking
-                    // stream, `assistant.commentary` the model's text beside its tool calls.
+                    // `tool.progress` is the model's thinking stream and stays in the thinking
+                    // block; `assistant.commentary` is the prose it writes beside its tool calls —
+                    // answer text the owner must see, so it rides the bubble like a delta.
                     "tool.progress" -> payload.text("delta")?.takeIf { it.isNotEmpty() }?.let {
                         send(BackendEvent.Reasoning(it))
                     }
 
+                    // Skipped when the same text already arrived as deltas: one copy, not two.
                     "assistant.commentary" -> if (!payload.flag("already_streamed")) {
-                        payload.text("text")?.takeIf { it.isNotBlank() }?.let { send(BackendEvent.Reasoning(it)) }
+                        payload.text("text")?.takeIf { it.isNotBlank() }?.let {
+                            send(BackendEvent.Text(it, payload.text("message_id").orEmpty()))
+                        }
                     }
 
                     "tool.started", "tool.completed", "tool.failed" -> send(
@@ -347,14 +351,16 @@ class HermesApiServerBackend(
         }
     }
 
-    private fun transportError(e: Exception): BackendError =
-        if (e is HttpRequestTimeoutException || e is ConnectTimeoutException) BackendError.TIMEOUT else BackendError.UNREACHABLE
+    private fun transportError(e: Exception): BackendError = if (e is HttpRequestTimeoutException || e is ConnectTimeoutException) BackendError.TIMEOUT else BackendError.UNREACHABLE
 
     private fun HttpStatusCode.toBackendError(): BackendError = when (value) {
         401, 403 -> BackendError.UNAUTHORIZED
+
         // The api_server refuses a session another surface (panel, CLI) is holding.
         409 -> BackendError.SESSION_OWNED
+
         429 -> BackendError.TOO_MANY_RUNS
+
         else -> BackendError.SERVER
     }
 
@@ -377,5 +383,4 @@ private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive
 
 private fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
 
-private fun JsonObject.stringList(key: String): List<String> =
-    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+private fun JsonObject.stringList(key: String): List<String> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()

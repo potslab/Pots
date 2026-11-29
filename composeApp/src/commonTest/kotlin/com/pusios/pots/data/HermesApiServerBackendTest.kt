@@ -99,6 +99,29 @@ class HermesApiServerBackendTest {
     }
 
     @Test
+    fun `assistant commentary is answer text, not reasoning`() = streamingTest {
+        val stream = sse(
+            frame("assistant.commentary", """{"run_id":"run_1","message_id":"msg_1","text":"Сейчас посмотрю файл."}"""),
+            // Already streamed as a delta: showing it again would duplicate the sentence.
+            frame("assistant.commentary", """{"run_id":"run_1","text":"уже отправлено","already_streamed":true}"""),
+            frame("assistant.completed", """{"run_id":"run_1","content":"готово"}"""),
+            frame("run.completed", """{"run_id":"run_1"}"""),
+            frame("done", "{}"),
+        )
+        val server = FakeHermes { Reply(stream = stream) }
+
+        val events = backend(server).send("проверь").toList()
+
+        assertEquals(
+            listOf(
+                BackendEvent.Text("Сейчас посмотрю файл.", "msg_1"),
+                BackendEvent.Finished(FinishStatus.COMPLETED, "готово"),
+            ),
+            events,
+        )
+    }
+
+    @Test
     fun `a remembered session is continued without opening a new one`() = streamingTest {
         val server = FakeHermes { request ->
             when (request.path) {

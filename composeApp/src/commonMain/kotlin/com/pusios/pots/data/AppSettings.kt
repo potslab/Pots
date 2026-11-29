@@ -350,7 +350,9 @@ class AppSettings(internal val settings: Settings) {
         //
         // The session id is the one thing that must NOT survive an address change: a session lives
         // on one Hermes, and the old id would make the new server answer 409/404 forever. Going
-        // back to Pots keeps it, so a later switch to the same Hermes continues the conversation.
+        // back to Pots clears the connection, so the next switch to Hermes is an address change
+        // too and starts a fresh server session — the local chat history is what carries the
+        // conversation across, and it is stored elsewhere, untouched.
         val addressChanged = connection != null &&
             existing.connection?.baseUrl?.trim() != connection.baseUrl.trim()
         val sessionSurvives = !addressChanged

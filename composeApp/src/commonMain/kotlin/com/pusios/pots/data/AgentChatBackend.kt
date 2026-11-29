@@ -114,9 +114,6 @@ interface AgentChatBackend {
      * One turn: [message] plus [images] as `data:image/...` URLs (the only attachment shape the
      * Hermes endpoint accepts). The flow ends after a terminal event, and a failure is an event
      * ([BackendEvent.Failed]), not an exception — so the runner has exactly one error path.
-     *
-     * No retries live behind this interface: a retried `send` would post the same message into the
-     * engine's session twice, and the engine keeps the history.
      */
     suspend fun send(message: String, images: List<String> = emptyList()): Flow<BackendEvent>
 

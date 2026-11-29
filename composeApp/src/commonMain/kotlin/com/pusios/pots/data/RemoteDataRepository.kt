@@ -96,7 +96,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -236,7 +235,7 @@ class RemoteDataRepository(
     }
 
     /** A tool approval a backend is waiting on; the chat screen renders it and answers it. */
-    private val _pendingBackendApproval = MutableStateFlow<BackendApprovalRequest?>(null)
+    private val pendingBackendApprovalState = MutableStateFlow<BackendApprovalRequest?>(null)
 
     /** The backend of the turn in flight, so the approval answer reaches the run that asked. */
     private var activeBackend: AgentChatBackend? = null
@@ -1106,7 +1105,11 @@ class RemoteDataRepository(
         // the same rows from them.
         val profile = getActiveAgentProfile()
         if (profile.backend == AgentBackend.HERMES && profile.backend.isSupported) {
-            runHermesTurn(profile, question.orEmpty(), attachments)
+            // Hermes keeps the conversation on its side, so `regenerate()` — which only trims our
+            // local rows — arrives here with no question: resend the last user turn's text instead
+            // of posting an empty message. Nothing to resend means nothing to send.
+            val message = hermesTurnMessage(question, messages) ?: return
+            runHermesTurn(profile, message, attachments)
             return
         }
 
@@ -1242,14 +1245,9 @@ class RemoteDataRepository(
     }
 
     /**
-     * One Hermes turn, written into the same chat rows the native engine writes: the assistant
-     * bubble grows with every `assistant.delta`, reasoning rides its thinking block, tool events
-     * become TOOL_EXECUTING rows that settle into TOOL, and a tool approval becomes a pending
-     * request the chat screen renders. The backend is the only object that knows about HTTP.
-     *
-     * A turn that dies leaves no half-made state: the pending approval is dropped, the indicators
-     * this turn created are removed and an empty bubble is deleted — so a stop or a broken stream
-     * never leaves a spinner or a blank message behind.
+     * One Hermes turn: validate what the endpoint accepts, build the backend for this profile and
+     * hand the turn to [HermesTurnRunner], which owns the chat rows. The backend is the only object
+     * that knows about HTTP.
      */
     private suspend fun runHermesTurn(profile: AgentProfile, message: String, attachments: List<Attachment>) {
         // api_server takes text and image data URLs; a PDF or a text file would be a silent drop,
@@ -1264,99 +1262,16 @@ class RemoteDataRepository(
             client = backendClient,
         )
         activeBackend = backend
-        val assistantId = Uuid.random().toString()
-        val toolRowIds = mutableListOf<String>()
-        val openToolRows = mutableMapOf<String, MutableList<String>>()
-        var rowAdded = false
-        // A failure is an event, and this runner is the only place that turns it into an
-        // exception: throwing from inside collect would bounce back through the backend's own
-        // `emit` and break the flow's exception transparency, so it waits until the stream ends.
-        var failure: BackendError? = null
-        fun ensureAssistantRow() {
-            if (rowAdded) return
-            chatHistory.update { it + History(id = assistantId, role = History.Role.ASSISTANT, content = "") }
-            rowAdded = true
-        }
         try {
-            backend.send(message, attachments.map { "data:${it.mimeType};base64,${it.data}" }).collect { event ->
-                when (event) {
-                    is BackendEvent.Text -> {
-                        ensureAssistantRow()
-                        chatHistory.update { rows ->
-                            rows.map { if (it.id == assistantId) it.copy(content = it.content + event.delta) else it }
-                        }
-                    }
-
-                    is BackendEvent.Reasoning -> {
-                        ensureAssistantRow()
-                        chatHistory.update { rows ->
-                            rows.map {
-                                if (it.id == assistantId) it.copy(reasoningContent = (it.reasoningContent ?: "") + event.delta) else it
-                            }
-                        }
-                    }
-
-                    is BackendEvent.ToolCall -> when (event.phase) {
-                        ToolPhase.STARTED -> {
-                            val rowId = Uuid.random().toString()
-                            toolRowIds += rowId
-                            openToolRows.getOrPut(event.name) { mutableListOf() } += rowId
-                            chatHistory.update {
-                                it + History(
-                                    id = rowId,
-                                    role = History.Role.TOOL_EXECUTING,
-                                    content = event.name,
-                                    toolName = event.name,
-                                )
-                            }
-                        }
-
-                        ToolPhase.COMPLETED, ToolPhase.FAILED -> {
-                            val rowId = openToolRows[event.name]?.removeFirstOrNull() ?: return@collect
-                            chatHistory.update { rows ->
-                                rows.map {
-                                    if (it.id == rowId) {
-                                        it.copy(role = History.Role.TOOL, content = event.preview.ifBlank { event.name })
-                                    } else {
-                                        it
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    is BackendEvent.ApprovalRequest -> _pendingBackendApproval.value = BackendApprovalRequest(
-                        requestId = event.requestId,
-                        command = event.command,
-                        description = event.description,
-                        choices = event.choices,
-                    )
-
-                    is BackendEvent.Finished -> {
-                        if (event.content.isNotBlank()) {
-                            ensureAssistantRow()
-                            chatHistory.update { rows ->
-                                rows.map { if (it.id == assistantId) it.copy(content = event.content) else it }
-                            }
-                        }
-                        saveCurrentConversation()
-                    }
-
-                    is BackendEvent.Failed -> failure = event.error
-                }
-            }
-            failure?.let { throw BackendChatException(it) }
+            HermesTurnRunner(
+                backend = backend,
+                rows = chatHistory,
+                pendingApproval = pendingBackendApprovalState,
+                saveConversation = ::saveCurrentConversation,
+            ).run(message, attachments.map { "data:${it.mimeType};base64,${it.data}" })
         } finally {
+            // The approval answer reaches the run through this field, so it lives as long as the turn.
             activeBackend = null
-            _pendingBackendApproval.value = null
-            // Only this turn's rows: a background run must not lose its own indicators.
-            if (toolRowIds.isNotEmpty()) chatHistory.update { rows -> rows.filterNot { it.id in toolRowIds } }
-            if (rowAdded) {
-                val row = chatHistory.value.firstOrNull { it.id == assistantId }
-                if (row != null && row.content.isEmpty() && row.reasoningContent.isNullOrEmpty()) {
-                    chatHistory.update { rows -> rows.filterNot { it.id == assistantId } }
-                }
-            }
         }
     }
 
@@ -2245,8 +2160,7 @@ class RemoteDataRepository(
         appSettings.setAgentProfileSkillIds(id, ids)
     }
 
-    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean =
-        appSettings.setAgentProfileBackend(id, backend, connection)
+    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean = appSettings.setAgentProfileBackend(id, backend, connection)
 
     override fun getAgentBackendSecret(id: String): String = appSettings.getAgentBackendSecret(id)
 
@@ -2258,13 +2172,13 @@ class RemoteDataRepository(
         appSettings.setAgentProfileHermesSession(id, sessionId)
     }
 
-    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = _pendingBackendApproval
+    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = pendingBackendApprovalState
 
     override suspend fun respondBackendApproval(requestId: String, choice: String): Boolean {
         val backend = activeBackend ?: return false
         // The dialog goes away the moment the owner taps, even if the POST then fails: a request
         // that is no longer pending must not stay on screen blocking the chat.
-        if (_pendingBackendApproval.value?.requestId == requestId) _pendingBackendApproval.value = null
+        if (pendingBackendApprovalState.value?.requestId == requestId) pendingBackendApprovalState.value = null
         return backend.approve(requestId, choice)
     }
 
