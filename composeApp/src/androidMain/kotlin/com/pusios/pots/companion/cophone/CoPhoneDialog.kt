@@ -2,8 +2,20 @@ package com.pusios.pots.companion.cophone
 
 import android.content.Context
 import android.util.Log
+import com.pusios.pots.companion.CopotsConfirmFrames
+import com.pusios.pots.companion.CopotsConfirmRelay
+import com.pusios.pots.companion.CopotsSttRoute
+import com.pusios.pots.companion.CopotsTurnGate
+import com.pusios.pots.companion.CopotsTurnOutcome
+import com.pusios.pots.companion.copotsSttRoute
+import com.pusios.pots.companion.unavailableReason
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
+import com.pusios.pots.data.SttEngine
+import com.pusios.pots.handsfree.SttFallback
+import com.pusios.pots.handsfree.sttRuntimeFacts
+import com.pusios.pots.speech.sherpa.SherpaSttModels
+import com.pusios.pots.speech.vosk.VoskModels
 import com.pusios.pots.ui.chat.History
 import com.pusios.pots.ui.chat.lastRenderedAssistant
 import kotlinx.coroutines.CoroutineScope
@@ -29,12 +41,20 @@ import java.util.concurrent.LinkedBlockingQueue
  *
  * Loop (the cube runs its own VAD and streams the mic while the dialog is
  * open):
- *   cube "dialog" / LISTEN_START -> [startDialog] (open capture window)
+ *   cube "dialog" / LISTEN_START -> [startDialog] (open capture window, new
+ *                                   turn generation bound to the open chat)
  *   cube AUDIO_UP frames          -> [onAudioUp] (collect raw Opus)
- *   cube LISTEN_STOP              -> [stopDialog] -> decode -> Vosk -> turn
- *                                   (cloud transcription as a fallback)
+ *   cube LISTEN_STOP              -> [stopDialog] -> decode -> the engine the
+ *                                   app's settings name -> one turn
  *   turn reply                    -> TTS -> Opus -> AUDIO_DOWN, paced + bubbles
  *                                   (cloud speech as a fallback)
+ *
+ * Two rules from the D4 plan hold the whole loop together: an utterance is
+ * recognized by exactly the engine `DataRepository.getSttEngine()` names (no
+ * substitution, no cloud fallback), and a result that arrives after the link
+ * dropped, an abort or a chat switch starts no turn at all ([CopotsTurnGate]).
+ * An MCP confirmation raised during the turn is shown on the cube as the stock
+ * prompt screen and answered back through [CopotsConfirmRelay].
  */
 internal class CoPhoneDialog(
     context: Context,
@@ -45,6 +65,15 @@ internal class CoPhoneDialog(
     private val appCtx = context.applicationContext
     private val tts = CoPhoneTts(appCtx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // One utterance, one turn: the generation the capture window opened under
+    // and the chat it was spoken in (plan D4). A late transcription is dropped.
+    private val turns = CopotsTurnGate()
+
+    // The MCP confirmation currently shown on the cube, if any: forwarded once,
+    // answered once, and only for the request the gate bound to this turn.
+    private val confirms = CopotsConfirmRelay()
+    private var confirmJob: Job? = null
 
     init {
         live = this
@@ -100,13 +129,18 @@ internal class CoPhoneDialog(
     fun onConnected(mac: String) {
         peerMac = mac
         Log.i(TAG, "dialog: connected $mac")
-        // Warm the offline recognizer in the background so the first utterance
-        // does not sit out the ~40 MB model download.
-        if (prefs.sttEngine != CoPhonePrefs.STT_CLOUD) {
-            Thread {
-                runCatching { CoPhoneAsr.ensure(appCtx, prefs.sttModel) }
-            }.apply { isDaemon = true }.start()
+        // Warm the chosen offline recognizer in the background so the first
+        // utterance does not sit out the model load. The engine is the app's
+        // own setting, read here and again at every START — never a companion
+        // preference, never a default.
+        val engine = repository.getSttEngine()
+        if (copotsSttRoute(engine, sttFacts()) is CopotsSttRoute.Engine) {
+            val model = if (engine == SttEngine.Neural) repository.getSttNeuralModel() else repository.getSttVoskModel()
+            if (engine == SttEngine.Vosk) {
+                Thread { runCatching { VoskModels.ensure(appCtx, model) } }.apply { isDaemon = true }.start()
+            }
         }
+        startConfirmRelay()
     }
 
     fun sendLook() {
@@ -125,6 +159,7 @@ internal class CoPhoneDialog(
         if (peerMac == mac) {
             peerMac = null
             resetAudioState()
+            stopConfirmRelay()
             Log.i(TAG, "dialog: disconnected $mac")
         }
     }
@@ -174,8 +209,24 @@ internal class CoPhoneDialog(
                 "text" -> {
                     val t = o.optString("text").trim()
                     if (t.isNotEmpty() && !turnRunning) {
+                        val g = turns.begin(repository.currentConversationId.value)
                         sendStt(t)
-                        runTurn(t)
+                        runTurn(CopotsTurnOutcome.Turn(g, repository.currentConversationId.value, t))
+                    }
+                }
+
+                // The cube's two buttons on an MCP confirmation. The id is the
+                // one this turn's request carried; the relay refuses a repeat
+                // and the gate refuses anything that is no longer pending, so a
+                // double press or a late answer changes nothing.
+                "prompt.reply" -> {
+                    val reply = CopotsConfirmFrames.parseReply(text) ?: return
+                    val id = confirms.onReply(reply)
+                    if (id != null) {
+                        Log.i(TAG, "mcp: ${if (reply.allowed) "allow" else "deny"} $id")
+                        repository.respondMcpConfirmation(id, reply.allowed)
+                    } else {
+                        Log.i(TAG, "mcp: stale answer ignored")
                     }
                 }
 
@@ -218,6 +269,9 @@ internal class CoPhoneDialog(
         speechQ.clear()
         playQ.clear()
         synchronized(opus) { opus.clear() }
+        // The utterance belongs to the chat that is open now: the generation
+        // carries it, so a result arriving after a switch is not submitted here.
+        turns.begin(repository.currentConversationId.value)
         // Proof of life for the cube side: the header flips to "слушаю" the
         // moment the phone is really in the loop.
         sendText(JSONObject().put("type", "state").put("state", "listen").toString())
@@ -237,16 +291,33 @@ internal class CoPhoneDialog(
             reArm()
             return
         }
+        val generation = turns.current()
         Thread {
-            val heard = recognize(frames)
-            if (heard.isNullOrBlank()) {
-                Log.i(TAG, "asr: empty (${frames.size} frames, ${CoPhoneAsr.status})")
-                reArm()
-                return@Thread
+            // The link may have dropped, the turn been aborted or the chat
+            // switched while the recognizer ran: that result starts no turn.
+            when (val heard = recognize(frames)) {
+                is Heard.Text -> when (val outcome = turns.accept(generation, heard.text)) {
+                    CopotsTurnOutcome.Stale -> Log.i(TAG, "asr: stale result dropped")
+                    CopotsTurnOutcome.Empty -> reArm(generation)  // unreachable: the text is not blank
+                    is CopotsTurnOutcome.Turn -> {
+                        Log.i(TAG, "asr: ${outcome.text.take(60)}")
+                        sendStt(outcome.text)
+                        runTurn(outcome)
+                    }
+                }
+
+                // The engine ran and heard nothing. The cube says so instead of
+                // silently going back to listening with no trace of the attempt.
+                Heard.Silent -> {
+                    Log.i(TAG, "asr: nothing heard (${frames.size} frames)")
+                    sendStatus("Не расслышал. Повторите.")
+                    reArm(generation)
+                }
+
+                // The chosen engine could not take this audio at all; the cube
+                // already shows the reason that was sent with it.
+                Heard.Refused -> reArm(generation)
             }
-            Log.i(TAG, "asr: ${heard.take(60)}")
-            sendStt(heard)
-            runTurn(heard)
         }.apply { isDaemon = true }.start()
     }
 
@@ -255,6 +326,7 @@ internal class CoPhoneDialog(
         abortAudio = true
         turnRunning = false
         dialogOpen = false
+        turns.invalidate()  // a transcription still in flight starts no turn
         audioGen++
         runCatching { turnJob?.cancel() }
         turnJob = null
@@ -269,8 +341,11 @@ internal class CoPhoneDialog(
     }
 
     /** Re-open the capture window after an utterance produced no speech. */
-    private fun reArm() {
+    private fun reArm(generation: Long = turns.current()) {
         if (abortAudio) return
+        // The window that answer belonged to is gone (link drop, abort, a newer
+        // utterance): re-arming would open a microphone nobody is waiting for.
+        if (generation != turns.current()) return
         synchronized(opus) { opus.clear() }
         speechQ.clear()
         playQ.clear()
@@ -280,52 +355,79 @@ internal class CoPhoneDialog(
         sendText(JSONObject().put("type", "state").put("state", "listen").toString())
     }
 
+    /** What one recorded utterance became on the recognition side. */
+    private sealed interface Heard {
+        /** The engine's transcript. */
+        data class Text(val text: String) : Heard
+
+        /** The engine ran and heard nothing usable. */
+        data object Silent : Heard
+
+        /** The chosen engine could not run at all; the cube already shows why. */
+        data object Refused : Heard
+    }
+
     /**
-     * Cube Opus -> PCM -> on-device Vosk; when the model is unavailable or
-     * the local path comes back empty, fall back to the configured service's
-     * `/audio/transcriptions` (WAV when the PCM decoded, Ogg when it did not).
+     * Cube Opus -> PCM -> the engine the app's own settings name, and nothing else.
+     *
+     * The engine is read here, at every utterance, from
+     * `DataRepository.getSttEngine()` — not from a companion preference and not
+     * from a default. The owner may switch engines between utterances, and the
+     * cube must hear the new one without a restart.
+     *
+     * A chosen engine that cannot take a recorded buffer (the platform
+     * recognizer) or whose model is missing is reported to the cube as a status
+     * and the utterance is dropped. The dialog never swaps in another engine and
+     * never calls the cloud transcription endpoint on its own: a silent
+     * substitution is exactly what the owner ruled out.
      */
-    private fun recognize(frames: List<ByteArray>): String? {
-        val mid = prefs.sttModel
-        val language = if (mid == "ru") "ru" else null
-        if (prefs.sttEngine != CoPhonePrefs.STT_CLOUD) {
-            if (!CoPhoneAsr.ready(mid)) {
-                sendFiller("Гружу модель речи...")
-            }
-            val pcm = CoPhoneOpus.decodeAll(frames)
-            if (pcm != null && pcm.isNotEmpty()) {
-                Log.i(TAG, "asr: pcm=${pcm.size} rms=${rmsOf(pcm)}")
-                CoPhoneAsr.ensure(appCtx, mid)
-                val t = CoPhoneAsr.transcribe(pcm, mid)
-                if (t != null) return t
-                Log.w(TAG, "asr: vosk empty (${CoPhoneAsr.status})")
-                val c = CoPhoneCloud.creds(repository)
-                if (c != null) {
-                    val w = CoPhoneCloud.transcribeWav(pcm, c, language)
-                    if (w != null) return w
-                }
-            } else {
-                Log.w(TAG, "asr: decode fail ${CoPhoneOpus.lastError ?: "empty"}")
-                val c = CoPhoneCloud.creds(repository)
-                if (c != null) {
-                    val o = CoPhoneCloud.transcribeOgg(frames, c, language)
-                    if (o != null) return o
-                }
-            }
-        } else {
-            val c = CoPhoneCloud.creds(repository)
-            if (c != null) {
-                val pcm = CoPhoneOpus.decodeAll(frames)
-                val t = if (pcm != null && pcm.isNotEmpty()) {
-                    CoPhoneCloud.transcribeWav(pcm, c, language)
-                } else {
-                    null
-                }
-                return t ?: CoPhoneCloud.transcribeOgg(frames, c, language)
-            }
-            Log.w(TAG, "asr: cloud engine selected but no service credentials")
+    private fun recognize(frames: List<ByteArray>): Heard {
+        val engine = repository.getSttEngine()
+        val route = copotsSttRoute(engine, sttFacts())
+        if (route is CopotsSttRoute.Unsupported) {
+            Log.w(TAG, "asr: ${engine.name} cannot take the cube's audio")
+            sendStatus(route.reason)
+            return Heard.Refused
         }
-        return null
+        val pcm = CoPhoneOpus.decodeAll(frames)
+        if (pcm == null || pcm.isEmpty()) {
+            Log.w(TAG, "asr: decode fail ${CoPhoneOpus.lastError ?: "empty"}")
+            sendStatus("Не разобрал аудио с кубика. Повторите.")
+            return Heard.Refused
+        }
+        Log.i(TAG, "asr: ${engine.name} pcm=${pcm.size} rms=${rmsOf(pcm)}")
+        val heard = when ((route as CopotsSttRoute.Engine).engine) {
+            SttEngine.Vosk -> voskText(pcm)
+            SttEngine.Neural -> neuralText(pcm)
+            // Unreachable: copotsSttRoute never routes the platform recognizer here.
+            SttEngine.System -> null
+        }
+        if (heard.isNullOrBlank()) return Heard.Silent
+        return Heard.Text(heard)
+    }
+
+    /** The device's side of the engine decision, the same one the chat uses. */
+    private fun sttFacts() = sttRuntimeFacts(repository.getSttNeuralModel())
+
+    /** Vosk on the model the settings name; installed from the bundled asset on first use. */
+    private fun voskText(pcm: ShortArray): String? {
+        val model = repository.getSttVoskModel()
+        if (!VoskModels.ready(model)) sendFiller("Гружу модель речи...")
+        VoskModels.ensure(appCtx, model)
+        return CoPhoneAsr.transcribe(pcm, model)
+    }
+
+    /** sherpa-onnx offline (GigaAM): one pass over the whole utterance. */
+    private fun neuralText(pcm: ShortArray): String? {
+        val model = repository.getSttNeuralModel()
+        if (!SherpaSttModels.isInstalled(appCtx, model)) sendFiller("Гружу модель речи...")
+        val recognizer = SherpaSttModels.recognizer(appCtx, model)
+        if (recognizer == null) {
+            sendStatus(unavailableReason(SttEngine.Neural, SttFallback.ModelMissing))
+            return null
+        }
+        val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
+        return SherpaSttModels.transcribe(recognizer, samples)
     }
 
     private fun rmsOf(pcm: ShortArray): Int {
@@ -336,7 +438,7 @@ internal class CoPhoneDialog(
 
     // ---- the agent turn -----------------------------------------------------
 
-    private fun runTurn(heard: String) {
+    private fun runTurn(turn: CopotsTurnOutcome.Turn) {
         if (turnRunning) {
             sendTextReply("Занят другим разговором, повтори через пару секунд.")
             return
@@ -345,20 +447,32 @@ internal class CoPhoneDialog(
         sendFiller("Думаю…")
         turnJob = scope.launch {
             try {
-                repository.ask(heard, emptyList())
+                // The reply that answers THIS request: the id of the last reply
+                // already on screen is remembered, so an older answer is not read
+                // out as this turn's (plan D4: no global "last assistant").
+                val before = repository.chatHistory.value.lastRenderedAssistant()?.id
+                repository.ask(turn.text, emptyList())
                 if (abortAudio) return@launch
-                val reply = repository.chatHistory.value.lastRenderedAssistant()?.content
+                // The turn belongs to the chat it was spoken in: if the chat was
+                // switched while the agent worked, its reply is not spoken here.
+                if (!turns.replyBelongs(turn.generation, repository.currentConversationId.value)) {
+                    Log.i(TAG, "turn: stale generation or another chat; reply not spoken")
+                    return@launch
+                }
+                val reply = repository.chatHistory.value.lastRenderedAssistant()
+                    ?.takeIf { it.id != before }
+                    ?.content
                 if (reply.isNullOrBlank()) {
-                    reArm()
+                    reArm(turn.generation)
                     return@launch
                 }
                 speak(cleanReply(reply))
-                reArm()
+                reArm(turn.generation)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 Log.w(TAG, "turn failed", t)
                 sendTextReply("Ошибка: " + (t.message ?: "неизвестная").take(160))
-                reArm()
+                reArm(turn.generation)
             } finally {
                 turnRunning = false
             }
@@ -740,6 +854,45 @@ internal class CoPhoneDialog(
         sendText(JSONObject().put("type", "filler").put("text", text).toString())
     }
 
+    /**
+     * A sentence the cube shows as its status line: the reason the chosen STT
+     * engine could not run, or a decode failure. It is the stock `notice`
+     * message (App::h_notice), which the cube draws in its detail line for a
+     * few seconds — the `status` phrase only exists on the thinking screen, so
+     * it would be invisible exactly when the utterance is dropped.
+     * Never a substitute for a reply and never a silent switch to another engine.
+     */
+    private fun sendStatus(text: String) {
+        sendText(
+            JSONObject().put("type", "notice").put("text", deviceText(text).take(160))
+                .put("ttl_s", 12).toString(),
+        )
+    }
+
+    /**
+     * Follows `McpGate.pending` while the link is up. Only a request that appears
+     * during the voice turn is forwarded; the answer comes back on `onTextUp`
+     * and is applied through the gate's own id.
+     */
+    private fun startConfirmRelay() {
+        if (confirmJob != null) return
+        confirmJob = scope.launch {
+            repository.observeMcpConfirmation().collect { request ->
+                val frame = confirms.onPending(request, turnRunning)
+                if (frame != null) {
+                    sendText(frame)
+                    Log.i(TAG, "mcp: " + if (request == null) "closed" else "asked ${request.tool}")
+                }
+            }
+        }
+    }
+
+    private fun stopConfirmRelay() {
+        confirmJob?.cancel()
+        confirmJob = null
+        confirms.reset()
+    }
+
     private fun sendTtsStart() {
         sendText(JSONObject().put("type", "tts").put("state", "start").toString())
     }
@@ -823,6 +976,8 @@ internal class CoPhoneDialog(
         dialogOpen = false
         abortAudio = false
         turnRunning = false
+        turns.invalidate()  // a transcription still in flight starts no turn
+        confirms.reset()
         runCatching { turnJob?.cancel() }
         turnJob = null
         runCatching { speechQ.clear() }
@@ -851,6 +1006,7 @@ internal class CoPhoneDialog(
 
     fun shutdown() {
         resetAudioState()
+        stopConfirmRelay()
         peerMac = null
         if (live === this) live = null
         tts.shutdown()

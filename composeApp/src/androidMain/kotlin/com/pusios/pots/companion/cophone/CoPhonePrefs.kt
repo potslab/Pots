@@ -93,18 +93,10 @@ class CoPhonePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AWAIT_CODE, false)
         set(v) = prefs.edit().putBoolean(KEY_AWAIT_CODE, v).apply()
 
-    /**
-     * Speech-to-text engine for the cube dialog: "vosk" (on-device, offline,
-     * default) or "cloud" (the companion endpoint's `/audio/transcriptions`).
-     */
-    var sttEngine: String
-        get() = prefs.getString(KEY_STT, STT_VOSK) ?: STT_VOSK
-        set(v) = prefs.edit().putString(KEY_STT, if (v == STT_CLOUD) STT_CLOUD else STT_VOSK).apply()
-
-    /** Which offline model the Vosk engine uses (see VoskModels.MODELS). */
-    var sttModel: String
-        get() = prefs.getString(KEY_STT_MODEL, "ru") ?: "ru"
-        set(v) = prefs.edit().putString(KEY_STT_MODEL, v.trim().ifEmpty { "ru" }).apply()
+    // Speech-to-text is NOT a companion setting. The cube's utterance is
+    // recognized by exactly the engine chosen in the app's own settings
+    // (DataRepository.getSttEngine / getSttVoskModel / getSttNeuralModel): one
+    // place to choose, one place to read, no second switch that can disagree.
 
     /**
      * Text-to-speech engine for the cube dialog: "system" (the phone's TTS,
@@ -159,15 +151,11 @@ class CoPhonePrefs(context: Context) {
         private const val KEY_SAS = "sas"
         private const val KEY_AWAIT_CODE = "await_code"
         private const val KEY_PAIRV = "pair_v"
-        private const val KEY_STT = "stt_engine"
-        private const val KEY_STT_MODEL = "stt_model"
         private const val KEY_TTS = "tts_engine"
         private const val KEY_TTS_REPLIES = "tts_replies"
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_TTS_RATE = "tts_rate"
 
-        const val STT_VOSK = "vosk"
-        const val STT_CLOUD = "cloud"
         const val TTS_SYSTEM = "system"
         const val TTS_CLOUD = "cloud"
 
