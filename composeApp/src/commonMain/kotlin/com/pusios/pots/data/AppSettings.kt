@@ -341,14 +341,44 @@ class AppSettings(internal val settings: Settings) {
     /** Backend choice plus connection for one profile; the secret stays in [setAgentBackendSecret]. */
     fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean {
         val current = _agentProfilesFlow.value
-        if (current.none { it.id == id }) return false
+        val existing = current.firstOrNull { it.id == id } ?: return false
         // Switching engines must not look like a lost conversation: the profile keeps its
         // hermesSessionId and the local chat history is stored elsewhere, untouched.
         // The stored key is kept on purpose when the profile goes back to Pots: it is the owner's
         // credential for a Hermes they configured earlier, and dropping it would silently make a
         // switch back ask for the key again. Deleting the profile is what removes it.
-        saveAgentProfiles(current.map { if (it.id == id) it.copy(backend = backend, connection = connection) else it })
+        //
+        // The session id is the one thing that must NOT survive an address change: a session lives
+        // on one Hermes, and the old id would make the new server answer 409/404 forever. Going
+        // back to Pots keeps it, so a later switch to the same Hermes continues the conversation.
+        val addressChanged = connection != null &&
+            existing.connection?.baseUrl?.trim() != connection.baseUrl.trim()
+        val sessionSurvives = !addressChanged
+        saveAgentProfiles(
+            current.map {
+                if (it.id == id) {
+                    it.copy(
+                        backend = backend,
+                        connection = connection,
+                        hermesSessionId = if (sessionSurvives) it.hermesSessionId else null,
+                    )
+                } else {
+                    it
+                }
+            },
+        )
         return true
+    }
+
+    /**
+     * The Hermes session this profile continues. Not a secret, and deliberately stored with the
+     * profile: continuing the conversation is the whole point of the id, and a profile without one
+     * starts a new server-side session on its next turn.
+     */
+    fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        val current = _agentProfilesFlow.value
+        if (current.none { it.id == id }) return
+        saveAgentProfiles(current.map { if (it.id == id) it.copy(hermesSessionId = sessionId) else it })
     }
 
     fun setProfileEnabledMcpServerIds(ids: Set<String>) {

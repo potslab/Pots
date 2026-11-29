@@ -80,7 +80,11 @@ class AgentBackendSheetUiTest {
     fun `an engine this build cannot serve says so`() = runComposeUiTest {
         val unsupported = text(Res.string.settings_agent_backend_unsupported)
 
-        setContent { MaterialTheme { sheet(hermesDraft, hasStoredSecret = false, probe = AgentBackendProbeUiState()) } }
+        setContent {
+            MaterialTheme {
+                sheet(hermesDraft.copy(backend = AgentBackend.PI), hasStoredSecret = false, probe = AgentBackendProbeUiState())
+            }
+        }
 
         onNodeWithText(unsupported).assertExists()
     }

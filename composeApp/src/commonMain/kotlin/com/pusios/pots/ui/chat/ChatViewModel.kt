@@ -123,6 +123,7 @@ class ChatViewModel(
         startNewChat = { startNewChat() },
         regenerate = ::regenerate,
         cancel = ::cancel,
+        respondBackendApproval = ::respondBackendApproval,
         selectService = ::selectService,
         activateAgentProfile = ::activateAgentProfile,
         loadConversation = ::loadConversation,
@@ -215,6 +216,13 @@ class ChatViewModel(
         viewModelScope.launch {
             dataRepository.fallbackStatus.collect { status ->
                 _state.update { it.copy(fallbackStatus = status) }
+            }
+        }
+        // A tool approval is a live request, not saved state: follow it so the dialog appears the
+        // moment the backend asks and disappears when the turn ends.
+        viewModelScope.launch {
+            dataRepository.observeBackendApproval().collect { request ->
+                _state.update { it.copy(pendingBackendApproval = request) }
             }
         }
         // The character's look can change from the settings while the chat is
@@ -759,6 +767,18 @@ class ChatViewModel(
         currentJob = null
         _state.update {
             it.copy(isLoading = false)
+        }
+    }
+
+    /**
+     * The owner's answer to a backend approval. The dialog closes immediately (a request that is
+     * answered must not linger), and the POST runs on the background dispatcher because the chat's
+     * own job is busy collecting the stream.
+     */
+    private fun respondBackendApproval(requestId: String, choice: String) {
+        _state.update { it.copy(pendingBackendApproval = null) }
+        viewModelScope.launch(backgroundDispatcher) {
+            dataRepository.respondBackendApproval(requestId, choice)
         }
     }
 

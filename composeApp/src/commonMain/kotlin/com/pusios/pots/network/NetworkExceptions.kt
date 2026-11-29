@@ -1,5 +1,7 @@
 package com.pusios.pots.network
 
+import com.pusios.pots.data.BackendChatException
+import com.pusios.pots.data.BackendError
 import com.pusios.pots.inference.InferenceTimeoutException
 import com.pusios.pots.inference.InsufficientMemoryException
 import com.pusios.pots.inference.LocalContextOverflowException
@@ -10,6 +12,15 @@ import com.pusios.pots.inference.NoModelDownloadedException
 import org.jetbrains.compose.resources.StringResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.error_all_services_failed
+import pots.composeapp.generated.resources.error_backend_attachment
+import pots.composeapp.generated.resources.error_backend_missing_connection
+import pots.composeapp.generated.resources.error_backend_server
+import pots.composeapp.generated.resources.error_backend_session_owned
+import pots.composeapp.generated.resources.error_backend_stream_broken
+import pots.composeapp.generated.resources.error_backend_timeout
+import pots.composeapp.generated.resources.error_backend_too_many_runs
+import pots.composeapp.generated.resources.error_backend_unauthorized
+import pots.composeapp.generated.resources.error_backend_unreachable
 import pots.composeapp.generated.resources.error_bad_request
 import pots.composeapp.generated.resources.error_content_moderation
 import pots.composeapp.generated.resources.error_context_window_exceeded
@@ -345,6 +356,20 @@ fun Exception.toUiError(): UiError = when (this) {
 
     is GeminiGenericException, is OpenAICompatibleGenericException, is AnthropicGenericException, is GenericNetworkException ->
         if (!message.isNullOrBlank()) UiError.Text(message!!) else UiError.Resource(Res.string.error_unknown)
+
+    // A non-native engine failed: the code is a closed set, so the UI phrases it itself and no
+    // server or transport text (which can quote the key) ever reaches the screen.
+    is BackendChatException -> when (error) {
+        BackendError.UNAUTHORIZED -> UiError.Resource(Res.string.error_backend_unauthorized)
+        BackendError.TOO_MANY_RUNS -> UiError.Resource(Res.string.error_backend_too_many_runs)
+        BackendError.SESSION_OWNED -> UiError.Resource(Res.string.error_backend_session_owned)
+        BackendError.TIMEOUT -> UiError.Resource(Res.string.error_backend_timeout)
+        BackendError.STREAM_BROKEN -> UiError.Resource(Res.string.error_backend_stream_broken)
+        BackendError.UNREACHABLE -> UiError.Resource(Res.string.error_backend_unreachable)
+        BackendError.SERVER -> UiError.Resource(Res.string.error_backend_server)
+        BackendError.UNSUPPORTED_ATTACHMENT -> UiError.Resource(Res.string.error_backend_attachment)
+        BackendError.MISSING_CONNECTION -> UiError.Resource(Res.string.error_backend_missing_connection)
+    }
 
     else -> if (!message.isNullOrBlank()) UiError.Text(message!!) else UiError.Resource(Res.string.error_unknown)
 }

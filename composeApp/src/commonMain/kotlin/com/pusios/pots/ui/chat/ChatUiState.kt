@@ -5,6 +5,7 @@ package com.pusios.pots.ui.chat
 import androidx.compose.runtime.Immutable
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.Attachment
+import com.pusios.pots.data.BackendApprovalRequest
 import com.pusios.pots.data.FallbackStatus
 import com.pusios.pots.data.ReasoningRequestMode
 import com.pusios.pots.data.ServiceEntry
@@ -94,6 +95,11 @@ data class ChatUiState(
     val isInteractiveMode: Boolean = false,
     val fallbackStatus: FallbackStatus? = null,
     val isRestoring: Boolean = true,
+    /**
+     * A tool approval a non-native backend is waiting on. The chat screen renders it as a dialog;
+     * an engine that never asks (Pots) leaves it null, so nothing changes for the native path.
+     */
+    val pendingBackendApproval: BackendApprovalRequest? = null,
     val installedSkills: ImmutableList<com.pusios.pots.skills.SkillManifest> = persistentListOf(),
     val agentProfiles: ImmutableList<AgentProfile> = persistentListOf(),
     val activeAgentProfileId: String = "default",

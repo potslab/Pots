@@ -14,6 +14,7 @@ import com.pusios.pots.email.EmailPoller
 import com.pusios.pots.formatFileSize
 import com.pusios.pots.getAvailableTools
 import com.pusios.pots.getPlatformToolDefinitions
+import com.pusios.pots.httpClient
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
@@ -84,6 +85,8 @@ import io.github.vinceglb.filekit.mimeType
 import io.github.vinceglb.filekit.name
 import io.github.vinceglb.filekit.readBytes
 import io.github.vinceglb.filekit.size
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.sse.SSE
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.async
@@ -93,6 +96,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -215,6 +219,27 @@ class RemoteDataRepository(
     override val activeAgentProfileId: StateFlow<String> = appSettings.activeAgentProfileIdFlow
 
     private val prettyJson = Json { prettyPrint = true }
+
+    /**
+     * One client for backend adapters. Deliberately not the request client: that one installs the
+     * Logging plugin, and a backend turn carries the api_server key in its Authorization header.
+     *
+     * The SSE plugin is required, not a nicety: a plain `client.post` in this Ktor version returns
+     * only after the whole response body has ended, so the chat would never stream. Reconnection is
+     * pinned to zero — a reconnect would replay the turn into the engine's session.
+     */
+    private val backendClient by lazy {
+        httpClient {
+            install(HttpTimeout) { connectTimeoutMillis = 10_000 }
+            install(SSE) { maxReconnectionAttempts = 0 }
+        }
+    }
+
+    /** A tool approval a backend is waiting on; the chat screen renders it and answers it. */
+    private val _pendingBackendApproval = MutableStateFlow<BackendApprovalRequest?>(null)
+
+    /** The backend of the turn in flight, so the approval answer reaches the run that asked. */
+    private var activeBackend: AgentChatBackend? = null
 
     /**
      * Returns the tools exposed to the on-device (LiteRT) model. Filtered by name against
@@ -1075,6 +1100,49 @@ class RemoteDataRepository(
         val messages = chatHistory.value
         val systemPrompt = getActiveSystemPrompt()
 
+        // One entry point for every engine: the screen calls ask() and never learns which engine
+        // answered. The native Pots engine keeps writing its own rows (it does not stream, and its
+        // tool loop owns the TOOL rows); the Hermes adapter streams events and this runner writes
+        // the same rows from them.
+        val profile = getActiveAgentProfile()
+        if (profile.backend == AgentBackend.HERMES && profile.backend.isSupported) {
+            runHermesTurn(profile, question.orEmpty(), attachments)
+            return
+        }
+
+        val reply = nativeTurn(messages, systemPrompt)
+        chatHistory.update {
+            it.toMutableList().apply {
+                add(
+                    History(
+                        role = History.Role.ASSISTANT,
+                        content = reply.content,
+                        reasoningContent = reply.reasoningContent,
+                        fallbackServiceName = reply.fallbackServiceName,
+                        localFallbackNote = reply.notice,
+                        turnMetrics = reply.metrics,
+                    ),
+                )
+            }
+        }
+        saveCurrentConversation()
+    }
+
+    /** What one native turn produced, before its chat row is written. */
+    private data class NativeReply(
+        val content: String,
+        val reasoningContent: String?,
+        val metrics: TurnMetrics,
+        val fallbackServiceName: String?,
+        val notice: String?,
+    )
+
+    /**
+     * The native engine's one turn: the provider fallback loop, with the tool loop inside
+     * [askWithService]. Unchanged by 3.22.0 — the Hermes adapter does not come through here, and
+     * the row bookkeeping above is the only part that moved.
+     */
+    private suspend fun nativeTurn(messages: List<History>, systemPrompt: String?): NativeReply {
         val fallbackEntries = getOrderedFallbackEntries().filter { hasValidInstanceApiKey(it.instanceId, it.service) }
 
         // Nothing to route to (no services, or none with a valid key). Say exactly
@@ -1154,22 +1222,13 @@ class RemoteDataRepository(
                     completionTokens = completionTokens,
                     totalTokens = promptTokens + completionTokens,
                 )
-                chatHistory.update {
-                    it.toMutableList().apply {
-                        add(
-                            History(
-                                role = History.Role.ASSISTANT,
-                                content = turn.content,
-                                reasoningContent = turn.reasoningContent,
-                                fallbackServiceName = fallbackServiceName,
-                                localFallbackNote = turn.notice,
-                                turnMetrics = turnMetrics,
-                            ),
-                        )
-                    }
-                }
-                saveCurrentConversation()
-                return
+                return NativeReply(
+                    content = turn.content,
+                    reasoningContent = turn.reasoningContent,
+                    metrics = turnMetrics,
+                    fallbackServiceName = fallbackServiceName,
+                    notice = turn.notice,
+                )
             }
 
             throw if (fallbackEntries.size > 1 && lastException != null) {
@@ -1179,6 +1238,125 @@ class RemoteDataRepository(
             }
         } finally {
             _fallbackStatus.value = null
+        }
+    }
+
+    /**
+     * One Hermes turn, written into the same chat rows the native engine writes: the assistant
+     * bubble grows with every `assistant.delta`, reasoning rides its thinking block, tool events
+     * become TOOL_EXECUTING rows that settle into TOOL, and a tool approval becomes a pending
+     * request the chat screen renders. The backend is the only object that knows about HTTP.
+     *
+     * A turn that dies leaves no half-made state: the pending approval is dropped, the indicators
+     * this turn created are removed and an empty bubble is deleted — so a stop or a broken stream
+     * never leaves a spinner or a blank message behind.
+     */
+    private suspend fun runHermesTurn(profile: AgentProfile, message: String, attachments: List<Attachment>) {
+        // api_server takes text and image data URLs; a PDF or a text file would be a silent drop,
+        // so the turn fails with a message the UI can phrase instead.
+        if (attachments.any { !it.mimeType.startsWith("image/") }) throw BackendChatException(BackendError.UNSUPPORTED_ATTACHMENT)
+        val connection = profile.connection ?: throw BackendChatException(BackendError.MISSING_CONNECTION)
+        val backend = HermesApiServerBackend(
+            connection = connection,
+            secret = getAgentBackendSecret(profile.id),
+            sessionId = profile.hermesSessionId,
+            onSessionId = { appSettings.setAgentProfileHermesSession(profile.id, it) },
+            client = backendClient,
+        )
+        activeBackend = backend
+        val assistantId = Uuid.random().toString()
+        val toolRowIds = mutableListOf<String>()
+        val openToolRows = mutableMapOf<String, MutableList<String>>()
+        var rowAdded = false
+        // A failure is an event, and this runner is the only place that turns it into an
+        // exception: throwing from inside collect would bounce back through the backend's own
+        // `emit` and break the flow's exception transparency, so it waits until the stream ends.
+        var failure: BackendError? = null
+        fun ensureAssistantRow() {
+            if (rowAdded) return
+            chatHistory.update { it + History(id = assistantId, role = History.Role.ASSISTANT, content = "") }
+            rowAdded = true
+        }
+        try {
+            backend.send(message, attachments.map { "data:${it.mimeType};base64,${it.data}" }).collect { event ->
+                when (event) {
+                    is BackendEvent.Text -> {
+                        ensureAssistantRow()
+                        chatHistory.update { rows ->
+                            rows.map { if (it.id == assistantId) it.copy(content = it.content + event.delta) else it }
+                        }
+                    }
+
+                    is BackendEvent.Reasoning -> {
+                        ensureAssistantRow()
+                        chatHistory.update { rows ->
+                            rows.map {
+                                if (it.id == assistantId) it.copy(reasoningContent = (it.reasoningContent ?: "") + event.delta) else it
+                            }
+                        }
+                    }
+
+                    is BackendEvent.ToolCall -> when (event.phase) {
+                        ToolPhase.STARTED -> {
+                            val rowId = Uuid.random().toString()
+                            toolRowIds += rowId
+                            openToolRows.getOrPut(event.name) { mutableListOf() } += rowId
+                            chatHistory.update {
+                                it + History(
+                                    id = rowId,
+                                    role = History.Role.TOOL_EXECUTING,
+                                    content = event.name,
+                                    toolName = event.name,
+                                )
+                            }
+                        }
+
+                        ToolPhase.COMPLETED, ToolPhase.FAILED -> {
+                            val rowId = openToolRows[event.name]?.removeFirstOrNull() ?: return@collect
+                            chatHistory.update { rows ->
+                                rows.map {
+                                    if (it.id == rowId) {
+                                        it.copy(role = History.Role.TOOL, content = event.preview.ifBlank { event.name })
+                                    } else {
+                                        it
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    is BackendEvent.ApprovalRequest -> _pendingBackendApproval.value = BackendApprovalRequest(
+                        requestId = event.requestId,
+                        command = event.command,
+                        description = event.description,
+                        choices = event.choices,
+                    )
+
+                    is BackendEvent.Finished -> {
+                        if (event.content.isNotBlank()) {
+                            ensureAssistantRow()
+                            chatHistory.update { rows ->
+                                rows.map { if (it.id == assistantId) it.copy(content = event.content) else it }
+                            }
+                        }
+                        saveCurrentConversation()
+                    }
+
+                    is BackendEvent.Failed -> failure = event.error
+                }
+            }
+            failure?.let { throw BackendChatException(it) }
+        } finally {
+            activeBackend = null
+            _pendingBackendApproval.value = null
+            // Only this turn's rows: a background run must not lose its own indicators.
+            if (toolRowIds.isNotEmpty()) chatHistory.update { rows -> rows.filterNot { it.id in toolRowIds } }
+            if (rowAdded) {
+                val row = chatHistory.value.firstOrNull { it.id == assistantId }
+                if (row != null && row.content.isEmpty() && row.reasoningContent.isNullOrEmpty()) {
+                    chatHistory.update { rows -> rows.filterNot { it.id == assistantId } }
+                }
+            }
         }
     }
 
@@ -2074,6 +2252,20 @@ class RemoteDataRepository(
 
     override fun setAgentBackendSecret(id: String, secret: String) {
         appSettings.setAgentBackendSecret(id, secret)
+    }
+
+    override fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        appSettings.setAgentProfileHermesSession(id, sessionId)
+    }
+
+    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = _pendingBackendApproval
+
+    override suspend fun respondBackendApproval(requestId: String, choice: String): Boolean {
+        val backend = activeBackend ?: return false
+        // The dialog goes away the moment the owner taps, even if the POST then fails: a request
+        // that is no longer pending must not stay on screen blocking the chat.
+        if (_pendingBackendApproval.value?.requestId == requestId) _pendingBackendApproval.value = null
+        return backend.approve(requestId, choice)
     }
 
     // Skills

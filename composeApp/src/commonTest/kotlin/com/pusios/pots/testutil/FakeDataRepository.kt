@@ -5,6 +5,7 @@ import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
 import com.pusios.pots.data.AppLanguage
+import com.pusios.pots.data.BackendApprovalRequest
 import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
@@ -527,6 +528,25 @@ class FakeDataRepository : DataRepository {
         if (secret.isBlank()) backendSecrets.remove(id) else backendSecrets[id] = secret
     }
     private val backendSecrets = mutableMapOf<String, String>()
+
+    private val backendApproval = MutableStateFlow<BackendApprovalRequest?>(null)
+
+    /** Every approval answer this fake was given, in order: (requestId, choice). */
+    val approvalAnswers = mutableListOf<Pair<String, String>>()
+
+    private val hermesSessions = mutableMapOf<String, String>()
+
+    override fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        hermesSessions[id] = sessionId
+    }
+
+    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = backendApproval
+
+    override suspend fun respondBackendApproval(requestId: String, choice: String): Boolean {
+        approvalAnswers += requestId to choice
+        backendApproval.value = null
+        return true
+    }
 
     // Agent loop tuning
     private var agentTuning = AgentTuning.Default

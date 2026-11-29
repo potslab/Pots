@@ -77,6 +77,21 @@
     <string name="settings_agent_backend_check_server">Адрес отвечает, но это не Hermes api_server.</string>
     <string name="settings_agent_backend_error_base_url">Введите адрес с http:// или https://.</string>
     <string name="settings_agent_backend_error_username">Для авторизации Basic нужен логин.</string>
+    <!-- 3.22.0 адаптер Hermes: по строке на BackendError и диалог разрешения инструмента. -->
+    <string name="error_backend_unauthorized">Hermes не принял ключ подключения.</string>
+    <string name="error_backend_too_many_runs">У Hermes уже идут параллельные прогоны. Повторите через минуту.</string>
+    <string name="error_backend_session_owned">Сессию Hermes заняла другая поверхность (панель или CLI). Закройте её там и повторите.</string>
+    <string name="error_backend_timeout">Hermes не ответил вовремя.</string>
+    <string name="error_backend_stream_broken">Ответ Hermes оборвался.</string>
+    <string name="error_backend_unreachable">Hermes недоступен по адресу из профиля.</string>
+    <string name="error_backend_server">Hermes ответил ошибкой.</string>
+    <string name="error_backend_attachment">Hermes принимает только текст и картинки — уберите файл.</string>
+    <string name="error_backend_missing_connection">У профиля не указан адрес Hermes. Откройте настройки профиля.</string>
+    <string name="backend_approval_title">Hermes просит разрешение</string>
+    <string name="backend_approval_allow_once">Разрешить один раз</string>
+    <string name="backend_approval_allow_session">Разрешить в этой сессии</string>
+    <string name="backend_approval_allow_always">Разрешить всегда</string>
+    <string name="backend_approval_deny">Запретить</string>
     <string name="bot_message_speech_content_description">Речь</string>
     <string name="bot_message_copy_content_description">Копировать</string>
     <string name="bot_message_flag_content_description">Отметить контент</string>

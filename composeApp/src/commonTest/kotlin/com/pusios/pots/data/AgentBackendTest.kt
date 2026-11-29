@@ -188,10 +188,10 @@ class AgentBackendTest {
     }
 
     @Test
-    fun `only the native engine is served by this build`() {
-        assertEquals(setOf(AgentBackend.POTS), SUPPORTED_AGENT_BACKENDS)
+    fun `this build serves the native engine and Hermes`() {
+        assertEquals(setOf(AgentBackend.POTS, AgentBackend.HERMES), SUPPORTED_AGENT_BACKENDS)
         assertTrue(AgentBackend.POTS.isSupported)
-        assertFalse(AgentBackend.HERMES.isSupported)
+        assertTrue(AgentBackend.HERMES.isSupported)
         assertFalse(AgentBackend.PI.isSupported)
         assertFalse(AgentBackend.OPENCODE.isSupported)
     }

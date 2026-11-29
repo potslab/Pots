@@ -141,6 +141,15 @@ interface DataRepository {
     fun getAgentBackendSecret(id: String): String
     fun setAgentBackendSecret(id: String, secret: String)
 
+    /** Persists the Hermes session this profile continues; an id, never a secret. */
+    fun setAgentProfileHermesSession(id: String, sessionId: String)
+
+    /** A tool approval a backend is waiting on, if one is pending. */
+    fun observeBackendApproval(): Flow<BackendApprovalRequest?>
+
+    /** Answers the pending approval; false when the backend no longer waits for it. */
+    suspend fun respondBackendApproval(requestId: String, choice: String): Boolean
+
     // Skills (stored in the Linux sandbox at ~/skills/<id>/; Android-only)
     fun getInstalledSkills(): List<SkillManifest>
     suspend fun uninstallSkill(id: String)

@@ -14,9 +14,9 @@ import kotlin.test.assertTrue
 class AgentBackendDraftTest {
 
     @Test
-    fun `only the native engine is offered without the not-supported warning`() {
+    fun `only the engines this build serves skip the not-supported warning`() {
         assertFalse(AgentBackendDraft(profileId = "p", backend = AgentBackend.POTS).unsupportedBackend)
-        assertTrue(AgentBackendDraft(profileId = "p", backend = AgentBackend.HERMES).unsupportedBackend)
+        assertFalse(AgentBackendDraft(profileId = "p", backend = AgentBackend.HERMES).unsupportedBackend)
         assertTrue(AgentBackendDraft(profileId = "p", backend = AgentBackend.PI).unsupportedBackend)
         assertTrue(AgentBackendDraft(profileId = "p", backend = AgentBackend.OPENCODE).unsupportedBackend)
     }

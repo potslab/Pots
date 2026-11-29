@@ -106,6 +106,7 @@ import com.pusios.pots.ui.background.screenBackground
 import com.pusios.pots.ui.build.PotsBuildScreen
 import com.pusios.pots.ui.chat.composables.AgentProfileHandoffOverlay
 import com.pusios.pots.ui.chat.composables.AgentProfilesToolbar
+import com.pusios.pots.ui.chat.composables.BackendApprovalDialog
 import com.pusios.pots.ui.chat.composables.BotMessage
 import com.pusios.pots.ui.chat.composables.ChatHistorySheet
 import com.pusios.pots.ui.chat.composables.CircleIconButton
@@ -1700,6 +1701,15 @@ private fun ChatModeScreen(
             turnMetrics = sessionMetrics,
             contextWindowTokens = contextWindow,
             onDismiss = { showTokenStats = false },
+        )
+    }
+
+    // A backend waiting for the owner's word on a tool. The native engine never sets this, so the
+    // screen is unchanged for Pots.
+    uiState.pendingBackendApproval?.let { request ->
+        BackendApprovalDialog(
+            request = request,
+            onRespond = uiState.actions.respondBackendApproval,
         )
     }
 }

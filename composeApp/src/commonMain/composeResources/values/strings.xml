@@ -82,6 +82,21 @@
     <string name="settings_agent_backend_check_server">The address answers, but not like a Hermes api_server.</string>
     <string name="settings_agent_backend_error_base_url">Enter an http:// or https:// address.</string>
     <string name="settings_agent_backend_error_username">Basic authorization needs a login.</string>
+    <!-- 3.22.0 Hermes chat adapter: one line per BackendError, plus the tool-approval dialog. -->
+    <string name="error_backend_unauthorized">Hermes rejected the connection key.</string>
+    <string name="error_backend_too_many_runs">Hermes is running too many turns at once. Try again in a minute.</string>
+    <string name="error_backend_session_owned">This Hermes session is held by another surface (the panel or the CLI). Close it there and try again.</string>
+    <string name="error_backend_timeout">Hermes did not answer in time.</string>
+    <string name="error_backend_stream_broken">The answer from Hermes broke off.</string>
+    <string name="error_backend_unreachable">Hermes is not reachable at the address in this profile.</string>
+    <string name="error_backend_server">Hermes answered with an error.</string>
+    <string name="error_backend_attachment">Hermes takes text and images only — remove the file.</string>
+    <string name="error_backend_missing_connection">This profile has no Hermes address. Open the profile settings.</string>
+    <string name="backend_approval_title">Hermes asks for permission</string>
+    <string name="backend_approval_allow_once">Allow once</string>
+    <string name="backend_approval_allow_session">Allow for this session</string>
+    <string name="backend_approval_allow_always">Always allow</string>
+    <string name="backend_approval_deny">Deny</string>
     <string name="bot_message_speech_content_description">Speech</string>
     <string name="bot_message_copy_content_description">Copy</string>
     <string name="bot_message_flag_content_description">Flag content</string>

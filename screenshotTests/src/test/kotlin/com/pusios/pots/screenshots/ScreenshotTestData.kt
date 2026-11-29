@@ -51,6 +51,7 @@ object ScreenshotTestData {
         startNewChat = { },
         regenerate = {},
         cancel = {},
+        respondBackendApproval = { _, _ -> },
         selectService = {},
         activateAgentProfile = {},
         loadConversation = {},

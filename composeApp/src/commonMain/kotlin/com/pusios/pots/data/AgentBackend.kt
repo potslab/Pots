@@ -20,10 +20,9 @@ enum class AgentBackend {
 /**
  * The engines this build can actually answer a chat with. Everything else is offered in the sheet
  * but served by Pots, and the sheet says so — a silent fallback would be exactly the lie the
- * profile invariant forbids. The adapter card flips one entry here instead of teaching the UI a
- * second rule.
+ * profile invariant forbids. Hermes joined when its adapter landed: `HermesApiServerBackend`.
  */
-val SUPPORTED_AGENT_BACKENDS: Set<AgentBackend> = setOf(AgentBackend.POTS)
+val SUPPORTED_AGENT_BACKENDS: Set<AgentBackend> = setOf(AgentBackend.POTS, AgentBackend.HERMES)
 
 /** True when choosing this engine would still be answered by Pots in this build. */
 val AgentBackend.isSupported: Boolean get() = this in SUPPORTED_AGENT_BACKENDS
@@ -47,9 +46,10 @@ data class BackendConnection(
     /** BASIC needs a login and a login is not a secret, so it rides with the connection. */
     val username: String = "",
     /**
-     * Kept for the adapter, which will honour it when it opens a connection. This build has no
-     * non-native adapter, so the sheet deliberately shows no switch: a toggle that changes nothing
-     * is worse than a missing one.
+     * Kept for the connection model the sheet and the sandbox share. The 3.22.0 Hermes adapter
+     * does not apply it: the sheet shows no switch, so no user can turn verification off, and the
+     * client always verifies certificates. An imported profile that carries `false` is not
+     * silently trusted — it is verified anyway.
      */
     val verifyTls: Boolean = true,
     val auth: BackendAuth = BackendAuth.BEARER,
