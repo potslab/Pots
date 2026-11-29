@@ -1,9 +1,11 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.build.SandboxHermes
 import com.russhwolf.settings.MapSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AppSettingsTest {
@@ -44,6 +46,38 @@ class AppSettingsTest {
 
         appSettings.setInstanceModelId(instanceId, "claude-sonnet-4-20250514")
         assertEquals("claude-sonnet-4-20250514", appSettings.getInstanceModelId(instanceId))
+    }
+
+    // --- sandbox Hermes api_server ----------------------------------------
+
+    @Test
+    fun `the sandbox api key is generated once and the port follows the pick`() {
+        val appSettings = AppSettings(MapSettings())
+
+        assertNull(appSettings.getSandboxHermesApi())
+
+        val first = appSettings.ensureSandboxHermesApi()
+        assertEquals(SandboxHermes.PREFERRED_API_PORT, first.port)
+        assertEquals(SandboxHermes.KEY_LENGTH, first.key.length)
+        // A second read keeps the key: rotating it would lock out every profile that stored it.
+        assertEquals(first, appSettings.ensureSandboxHermesApi())
+        assertEquals(first, appSettings.getSandboxHermesApi())
+
+        val moved = appSettings.ensureSandboxHermesApi(port = 8643)
+        assertEquals(8643, moved.port)
+        assertEquals(first.key, moved.key)
+        assertEquals(moved, appSettings.getSandboxHermesApi())
+    }
+
+    @Test
+    fun `the sandbox api key never reaches a settings export`() {
+        val appSettings = AppSettings(MapSettings())
+        val api = appSettings.ensureSandboxHermesApi()
+
+        val exported = appSettings.exportToJson(toolIds = emptyList()).toString()
+
+        assertFalse(exported.contains("sandbox_hermes_api_key"))
+        assertFalse(exported.contains(api.key))
     }
 
     // region Base URL v1 migration

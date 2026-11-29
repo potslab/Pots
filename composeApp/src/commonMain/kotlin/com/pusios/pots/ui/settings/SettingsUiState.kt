@@ -2,9 +2,9 @@ package com.pusios.pots.ui.settings
 
 import androidx.compose.runtime.Immutable
 import com.pusios.pots.assistant.AssistantAvailability
+import com.pusios.pots.build.SandboxHermesState
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
-import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.BackendProbeResult
 import com.pusios.pots.data.EmailAccount
 import com.pusios.pots.data.EmailSyncState
@@ -107,11 +107,11 @@ data class SettingsUiState(
     /** Profiles that already store a backend key. The key itself never leaves AppSettings. */
     val agentProfilesWithBackendSecret: ImmutableSet<String> = persistentSetOf(),
     /**
-     * Address of the Hermes that Pots itself started in the sandbox, shown as a suggestion in the
-     * backend sheet. Null until the sandbox card (3.22.0, t_72bc9c78) reports one — the port is
-     * picked at launch, so nothing here may hardcode it.
+     * The Hermes Pots itself started in the sandbox, as the backend sheet shows it: not installed,
+     * not running, or ready with the address to fill in. [SandboxHermesState.Unavailable] on a
+     * platform that has no sandbox at all — the sheet then shows no sandbox card.
      */
-    val sandboxHermesConnection: BackendConnection? = null,
+    val sandboxHermes: SandboxHermesState = SandboxHermesState.Unavailable,
     val activeProfileSkillIds: ImmutableSet<String> = persistentSetOf(),
     val activeProfileSkillSelectionConfigured: Boolean = false,
     val agentTuning: AgentTuning = AgentTuning.Default,

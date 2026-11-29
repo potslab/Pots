@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
+import com.pusios.pots.build.SandboxHermesState
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.BackendProbeFailure
 import com.pusios.pots.data.BackendProbeResult
@@ -23,6 +24,8 @@ import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.settings_agent_backend_check_rejected
 import pots.composeapp.generated.resources.settings_agent_backend_check_unreachable
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_install
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_not_installed
 import pots.composeapp.generated.resources.settings_agent_backend_secret_hint
 import pots.composeapp.generated.resources.settings_agent_backend_secret_keep
 import pots.composeapp.generated.resources.settings_agent_backend_unsupported
@@ -40,11 +43,16 @@ class AgentBackendSheetUiTest {
     )
 
     @Composable
-    private fun sheet(draft: AgentBackendDraft, hasStoredSecret: Boolean, probe: AgentBackendProbeUiState) {
+    private fun sheet(
+        draft: AgentBackendDraft,
+        hasStoredSecret: Boolean,
+        probe: AgentBackendProbeUiState,
+        sandbox: SandboxHermesState = SandboxHermesState.Unavailable,
+    ) {
         AgentBackendSheetContent(
             draft = draft,
             hasStoredSecret = hasStoredSecret,
-            sandboxConnection = null,
+            sandbox = sandbox,
             probe = probe,
             onDraftChange = {},
             onCheck = {},
@@ -100,6 +108,26 @@ class AgentBackendSheetUiTest {
         }
 
         onAllNodesWithText(unsupported).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the sandbox card says Hermes is not installed instead of a connection error`() = runComposeUiTest {
+        val notInstalled = text(Res.string.settings_agent_backend_sandbox_not_installed)
+        val install = text(Res.string.settings_agent_backend_sandbox_install)
+
+        setContent {
+            MaterialTheme {
+                sheet(
+                    draft = hermesDraft,
+                    hasStoredSecret = false,
+                    probe = AgentBackendProbeUiState(),
+                    sandbox = SandboxHermesState.NotInstalled,
+                )
+            }
+        }
+
+        onNodeWithText(notInstalled).assertExists()
+        onNodeWithText(install).assertExists()
     }
 
     @Test

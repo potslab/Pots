@@ -1,5 +1,7 @@
 package com.pusios.pots.testutil
 
+import com.pusios.pots.build.SandboxHermes
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
@@ -787,10 +789,29 @@ class FakeDataRepository : DataRepository {
 
     val storedWebPanelPreferences = mutableMapOf<String, WebPanelPreferences>()
 
+    /** The sandbox's api_server as [ensureSandboxHermesApi] left it; null before the first call. */
+    var storedSandboxHermesApi: SandboxHermesApi? = null
+
     override fun getWebPanelPreferences(panelId: String): WebPanelPreferences = storedWebPanelPreferences[panelId] ?: WebPanelPreferences()
 
     override fun setWebPanelPreferences(panelId: String, prefs: WebPanelPreferences) {
         storedWebPanelPreferences[panelId] = prefs
+    }
+
+    override fun getSandboxHermesApi(): SandboxHermesApi? = storedSandboxHermesApi
+
+    override fun setSandboxHermesApi(api: SandboxHermesApi) {
+        storedSandboxHermesApi = api
+    }
+
+    override fun ensureSandboxHermesApi(port: Int?): SandboxHermesApi {
+        val stored = storedSandboxHermesApi
+        val api = SandboxHermesApi(
+            port = port ?: stored?.port ?: SandboxHermes.PREFERRED_API_PORT,
+            key = stored?.key ?: SandboxHermes.generateKey(),
+        )
+        storedSandboxHermesApi = api
+        return api
     }
 
     override fun getHeartbeatConfig(): HeartbeatConfig = HeartbeatConfig()

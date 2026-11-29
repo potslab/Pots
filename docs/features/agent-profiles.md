@@ -1,6 +1,6 @@
 # Agent Profiles (Потсы)
 
-**Last verified:** 2026-11-29
+**Last verified:** 2026-11-30
 
 A Потс is one named agent setup: its character/system prompt, enabled tools, installed-skill selection, MCP server selection, the engine that answers its chat, and complete Потсик look/behavior. Profiles are selectable from **Settings → Agent** or the person icon in the chat toolbar.
 
@@ -26,6 +26,8 @@ For a non-native engine the sheet asks for an `http(s)://host:port` address, Bea
 The connection model also carries `verifyTls` (default true). No adapter applies it: the sheet shows no switch, the client always verifies certificates, and a profile imported with `false` is verified anyway. The switch arrives together with the confirmation the plan requires for turning verification off.
 
 The key never lives in the profile. It is stored in the protected settings store under `backend_secret_<profileId>`, so it cannot reach `profile.json`, `profile.md`, a settings export or a log; the sheet never reads it back and shows only that one is stored. An empty field on save keeps the existing key. Cloning a profile copies the key; deleting the profile removes it.
+
+A profile can also be pointed at the Hermes Pots itself runs in the sandbox, and that one needs nothing typed. Choosing Hermes with an empty address fills `http://127.0.0.1:<api_server port>` and Bearer from the sandbox's own state; an address already in the field is never rewritten, so an external Hermes on the LAN or the internet keeps what was typed and gets no autofill at all. Saving a profile whose address is the sandbox's copies the generated key into `backend_secret_<profileId>` without the field ever holding it. The card under the fields is the sandbox's state, not a connection error: a sandbox that is not up offers to start it, an installed-but-stopped Hermes offers the same, and a sandbox without Hermes offers the ordinary agent install. See *sandbox.md* for how the port and the key get there.
 
 **Diagnostics** is a collapsed block with a "Check the connection" button (`GET /v1/capabilities`), the last result and the attempts before it. It saves the draft first and then asks the stored address, so the answer always describes the profile as it is. A 401 reads as a wrong key, not as an unreachable host.
 
@@ -66,6 +68,7 @@ Switching profiles stops an in-flight turn, starts a fresh chat session, applies
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/HermesTurnRunner.kt` | Writes one backend turn into the chat rows; what a finished and a dead turn leave behind |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/chat/composables/BackendApprovalDialog.kt` | Tool-approval dialog a non-native engine fills |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/BackendProbe.kt` | `GET /v1/capabilities` check behind the Diagnostics button |
+| `composeApp/src/commonMain/kotlin/com/pusios/pots/build/SandboxHermes.kt` | The sandbox's own `api_server` as the sheet sees it: port, generated key, not-installed/not-running/ready states |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/AppSettings.kt` | Registry, active profile, migrations, profile-scoped data and JSON/Markdown snapshots |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/RemoteDataRepository.kt` | Applies profile activation, starts a fresh session and updates MCP connections |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/settings/AgentSettings.kt` | Create/select/rename profiles, choose skills and edit the profile character |

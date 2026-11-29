@@ -3,10 +3,18 @@ package com.pusios.pots.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pusios.pots.DaemonController
+import com.pusios.pots.NoOpPotsBuildController
 import com.pusios.pots.Platform
+import com.pusios.pots.PotsBuildController
 import com.pusios.pots.Version
 import com.pusios.pots.assistant.currentAssistantAvailability
 import com.pusios.pots.assistant.openDefaultAppsSettings
+import com.pusios.pots.build.BuildAgents
+import com.pusios.pots.build.PotsBuildState
+import com.pusios.pots.build.SandboxHermesApi
+import com.pusios.pots.build.SandboxHermesState
+import com.pusios.pots.build.WebPanels
+import com.pusios.pots.build.sandboxHermesState
 import com.pusios.pots.currentPlatform
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentTuning
@@ -97,6 +105,12 @@ class SettingsViewModel(
     private val balanceClient: ProviderBalanceClient = ProviderBalanceClient(),
     /** Seam for the connection check; tests hand in a MockEngine-backed probe. */
     private val backendProbe: BackendProbe = BackendProbe(),
+    /**
+     * The sandbox's Debian and the agents in it, for the backend sheet's sandbox card. The no-op
+     * controller answers "nothing is installed", which is what a desktop or iOS build really has —
+     * [SandboxHermesState.Unavailable] is derived from the platform, not from this.
+     */
+    private val potsBuildController: PotsBuildController = NoOpPotsBuildController(),
 ) : ViewModel() {
 
     private var connectionCheckJobs: MutableMap<String, Job> = mutableMapOf()
@@ -124,6 +138,7 @@ class SettingsViewModel(
                 .filter { dataRepository.getAgentBackendSecret(it.id).isNotBlank() }
                 .map { it.id }
                 .toPersistentSet(),
+            sandboxHermes = sandboxHermes(potsBuildController.state.value),
             activeAgentProfileId = dataRepository.getActiveAgentProfile().id,
             activeProfileSkillIds = dataRepository.getActiveAgentProfile().enabledSkillIds.toPersistentSet(),
             activeProfileSkillSelectionConfigured = dataRepository.getActiveAgentProfile().skillSelectionConfigured,
@@ -221,6 +236,8 @@ class SettingsViewModel(
         onSetAgentProfileSkills = ::onSetAgentProfileSkills,
         onSaveAgentBackend = ::onSaveAgentBackend,
         onCheckAgentBackend = ::onCheckAgentBackend,
+        onInstallSandboxHermes = ::onInstallSandboxHermes,
+        onStartSandboxHermes = ::onStartSandboxHermes,
         onSaveSoul = ::onSaveSoul,
         onChangeAgentTuning = ::onChangeAgentTuning,
         onToggleDynamicUi = ::onToggleDynamicUi,
@@ -313,6 +330,14 @@ class SettingsViewModel(
     )
 
     init {
+        // The sandbox's Hermes changes without this screen doing anything: an install, a panel
+        // start, a port that had to move. The card follows the state flow instead of a snapshot,
+        // so "not installed" turns into an address on its own.
+        viewModelScope.launch {
+            potsBuildController.state.collect { build ->
+                _state.update { state -> state.copy(sandboxHermes = sandboxHermes(build)) }
+            }
+        }
         viewModelScope.launch {
             combine(dataRepository.agentProfiles, dataRepository.activeAgentProfileId) { _, _ -> Unit }
                 .collect { refreshAgentProfileState() }
@@ -772,8 +797,34 @@ class SettingsViewModel(
         if (!dataRepository.setAgentProfileBackend(draft.profileId, draft.backend, draft.connection)) return
         // An empty field means "keep the stored key": the screen never reads the secret back, so it
         // has no value to send and must not wipe one.
-        if (draft.secret.isNotBlank()) dataRepository.setAgentBackendSecret(draft.profileId, draft.secret)
+        if (draft.secret.isNotBlank()) {
+            dataRepository.setAgentBackendSecret(draft.profileId, draft.secret)
+        } else {
+            sandboxSecretFor(draft, sandboxHermes(potsBuildController.state.value), dataRepository.getSandboxHermesApi())
+                ?.let { key -> dataRepository.setAgentBackendSecret(draft.profileId, key) }
+        }
         refreshAgentProfileState()
+    }
+
+    /**
+     * The sandbox's Hermes as the sheet shows it. A platform without a sandbox answers
+     * [SandboxHermesState.Unavailable] — the card is not rendered there at all — and a Debian
+     * without Hermes is "not installed", never a connection failure.
+     */
+    private fun sandboxHermes(build: PotsBuildState): SandboxHermesState = sandboxHermesState(
+        state = build,
+        api = dataRepository.getSandboxHermesApi(),
+        available = currentPlatform is Platform.Mobile.Android,
+    )
+
+    /** The existing agent-install flow, with Hermes as its target. */
+    private fun onInstallSandboxHermes() {
+        potsBuildController.install(setOf(BuildAgents.HERMES))
+    }
+
+    /** Brings the gateway up; the sheet's card turns into an address once it answers. */
+    private fun onStartSandboxHermes() {
+        potsBuildController.startWebPanel(WebPanels.HERMES)
     }
 
     /**

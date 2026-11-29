@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import com.pusios.pots.build.SandboxHermesState
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.BackendAuth
 import com.pusios.pots.data.BackendConnection
@@ -61,7 +62,7 @@ class AgentBackendSheetScreenshotTest {
         }
     }
 
-    private val sandbox = BackendConnection(baseUrl = "http://127.0.0.1:8642")
+    private val sandbox = SandboxHermesState.Ready(BackendConnection(baseUrl = "http://127.0.0.1:8642"))
 
     private val potsDraft = AgentBackendDraft(profileId = "default")
 
@@ -81,14 +82,14 @@ class AgentBackendSheetScreenshotTest {
     private fun Sheet(
         draft: AgentBackendDraft,
         hasStoredSecret: Boolean = false,
-        sandboxConnection: BackendConnection? = null,
+        sandbox: SandboxHermesState = SandboxHermesState.Unavailable,
         probe: AgentBackendProbeUiState = AgentBackendProbeUiState(),
         diagnosticsExpanded: Boolean = false,
     ) {
         AgentBackendSheetContent(
             draft = draft,
             hasStoredSecret = hasStoredSecret,
-            sandboxConnection = sandboxConnection,
+            sandbox = sandbox,
             probe = probe,
             onDraftChange = {},
             onCheck = {},
@@ -106,7 +107,7 @@ class AgentBackendSheetScreenshotTest {
     @Test
     fun agentBackendSheet_hermesSandbox_dark() {
         snap(DarkColorScheme) {
-            Sheet(draft = basicDraft, hasStoredSecret = true, sandboxConnection = sandbox)
+            Sheet(draft = basicDraft, hasStoredSecret = true, sandbox = sandbox)
         }
     }
 

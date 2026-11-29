@@ -416,11 +416,13 @@ private fun AgentProfilesSection(uiState: SettingsUiState, actions: SettingsActi
         AgentBackendSheet(
             profile = profile,
             hasStoredSecret = profile.id in uiState.agentProfilesWithBackendSecret,
-            sandboxConnection = uiState.sandboxHermesConnection,
+            sandbox = uiState.sandboxHermes,
             probe = uiState.agentBackendProbes[profile.id] ?: AgentBackendProbeUiState(),
             onSave = actions.onSaveAgentBackend,
             onCheck = actions.onCheckAgentBackend,
             onDismiss = { profileForBackend = null },
+            onInstallSandboxHermes = actions.onInstallSandboxHermes,
+            onStartSandboxHermes = actions.onStartSandboxHermes,
         )
     }
 }

@@ -1,6 +1,6 @@
 # Linux Sandbox
 
-**Last verified:** 2026-11-27
+**Last verified:** 2026-11-30
 
 Pots ships a self-contained Linux environment on Android so the assistant — and the user, via the in-app Terminal — can run real shell commands. The agent can install packages, write and run scripts, hit the network, and reach external servers over SSH/SFTP/FTP. The sandbox runs the user-space `proot` runtime against a rootfs extracted into the app's private storage; no root or system access is required.
 
@@ -344,6 +344,34 @@ listening" and as "the port is free" at the same time. Only a refused connection
 counts as free; a probe that did not run at all (bash missing, proot error,
 timeout) is reported as taken, so a broken probe can never hand out a port
 someone else is on.
+
+### The chat endpoint: Hermes' `api_server`
+
+The panel's port is not what a Pots profile dials for a chat. `hermes dashboard`
+(9120, and 9119 elsewhere) serves the dashboard whose chat is a WebSocket behind
+its cookie login. The HTTP+SSE contract the Hermes backend speaks lives on
+Hermes' `api_server` platform, which is off by default.
+
+Pots turns it on for the sandbox's Hermes, on a port of its own: 8642 when free,
+the next free one otherwise (`WebPanels.pickPort`, ten attempts). The
+`gateway.api_server` block is written together with the provider config on every
+agent start (`SandboxAgentConfig.hermes`), and the panel start patches the same
+block before the gateway is launched — the gateway reads both ports when it
+starts, and a port written afterwards is one nothing listens on. Both writes are
+line-based and replace only their own block, so the rest of `config.yaml` stays
+as Hermes left it.
+
+The bearer key is 32 hex characters, generated once on first need and kept in
+Pots' settings; a copy goes into `~/.hermes/.env` as `API_SERVER_KEY` and never
+into `config.yaml` — that file is rewritten on every agent start and is the one a
+person opens to look at the model. `.env` is made owner-readable-only.
+`api_server` binds `127.0.0.1`, so bearer over plain `http://` stays on loopback
+and the key never crosses a wire.
+
+A profile pointed at the sandbox stores `http://127.0.0.1:<port>` with Bearer
+auth and gets the key copied into `backend_secret_<profileId>` when the sheet is
+saved with that address. Neither the key nor the port is ever rendered: the sheet
+shows the address and a "from the sandbox" note.
 
 ### Passwords
 

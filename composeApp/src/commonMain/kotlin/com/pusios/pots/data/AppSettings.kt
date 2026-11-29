@@ -1,5 +1,7 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.build.SandboxHermes
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.defaultUiScale
 import com.pusios.pots.deleteAppStorageFolder
@@ -1077,6 +1079,44 @@ class AppSettings(internal val settings: Settings) {
         settings.putBoolean(KEY_WEB_PANEL_AUTOSTART + panelId, prefs.autostart)
     }
 
+    /**
+     * The sandbox's own `api_server` — where it listens and the bearer key its `.env` carries —
+     * or null before Pots has ever had to generate one.
+     *
+     * One endpoint for the whole app, not one per profile: there is one Hermes gateway in the
+     * sandbox, and two profiles pointing at it differ in their own address field, not in the
+     * server. The key lives here rather than in an [AgentProfile] for the same reason every other
+     * backend secret does: profiles are mirrored to `profile.json|md` and to a settings export.
+     */
+    fun getSandboxHermesApi(): SandboxHermesApi? {
+        val key = settings.getStringOrNull(KEY_SANDBOX_HERMES_API_KEY)?.takeIf { it.isNotEmpty() } ?: return null
+        val port = settings.getInt(KEY_SANDBOX_HERMES_API_PORT, SandboxHermes.PREFERRED_API_PORT)
+        return SandboxHermesApi(port, key)
+    }
+
+    fun setSandboxHermesApi(api: SandboxHermesApi) {
+        settings.putInt(KEY_SANDBOX_HERMES_API_PORT, api.port)
+        settings.putString(KEY_SANDBOX_HERMES_API_KEY, api.key)
+    }
+
+    /**
+     * The sandbox's `api_server`, generating the key on first need and moving the port when
+     * [port] names a free one.
+     *
+     * The key is generated once and never rotated on its own: the gateway reads it at start and
+     * every profile that dials the sandbox stores a copy, so a new key per call would lock them
+     * all out. The port moves because the preferred one can be taken — the caller passes the free
+     * port it picked, and the address the sheet shows follows it.
+     */
+    fun ensureSandboxHermesApi(port: Int? = null): SandboxHermesApi {
+        val stored = getSandboxHermesApi()
+        val resolvedPort = port ?: stored?.port ?: SandboxHermes.PREFERRED_API_PORT
+        val key = stored?.key ?: SandboxHermes.generateKey()
+        val api = SandboxHermesApi(resolvedPort, key)
+        if (api != stored) setSandboxHermesApi(api)
+        return api
+    }
+
     fun getScheduledTasksJson(): String = settings.getString(KEY_SCHEDULED_TASKS, "[]")
 
     fun setScheduledTasksJson(json: String) {
@@ -1462,6 +1502,10 @@ class AppSettings(internal val settings: Settings) {
         const val KEY_POTS_BUILD_LAUNCH_AGENT = "pots_build_launch_agent"
         const val KEY_WEB_PANEL_PASSWORD = "web_panel_password_"
         const val KEY_WEB_PANEL_AUTOSTART = "web_panel_autostart_"
+
+        /** The sandbox's `api_server` endpoint and key — see [SandboxHermesApi]. */
+        const val KEY_SANDBOX_HERMES_API_PORT = "sandbox_hermes_api_port"
+        const val KEY_SANDBOX_HERMES_API_KEY = "sandbox_hermes_api_key"
 
         // Basic memory guidance shared by every chat variant. The advanced `## Structured
         // Learning` block lives in `ChatSystemPromptBuilder.DEFAULT_STRUCTURED_LEARNING_SECTION`

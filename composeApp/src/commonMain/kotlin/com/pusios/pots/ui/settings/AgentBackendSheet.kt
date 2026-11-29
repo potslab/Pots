@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.build.SandboxHermesApi
+import com.pusios.pots.build.SandboxHermesState
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.BackendAuth
@@ -99,7 +101,12 @@ import pots.composeapp.generated.resources.settings_agent_backend_plaintext_warn
 import pots.composeapp.generated.resources.settings_agent_backend_pots
 import pots.composeapp.generated.resources.settings_agent_backend_pots_description
 import pots.composeapp.generated.resources.settings_agent_backend_sandbox
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_hermes_not_running
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_install
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_not_installed
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_not_running
 import pots.composeapp.generated.resources.settings_agent_backend_sandbox_source
+import pots.composeapp.generated.resources.settings_agent_backend_sandbox_start
 import pots.composeapp.generated.resources.settings_agent_backend_sandbox_use
 import pots.composeapp.generated.resources.settings_agent_backend_secret
 import pots.composeapp.generated.resources.settings_agent_backend_secret_hint
@@ -132,6 +139,26 @@ data class AgentBackendDraft(
 
     val validationError: BackendValidationError? get() = validateBackend(backend, connection)
 
+    /**
+     * The draft with the sandbox's own Hermes filled in, when there is one and the address field
+     * is still empty.
+     *
+     * Only an empty field is filled. A profile the owner pointed at an external Hermes — on the
+     * LAN or on the internet — keeps what was typed: the suggestion is a suggestion, and an
+     * address that rewrites itself under the cursor is worse than one that stays blank. Picking
+     * the sandbox on purpose is the card's own "use it" button, which overwrites by design.
+     */
+    fun withSandboxDefaults(sandbox: SandboxHermesState): AgentBackendDraft {
+        if (backend != AgentBackend.HERMES || baseUrl.isNotBlank()) return this
+        val connection = (sandbox as? SandboxHermesState.Ready)?.connection ?: return this
+        return copy(
+            baseUrl = connection.baseUrl,
+            auth = connection.auth,
+            username = connection.username,
+            verifyTls = connection.verifyTls,
+        )
+    }
+
     /** True for any engine this build cannot serve — the sheet must say so instead of falling back silently. */
     val unsupportedBackend: Boolean get() = !backend.isSupported
 
@@ -150,6 +177,24 @@ data class AgentBackendDraft(
 }
 
 /**
+ * The key a save should store for [draft], or null when the profile keeps whatever it already has.
+ *
+ * The sandbox's address is served by the gateway Pots itself started, and the key is the one Pots
+ * generated for it — the owner types nothing. Any other address is somebody else's server, whose
+ * key only the owner knows, so an external Hermes is left alone.
+ */
+fun sandboxSecretFor(
+    draft: AgentBackendDraft,
+    sandbox: SandboxHermesState,
+    api: SandboxHermesApi?,
+): String? {
+    if (draft.backend != AgentBackend.HERMES) return null
+    val ready = sandbox as? SandboxHermesState.Ready ?: return null
+    if (draft.connection?.baseUrl != ready.connection.baseUrl) return null
+    return api?.key
+}
+
+/**
  * The sheet body. Public because the screenshot tests live in another module and compose this
  * directly (same reason `VaultRequestSheetContent` is public).
  *
@@ -161,7 +206,7 @@ data class AgentBackendDraft(
 public fun AgentBackendSheetContent(
     draft: AgentBackendDraft,
     hasStoredSecret: Boolean,
-    sandboxConnection: BackendConnection?,
+    sandbox: SandboxHermesState,
     probe: AgentBackendProbeUiState,
     onDraftChange: (AgentBackendDraft) -> Unit,
     onCheck: () -> Unit,
@@ -169,6 +214,8 @@ public fun AgentBackendSheetContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     diagnosticsExpanded: Boolean = false,
+    onInstallSandboxHermes: () -> Unit = {},
+    onStartSandboxHermes: () -> Unit = {},
 ) {
     var diagnosticsOpen by rememberSaveable(draft.profileId) { mutableStateOf(diagnosticsExpanded) }
     Column(
@@ -204,8 +251,10 @@ public fun AgentBackendSheetContent(
             BackendConnectionFields(
                 draft = draft,
                 hasStoredSecret = hasStoredSecret,
-                sandboxConnection = sandboxConnection,
+                sandbox = sandbox,
                 onDraftChange = onDraftChange,
+                onInstallSandboxHermes = onInstallSandboxHermes,
+                onStartSandboxHermes = onStartSandboxHermes,
             )
             Spacer(Modifier.height(12.dp))
             CollapsibleBlock(
@@ -222,7 +271,8 @@ public fun AgentBackendSheetContent(
                 text = stringResource(
                     when (error) {
                         BackendValidationError.MISSING_BASE_URL,
-                        BackendValidationError.INVALID_BASE_URL -> Res.string.settings_agent_backend_error_base_url
+                        BackendValidationError.INVALID_BASE_URL,
+                        -> Res.string.settings_agent_backend_error_base_url
 
                         BackendValidationError.MISSING_USERNAME -> Res.string.settings_agent_backend_error_username
                     },
@@ -257,8 +307,10 @@ public fun AgentBackendSheetContent(
 private fun BackendConnectionFields(
     draft: AgentBackendDraft,
     hasStoredSecret: Boolean,
-    sandboxConnection: BackendConnection?,
+    sandbox: SandboxHermesState,
     onDraftChange: (AgentBackendDraft) -> Unit,
+    onInstallSandboxHermes: () -> Unit,
+    onStartSandboxHermes: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         if (draft.unsupportedBackend) {
@@ -343,50 +395,124 @@ private fun BackendConnectionFields(
             )
         }
 
-        sandboxConnection?.let { sandbox ->
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth(),
+        // The sandbox hosts Hermes and nothing else, so the card is Hermes-only: offering its
+        // address to a Pi or OpenCode profile would suggest an engine that is not there.
+        if (draft.backend == AgentBackend.HERMES) {
+            SandboxHermesCard(
+                sandbox = sandbox,
+                onUse = { connection ->
+                    onDraftChange(
+                        draft.copy(
+                            baseUrl = connection.baseUrl,
+                            auth = connection.auth,
+                            username = connection.username,
+                            verifyTls = connection.verifyTls,
+                        ),
+                    )
+                },
+                onInstall = onInstallSandboxHermes,
+                onStart = onStartSandboxHermes,
+            )
+        }
+    }
+}
+
+/**
+ * The sandbox's Hermes as a suggestion under the fields.
+ *
+ * Four answers for four states: a running Hermes offers the address Pots itself started, an agent
+ * that is not installed offers the install flow, a sandbox that is down offers to start it, and an
+ * installed Hermes that is not running offers the same. None of them is a connection error — the
+ * owner is one tap away from each, and a "could not connect" line would send them looking for a
+ * network problem that does not exist.
+ */
+@Composable
+private fun SandboxHermesCard(
+    sandbox: SandboxHermesState,
+    onUse: (BackendConnection) -> Unit,
+    onInstall: () -> Unit,
+    onStart: () -> Unit,
+) {
+    when (sandbox) {
+        SandboxHermesState.Unavailable -> Unit
+
+        is SandboxHermesState.Ready -> SandboxReadyCard(sandbox.connection, onUse)
+
+        SandboxHermesState.NotInstalled -> SandboxActionCard(
+            text = stringResource(Res.string.settings_agent_backend_sandbox_not_installed),
+            action = stringResource(Res.string.settings_agent_backend_sandbox_install),
+            onAction = onInstall,
+        )
+
+        SandboxHermesState.SandboxNotReady -> SandboxActionCard(
+            text = stringResource(Res.string.settings_agent_backend_sandbox_not_running),
+            action = stringResource(Res.string.settings_agent_backend_sandbox_start),
+            onAction = onStart,
+        )
+
+        SandboxHermesState.NotRunning -> SandboxActionCard(
+            text = stringResource(Res.string.settings_agent_backend_sandbox_hermes_not_running),
+            action = stringResource(Res.string.settings_agent_backend_sandbox_start),
+            onAction = onStart,
+        )
+    }
+}
+
+@Composable
+private fun SandboxReadyCard(connection: BackendConnection, onUse: (BackendConnection) -> Unit) {
+    Spacer(Modifier.height(12.dp))
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = stringResource(Res.string.settings_agent_backend_sandbox),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = connection.baseUrl,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            Text(
+                text = stringResource(Res.string.settings_agent_backend_sandbox_source),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            // Fills the fields only on this tap: the sandbox may be down while the owner is
+            // editing, and an address that rewrites itself under the cursor is worse than a
+            // button.
+            TextButton(
+                onClick = { onUse(connection) },
+                modifier = Modifier.heightIn(min = 48.dp).handCursor(),
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = stringResource(Res.string.settings_agent_backend_sandbox),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = sandbox.baseUrl,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    Text(
-                        text = stringResource(Res.string.settings_agent_backend_sandbox_source),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    // Fills the fields only on this tap: the sandbox may be down while the owner is
-                    // editing, and an address that rewrites itself under the cursor is worse than a
-                    // button.
-                    TextButton(
-                        onClick = {
-                            onDraftChange(
-                                draft.copy(
-                                    baseUrl = sandbox.baseUrl,
-                                    auth = sandbox.auth,
-                                    username = sandbox.username,
-                                    verifyTls = sandbox.verifyTls,
-                                ),
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).handCursor(),
-                    ) {
-                        Text(stringResource(Res.string.settings_agent_backend_sandbox_use))
-                    }
-                }
+                Text(stringResource(Res.string.settings_agent_backend_sandbox_use))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SandboxActionCard(text: String, action: String, onAction: () -> Unit) {
+    Spacer(Modifier.height(12.dp))
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            TextButton(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp).handCursor()) {
+                Text(action)
             }
         }
     }
@@ -518,7 +644,9 @@ private fun backendDescription(backend: AgentBackend): String = stringResource(
 private fun probeResultText(result: BackendProbeResult): String = stringResource(
     when (result) {
         BackendProbeResult.Connected -> Res.string.settings_agent_backend_check_ok
+
         BackendProbeResult.Rejected -> Res.string.settings_agent_backend_check_rejected
+
         is BackendProbeResult.Failed -> when (result.reason) {
             BackendProbeFailure.TIMEOUT -> Res.string.settings_agent_backend_check_timeout
             BackendProbeFailure.UNREACHABLE -> Res.string.settings_agent_backend_check_unreachable
@@ -535,21 +663,27 @@ private fun probeResultText(result: BackendProbeResult): String = stringResource
 internal fun AgentBackendSheet(
     profile: AgentProfile,
     hasStoredSecret: Boolean,
-    sandboxConnection: BackendConnection?,
+    sandbox: SandboxHermesState,
     probe: AgentBackendProbeUiState,
     onSave: (AgentBackendDraft) -> Unit,
     onCheck: (String) -> Unit,
     onDismiss: () -> Unit,
+    onInstallSandboxHermes: () -> Unit,
+    onStartSandboxHermes: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draft by remember(profile.id) { mutableStateOf(AgentBackendDraft.from(profile)) }
+    // Choosing Hermes fills the sandbox's address by itself — "nothing to type" is the point of
+    // the sandbox option — while an address that is already there stays untouched.
+    var draft by remember(profile.id) {
+        mutableStateOf(AgentBackendDraft.from(profile).withSandboxDefaults(sandbox))
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         AgentBackendSheetContent(
             draft = draft,
             hasStoredSecret = hasStoredSecret,
-            sandboxConnection = sandboxConnection,
+            sandbox = sandbox,
             probe = probe,
-            onDraftChange = { draft = it },
+            onDraftChange = { draft = it.withSandboxDefaults(sandbox) },
             onCheck = {
                 onSave(draft)
                 onCheck(profile.id)
@@ -559,6 +693,8 @@ internal fun AgentBackendSheet(
                 onDismiss()
             },
             onDismiss = onDismiss,
+            onInstallSandboxHermes = onInstallSandboxHermes,
+            onStartSandboxHermes = onStartSandboxHermes,
         )
     }
 }

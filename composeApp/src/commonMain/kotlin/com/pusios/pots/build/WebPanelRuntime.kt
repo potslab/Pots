@@ -57,8 +57,13 @@ interface WebPanelGuest {
     /**
      * Puts the port where the panel's own tool reads it, for the panels that take
      * it from a config file rather than from a flag. True for the ones that take a flag.
+     *
+     * [api] is the sandbox's `api_server` — the HTTP+SSE chat platform Pots' Hermes
+     * backend dials — and is written in the same pass for the one panel that has
+     * one: the gateway reads both ports from this file at start, so a port written
+     * after the start is a port nothing listens on.
      */
-    fun configure(panel: WebPanel, port: Int): Boolean
+    fun configure(panel: WebPanel, port: Int, api: SandboxHermesApi? = null): Boolean
 
     /** Pid the launch script recorded, or null when the panel was never started. */
     fun pid(panel: WebPanel): Int?
@@ -156,6 +161,13 @@ class WebPanelRuntime(
     private val nowMillis: () -> Long,
     /** How long a panel gets to start listening before the attempt counts as failed. */
     private val startTimeoutSeconds: Long = 90,
+    /**
+     * The sandbox's `api_server` as Pots stored it: its port and the key the gateway
+     * reads from `.env`. Null until Pots has generated one.
+     */
+    private val hermesApi: () -> SandboxHermesApi? = { null },
+    /** Where a picked api port and a freshly generated key are kept between starts. */
+    private val saveHermesApi: (SandboxHermesApi) -> Unit = {},
 ) {
 
     private val mutex = Mutex()
@@ -476,7 +488,21 @@ class WebPanelRuntime(
             )
             return
         }
-        if (!guest.configure(panel, port)) {
+        // The chat contract lives on Hermes' api_server, which has a port of its own: the
+        // panel's is the dashboard's. Both are written before the gateway starts, because it
+        // reads both from this file and a port written afterwards is one nothing listens on.
+        val api = if (panel.id == WebPanels.HERMES) apiServerFor() else null
+        if (panel.id == WebPanels.HERMES && api == null) {
+            val preferred = hermesApi()?.port ?: SandboxHermes.PREFERRED_API_PORT
+            setState(
+                panel,
+                WebPanelStatus.Failed(
+                    "ports $preferred-${preferred + WebPanels.PORT_ATTEMPTS - 1} are all busy",
+                ),
+            )
+            return
+        }
+        if (!guest.configure(panel, port, api)) {
             setState(panel, WebPanelStatus.Failed("could not write ${panel.title} config"))
             return
         }
@@ -963,6 +989,25 @@ class WebPanelRuntime(
     /** [WebPanels.hermesAddress], with the address this phone has right now. */
     private fun hermesRowAddress(port: Int, printed: String?): String =
         WebPanels.hermesAddress(printed, port, lanAddress())
+
+    /**
+     * The `api_server` the gateway is started with: the stored port when it is free,
+     * the next free one otherwise, and the stored key or a fresh one.
+     *
+     * A picked port is stored at once, because the address the backend sheet offers is
+     * built from it — the owner should never have to read a port off a config file.
+     * Null when the whole window is taken, which the caller reports as an error
+     * instead of starting a gateway whose chat port nobody can reach.
+     */
+    private fun apiServerFor(): SandboxHermesApi? {
+        val stored = hermesApi()
+        val preferred = stored?.port ?: SandboxHermes.PREFERRED_API_PORT
+        // `pickPort` asks "is this one busy?", so the guest's free-port probe is negated.
+        val port = WebPanels.pickPort(preferred) { candidate -> !guest.portFree(candidate) } ?: return null
+        val api = SandboxHermesApi(port, stored?.key ?: SandboxHermes.generateKey())
+        if (api != stored) saveHermesApi(api)
+        return api
+    }
 
     /**
      * The address a browser is handed for a panel that needs nothing minted.

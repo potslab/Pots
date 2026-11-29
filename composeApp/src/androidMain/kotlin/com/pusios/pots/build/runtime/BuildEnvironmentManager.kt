@@ -20,6 +20,7 @@ import com.pusios.pots.build.PotsBuildState
 import com.pusios.pots.build.RemovedPath
 import com.pusios.pots.build.SandboxAgentConfig
 import com.pusios.pots.build.SandboxAgentCredentials
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.build.WebPanelRuntime
 import com.pusios.pots.build.WebPanelStatus
@@ -277,6 +278,18 @@ class BuildEnvironmentManager(
     var saveWebPanelPreferences: (String, WebPanelPreferences) -> Unit = { _, _ -> }
 
     /**
+     * The sandbox's own `api_server` — the HTTP+SSE chat platform Pots' Hermes backend
+     * dials. Read at every agent start and every panel start rather than cached: the
+     * port can move when its preferred one is taken, and the key is generated once.
+     * Supplied by the controller for the same reason as [activeCredentials].
+     */
+    @Volatile
+    var sandboxHermesApi: () -> SandboxHermesApi? = { null }
+
+    @Volatile
+    var saveSandboxHermesApi: (SandboxHermesApi) -> Unit = {}
+
+    /**
      * The agents' web panels. Started and stopped here because this is what owns
      * the rootfs, the executor and the provider; the state machine itself is in
      * [WebPanelRuntime], away from Android so it can be tested.
@@ -293,6 +306,8 @@ class BuildEnvironmentManager(
             publish = { panels -> _state.update { it.copy(webPanels = panels) } },
             scope = scope,
             nowMillis = System::currentTimeMillis,
+            hermesApi = { sandboxHermesApi() },
+            saveHermesApi = { api -> saveSandboxHermesApi(api) },
         )
     }
 
@@ -1375,7 +1390,11 @@ class BuildEnvironmentManager(
         // port the panel had to move to would point the gateway at a busy port
         // while the running panel listens on another one.
         val webappPort = runningPanelPort(WebPanels.HERMES) ?: WebPanels.HERMES_PORT
-        for (file in SandboxAgentConfig.filesFor(agentId, credentials, webappPort)) {
+        // The api_server block goes in with the provider: this file is rewritten from scratch
+        // here, so a block the panel patched in earlier would otherwise be erased on the next
+        // agent start — leaving a gateway with no chat platform and no error to show for it.
+        val hermesApi = if (agentId == BuildAgents.HERMES) sandboxHermesApi() else null
+        for (file in SandboxAgentConfig.filesFor(agentId, credentials, webappPort, hermesApi)) {
             val target = File(home, file.path)
             runCatching {
                 target.parentFile?.mkdirs()

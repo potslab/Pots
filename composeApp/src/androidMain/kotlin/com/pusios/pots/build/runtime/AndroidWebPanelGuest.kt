@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import android.util.Log
 import com.pusios.pots.build.HermesWebapp
 import com.pusios.pots.build.SandboxAgentConfig
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanel
 import com.pusios.pots.build.WebPanelGuest
 import com.pusios.pots.build.WebPanelLog
@@ -120,17 +121,37 @@ class AndroidWebPanelGuest(
      * change: the rest of the file belongs to Hermes and to the provider config
      * Pots writes on every agent start.
      */
-    override fun configure(panel: WebPanel, port: Int): Boolean {
+    override fun configure(panel: WebPanel, port: Int, api: SandboxHermesApi?): Boolean {
         if (panel.id != WebPanels.HERMES) return true
         val file = hermesConfig(panel) ?: return false
         return runCatching {
             file.parentFile?.mkdirs()
             val current = if (file.exists()) file.readText() else ""
-            file.writeText(
-                SandboxAgentConfig.withWebappPort(SandboxAgentConfig.withBasicAuthPluginEnabled(current), port),
-            )
+            var text = SandboxAgentConfig.withBasicAuthPluginEnabled(current)
+            text = SandboxAgentConfig.withWebappPort(text, port)
+            // The chat platform, on its own port, in the same write: the gateway reads both
+            // ports when it starts, and a block added afterwards is one it never saw.
+            if (api != null) text = SandboxAgentConfig.withApiServerPort(text, api.port)
+            file.writeText(text)
+            if (api != null) writeApiServerKey(file.parentFile?.parentFile, api.key)
             true
         }.onFailure { Log.e(TAG, "could not write the Hermes webapp config", it) }.getOrDefault(false)
+    }
+
+    /**
+     * Puts the api_server bearer key where Hermes reads it, owner-readable-only, the
+     * same way the provider key gets there. `config.yaml` must not carry it: the file
+     * is rewritten on every agent start and is the one a person opens to look at the
+     * model.
+     */
+    private fun writeApiServerKey(home: File?, key: String) {
+        if (home == null) return
+        val env = File(home, ".hermes/.env")
+        env.parentFile?.mkdirs()
+        val current = if (env.exists()) env.readText() else ""
+        env.writeText(SandboxAgentConfig.withApiServerKey(current, key))
+        env.setReadable(false, false)
+        env.setReadable(true, true)
     }
 
     /**

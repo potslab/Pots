@@ -36,6 +36,10 @@ data class SettingsActions(
     val onSetAgentProfileSkills: (String, Set<String>) -> Unit,
     val onSaveAgentBackend: (AgentBackendDraft) -> Unit,
     val onCheckAgentBackend: (String) -> Unit,
+    /** Runs the existing agent-install flow with Hermes as its target. */
+    val onInstallSandboxHermes: () -> Unit,
+    /** Starts the sandbox Hermes gateway; the sheet's card becomes an address when it answers. */
+    val onStartSandboxHermes: () -> Unit,
     val onSaveSoul: (String) -> Unit,
     val onChangeAgentTuning: (AgentTuning) -> Unit,
     val onToggleDynamicUi: (Boolean) -> Unit,
@@ -139,6 +143,8 @@ data class SettingsActions(
             onSetAgentProfileSkills = { _, _ -> },
             onSaveAgentBackend = {},
             onCheckAgentBackend = {},
+            onInstallSandboxHermes = {},
+            onStartSandboxHermes = {},
             onSaveSoul = {},
             onChangeAgentTuning = {},
             onToggleDynamicUi = {},

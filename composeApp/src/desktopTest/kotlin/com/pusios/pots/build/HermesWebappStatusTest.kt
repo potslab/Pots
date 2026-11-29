@@ -213,7 +213,7 @@ class HermesWebappStatusTest {
             return true
         }
 
-        override fun configure(panel: WebPanel, port: Int): Boolean = true
+        override fun configure(panel: WebPanel, port: Int, api: SandboxHermesApi?): Boolean = true
 
         override fun pid(panel: WebPanel): Int? = pid
 

@@ -67,6 +67,11 @@
     <string name="settings_agent_backend_sandbox">Подключение из песочницы</string>
     <string name="settings_agent_backend_sandbox_source">Значения взяты из запуска песочницы: этого Hermes подняло само приложение, поэтому адрес ему известен.</string>
     <string name="settings_agent_backend_sandbox_use">Подставить</string>
+    <string name="settings_agent_backend_sandbox_not_installed">Hermes не установлен в песочнице</string>
+    <string name="settings_agent_backend_sandbox_not_running">Песочница не запущена</string>
+    <string name="settings_agent_backend_sandbox_hermes_not_running">Hermes установлен, но не запущен</string>
+    <string name="settings_agent_backend_sandbox_install">Установить</string>
+    <string name="settings_agent_backend_sandbox_start">Запустить</string>
     <string name="settings_agent_backend_diagnostics">Диагностика</string>
     <string name="settings_agent_backend_check">Проверить подключение</string>
     <string name="settings_agent_backend_checking">Проверяю…</string>

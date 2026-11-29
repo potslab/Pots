@@ -1,5 +1,6 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
@@ -276,6 +277,16 @@ interface DataRepository {
      */
     fun getWebPanelPreferences(panelId: String): WebPanelPreferences
     fun setWebPanelPreferences(panelId: String, prefs: WebPanelPreferences)
+
+    /**
+     * The sandbox's own Hermes `api_server`: its port and the bearer key its `.env` carries.
+     *
+     * [ensureSandboxHermesApi] generates the key on first need and stores it, so the key exists
+     * exactly once per install; the getter is for readers that must not create one.
+     */
+    fun getSandboxHermesApi(): SandboxHermesApi?
+    fun setSandboxHermesApi(api: SandboxHermesApi)
+    fun ensureSandboxHermesApi(port: Int? = null): SandboxHermesApi
 
     // Heartbeat
     fun getHeartbeatConfig(): HeartbeatConfig

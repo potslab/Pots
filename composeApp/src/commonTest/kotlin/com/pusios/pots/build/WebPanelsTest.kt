@@ -1851,7 +1851,7 @@ class WebPanelsTest {
             return true
         }
 
-        override fun configure(panel: WebPanel, port: Int): Boolean {
+        override fun configure(panel: WebPanel, port: Int, api: SandboxHermesApi?): Boolean {
             configuredPort = port
             return true
         }

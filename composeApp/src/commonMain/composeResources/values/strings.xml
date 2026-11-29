@@ -72,6 +72,11 @@
     <string name="settings_agent_backend_sandbox">Connection from the sandbox</string>
     <string name="settings_agent_backend_sandbox_source">Taken from the sandbox launch: the app started this Hermes itself and knows its address.</string>
     <string name="settings_agent_backend_sandbox_use">Use it</string>
+    <string name="settings_agent_backend_sandbox_not_installed">Hermes is not installed in the sandbox</string>
+    <string name="settings_agent_backend_sandbox_not_running">The sandbox is not running</string>
+    <string name="settings_agent_backend_sandbox_hermes_not_running">Hermes is installed but not running</string>
+    <string name="settings_agent_backend_sandbox_install">Install</string>
+    <string name="settings_agent_backend_sandbox_start">Start</string>
     <string name="settings_agent_backend_diagnostics">Diagnostics</string>
     <string name="settings_agent_backend_check">Check the connection</string>
     <string name="settings_agent_backend_checking">Checking…</string>

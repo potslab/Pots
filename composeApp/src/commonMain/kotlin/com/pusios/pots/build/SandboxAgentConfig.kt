@@ -73,12 +73,24 @@ object SandboxAgentConfig {
      */
     private const val LEGACY_WEBAPP_MARKER = "# Written by Pots: the Webapp panel listens on loopback only."
 
+    /** The two YAML keys the `api_server` block lives under. */
+    private const val GATEWAY_KEY = "gateway"
+    private const val API_SERVER_KEY = "api_server"
+
     /**
      * Where the panel binds: every interface, so the owner's other devices on the
      * same network can open it. Any non-loopback bind turns Hermes' sign-in gate
      * on, which is why the dashboard account is not optional here.
      */
     const val WEBAPP_HOST = "0.0.0.0"
+
+    /**
+     * Where `api_server` binds: loopback only. It executes terminal commands on the
+     * phone, so the key is the only thing between it and the owner's device — and
+     * the sandbox shares the phone's network namespace, which makes `127.0.0.1`
+     * reachable from the app and from nowhere else.
+     */
+    const val API_SERVER_HOST = "127.0.0.1"
 
     /**
      * The plugin keys that provide the dashboard's username/password login.
@@ -128,12 +140,13 @@ object SandboxAgentConfig {
         agentId: String,
         credentials: SandboxAgentCredentials?,
         webappPort: Int = WebPanels.HERMES_PORT,
+        hermesApi: SandboxHermesApi? = null,
     ): List<SandboxAgentFile> {
         if (credentials == null) return emptyList()
         return when (agentId) {
             BuildAgents.OPENCODE -> opencode(credentials)
             BuildAgents.PI -> pi(credentials)
-            BuildAgents.HERMES -> hermes(credentials, webappPort)
+            BuildAgents.HERMES -> hermes(credentials, webappPort, hermesApi)
             else -> emptyList()
         }
     }
@@ -236,8 +249,17 @@ object SandboxAgentConfig {
      * user-defined provider before any built-in of the same name), and `model:`
      * selects it. The key itself stays out of the YAML — `key_env` names the
      * variable and `.env` carries the value, which is how Hermes loads keys.
+     *
+     * [hermesApi] is the sandbox's own `api_server`: the platform Pots' Hermes
+     * backend dials for a chat. It is written here, with the provider, because
+     * this file is rewritten from scratch on every agent start — a block the
+     * panel patched in afterwards would be gone after the next update.
      */
-    private fun hermes(credentials: SandboxAgentCredentials, webappPort: Int): List<SandboxAgentFile> {
+    private fun hermes(
+        credentials: SandboxAgentCredentials,
+        webappPort: Int,
+        hermesApi: SandboxHermesApi?,
+    ): List<SandboxAgentFile> {
         val keyEnv = apiKeyEnv(credentials.providerId)
         val config = buildString {
             appendLine("# Written by Pots from the app's active provider. Rewritten on every agent start.")
@@ -254,14 +276,16 @@ object SandboxAgentConfig {
             appendLine("    model: ${yamlQuote(credentials.model)}")
             appendLine("    key_env: $keyEnv")
             append(webappConfig(webappPort))
+            if (hermesApi != null) append(apiServerConfig(hermesApi.port))
         }
-        val env = buildString {
+        var env = buildString {
             appendLine("# Written by Pots from the app's active provider. Rewritten on every agent start.")
             // A keyless endpoint still needs a value here: an empty one reads as
             // "no key at all", which is a different thing from a key the server
             // ignores.
             appendLine("$keyEnv=${dotenvValue(credentials.apiKey.ifBlank { PLACEHOLDER_API_KEY })}")
         }
+        if (hermesApi != null) env = withApiServerKey(env, hermesApi.key)
         return listOf(
             SandboxAgentFile(path = ".hermes/config.yaml", content = config),
             SandboxAgentFile(path = ".hermes/.env", content = env),
@@ -312,6 +336,98 @@ object SandboxAgentConfig {
         val body = kept.joinToString("\n").trimEnd()
         return (if (body.isEmpty()) "" else body + "\n") + webappConfig(port)
     }
+
+    /**
+     * Hermes' `gateway.api_server` block, on [port]: the platform that carries the
+     * HTTP+SSE chat contract Pots dials.
+     *
+     * Not to be confused with the panel's port above — 9119 and `webapp.port` serve
+     * the dashboard, whose chat is a WebSocket behind a cookie login. This is the
+     * separate, normally-off `api_server` platform, and enabling it here is what
+     * makes a sandbox Hermes usable from Pots without the owner configuring
+     * anything.
+     */
+    fun apiServerConfig(port: Int): String =
+        (listOf("$GATEWAY_KEY:") + apiServerLines(port)).joinToString("\n") + "\n"
+
+    /**
+     * [yaml] with the `api_server` platform under its top-level `gateway:` block
+     * replaced by one on [port].
+     *
+     * Line-based for the same reason as [withWebappPort]: the rest of the file
+     * belongs to Hermes and to the provider block Pots writes, and a YAML parser
+     * would reformat all of it. Only `api_server:` and its children are dropped and
+     * re-emitted; every other key of `gateway:` stays where it was.
+     *
+     * A file with no `gateway:` block gets one appended. An inline
+     * `gateway: {…}` mapping — which Hermes' own writer never produces — is
+     * replaced by a block-form one rather than left beside a second `gateway:`
+     * key, which would make the whole config unreadable.
+     */
+    fun withApiServerPort(yaml: String, port: Int): String {
+        val lines = yaml.lines()
+        val gateway = lines.indexOfFirst { it == "$GATEWAY_KEY:" }
+        if (gateway < 0) {
+            val body = lines
+                .filterNot { it.startsWith("$GATEWAY_KEY:") }
+                .joinToString("\n")
+                .trimEnd()
+            return (if (body.isEmpty()) "" else body + "\n") + apiServerConfig(port)
+        }
+        val kept = mutableListOf<String>()
+        var inGateway = false
+        var inApi = false
+        for ((index, line) in lines.withIndex()) {
+            if (index == gateway) {
+                kept += line
+                kept += apiServerLines(port)
+                inGateway = true
+                inApi = false
+                continue
+            }
+            val indent = line.length - line.trimStart().length
+            if (line.isNotBlank() && indent == 0) {
+                inGateway = false
+                inApi = false
+            }
+            if (inGateway && line.isNotBlank() && indent == 2 && line.trimStart().startsWith("$API_SERVER_KEY:")) {
+                inApi = true
+                continue
+            }
+            if (inApi) {
+                // Blank lines and the block's own children go with it; the first
+                // line back at the block's indent or above ends it.
+                if (line.isBlank() || indent > 2) continue
+                inApi = false
+            }
+            kept += line
+        }
+        return kept.joinToString("\n")
+    }
+
+    /**
+     * [env] with the `API_SERVER_KEY` line set to [key].
+     *
+     * The key goes to `.env` and not to `config.yaml`: the YAML is rewritten on
+     * every agent start and is the file a person opens to look at the model, while
+     * `.env` is written owner-readable-only and is where Hermes already reads its
+     * secrets from. An existing line is replaced rather than duplicated — dotenv
+     * readers disagree about which duplicate wins.
+     */
+    fun withApiServerKey(env: String, key: String): String {
+        val line = "${SandboxHermes.KEY_ENV}=${dotenvValue(key)}"
+        val kept = env.lines().filterNot { it.startsWith("${SandboxHermes.KEY_ENV}=") }
+        val body = kept.joinToString("\n").trimEnd()
+        return (if (body.isEmpty()) "" else body + "\n") + line + "\n"
+    }
+
+    /** The `api_server` block's own lines, indented under `gateway:`. */
+    private fun apiServerLines(port: Int): List<String> = listOf(
+        "  $API_SERVER_KEY:",
+        "    enabled: true",
+        "    host: $API_SERVER_HOST",
+        "    port: $port",
+    )
 
     /**
      * The plugin keys `plugins.disabled` holds in [yaml], as YAML writes them:

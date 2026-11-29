@@ -3,6 +3,7 @@
 package com.pusios.pots.data
 
 import com.pusios.pots.SandboxController
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.compressImageBytes
 import com.pusios.pots.currentPlatform
@@ -2519,6 +2520,14 @@ class RemoteDataRepository(
     override fun setWebPanelPreferences(panelId: String, prefs: WebPanelPreferences) {
         appSettings.setWebPanelPreferences(panelId, prefs)
     }
+
+    override fun getSandboxHermesApi(): SandboxHermesApi? = appSettings.getSandboxHermesApi()
+
+    override fun setSandboxHermesApi(api: SandboxHermesApi) {
+        appSettings.setSandboxHermesApi(api)
+    }
+
+    override fun ensureSandboxHermesApi(port: Int?): SandboxHermesApi = appSettings.ensureSandboxHermesApi(port)
 
     override fun getHeartbeatConfig(): HeartbeatConfig = heartbeatManager.getConfig()
 
