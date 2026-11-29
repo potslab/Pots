@@ -214,7 +214,7 @@ internal fun RecordingPlate(
  * scale — with animations switched off the bars simply snap to the new level.
  */
 @Composable
-private fun RecordingWave(
+internal fun RecordingWave(
     level: Float,
     active: Boolean,
     color: Color,

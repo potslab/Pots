@@ -146,7 +146,7 @@ class SessionRoutedSpeechToTextTest {
 
         override val isAvailable: Boolean = true
 
-        override fun start(listener: SpeechToTextListener) {
+        override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
             started++
         }
 

@@ -1,0 +1,252 @@
+// The continuous session's engine side: one microphone, one gate, one list of
+// kept fragments. The session ends when the user says so (or at the «забыл
+// выключить» cap), not when the recognizer thinks a phrase is over — that is the
+// whole difference between «Пин» and the hands-free dialogue, and it is decided
+// by the [RecognitionProfile] this recorder starts its sessions with.
+
+package com.pusios.pots.pinsession
+
+import com.pusios.pots.handsfree.RecognitionProfile
+import com.pusios.pots.handsfree.SpeechToText
+import com.pusios.pots.handsfree.SpeechToTextError
+import com.pusios.pots.handsfree.SpeechToTextListener
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** The «забыл выключить» bounds. Past either one the session closes softly with its result. */
+data class PinSessionLimits(
+    /** Two hours of continuous audio: the Vosk measurement shows a flat RSS plateau. */
+    val maxDurationMs: Long = 2 * 60 * 60 * 1_000L,
+    /** ~20 s per fragment, so this is the same two hours with a wide margin. */
+    val maxSegments: Int = 2_000,
+)
+
+/** What the session indicator is doing. */
+enum class PinRecorderPhase {
+    /** No session. */
+    Idle,
+
+    /** The microphone is open and fragments are being judged. */
+    Listening,
+
+    /** The microphone is closed on purpose; the session is kept and can be resumed. */
+    Paused,
+
+    /** The microphone is closed and the transcript is ready to be analysed. */
+    Finished,
+
+    /** The engine is not there or refused to start. */
+    Unavailable,
+}
+
+/** Everything the session bubble draws. */
+data class PinRecorderState(
+    val phase: PinRecorderPhase = PinRecorderPhase.Idle,
+    val startedAtMs: Long = 0,
+    /** Fragments the gate kept, not the ones it dropped. */
+    val segmentCount: Int = 0,
+    /** Fragments the gate threw away — the debug line of the card, and the proof that it works. */
+    val droppedCount: Int = 0,
+    /** The tail of the last kept fragment, for the live line under the wave. */
+    val lastText: String = "",
+    /** The microphone level, 0..1 — the wave is drawn from it. */
+    val level: Float = 0f,
+    val error: SpeechToTextError? = null,
+    /** The cap closed the session, not the user. */
+    val autoStopped: Boolean = false,
+) {
+    val isLive: Boolean get() = phase == PinRecorderPhase.Listening
+}
+
+/**
+ * Runs one continuous session.
+ *
+ * Pure except for the engine: the clock, the gate and the persistence callback
+ * are injected, so a test drives a session of any length through a fake
+ * recognizer and asserts exactly what was kept and what was thrown away. The
+ * recorder never logs a fragment — a transcript is somebody's conversation.
+ *
+ * [onKept] receives every fragment the gate accepted; [merged] tells the caller
+ * that it *replaces* the last one instead of following it (a sentence the
+ * recognizer cut in two). The caller writes it to the store at once, which is
+ * what makes a process kill cost one fragment and not the session.
+ */
+class PinSessionRecorder(
+    private val speechToText: SpeechToText?,
+    private val clock: () -> Long,
+    private val gate: SegmentGate = SegmentGate(),
+    private val limits: PinSessionLimits = PinSessionLimits(),
+    private val onKept: (segment: PinSegment, merged: Boolean) -> Unit = { _, _ -> },
+) {
+
+    private val _state = MutableStateFlow(PinRecorderState())
+    val state: StateFlow<PinRecorderState> = _state.asStateFlow()
+
+    private var onFinished: (() -> Unit)? = null
+
+    /** Starts a new session, or resumes [existing] after a pause or a kill. */
+    fun start(existing: PinSession? = null) {
+        val engine = speechToText
+        if (engine == null || !engine.isAvailable) {
+            _state.value = _state.value.copy(phase = PinRecorderPhase.Unavailable, error = SpeechToTextError.Unavailable)
+            return
+        }
+        val now = clock()
+        val startedAt = existing?.startedAtMs ?: now
+        gate.reset(fromIndex = existing?.segments?.size ?: 0)
+        _state.value = PinRecorderState(
+            phase = PinRecorderPhase.Listening,
+            startedAtMs = startedAt,
+            segmentCount = existing?.segments?.size ?: 0,
+            lastText = existing?.segments?.lastOrNull()?.text.orEmpty(),
+        )
+        engine.start(listener, RecognitionProfile.ContinuousSession)
+    }
+
+    /** Closes the microphone but keeps the session; [resume] continues it. */
+    fun pause() {
+        if (_state.value.phase != PinRecorderPhase.Listening) return
+        speechToText?.stop()
+        _state.value = _state.value.copy(phase = PinRecorderPhase.Paused, level = 0f)
+    }
+
+    fun resume() {
+        if (_state.value.phase != PinRecorderPhase.Paused) return
+        val engine = speechToText
+        if (engine == null || !engine.isAvailable) {
+            _state.value = _state.value.copy(phase = PinRecorderPhase.Unavailable)
+            return
+        }
+        _state.value = _state.value.copy(phase = PinRecorderPhase.Listening, error = null)
+        engine.start(listener, RecognitionProfile.ContinuousSession)
+    }
+
+    /** Ends the session: the microphone closes and the transcript is ready. */
+    fun stop(autoStopped: Boolean = false) {
+        val phase = _state.value.phase
+        if (phase != PinRecorderPhase.Listening && phase != PinRecorderPhase.Paused) return
+        // The engine finalises asynchronously and its last fragment is the one the
+        // user was saying when they tapped «стоп»: the session is closed here, but
+        // the tail is still accepted (see [listener]) until the engine answers.
+        _state.value = _state.value.copy(
+            phase = PinRecorderPhase.Paused,
+            level = 0f,
+            autoStopped = autoStopped,
+        )
+        if (phase == PinRecorderPhase.Listening) {
+            speechToText?.stop()
+        } else {
+            // Nothing is running (a paused session): there is no tail to wait for.
+            finish(autoStopped)
+        }
+    }
+
+    /** Throws the session away without analysing it. */
+    fun cancel() {
+        speechToText?.cancel()
+        _state.value = PinRecorderState()
+    }
+
+    fun elapsedMs(): Long {
+        val startedAt = _state.value.startedAtMs
+        return if (startedAt == 0L) 0 else (clock() - startedAt).coerceAtLeast(0)
+    }
+
+    fun onFinished(block: () -> Unit) {
+        onFinished = block
+    }
+
+    private fun finish(autoStopped: Boolean) {
+        _state.value = _state.value.copy(
+            phase = PinRecorderPhase.Finished,
+            level = 0f,
+            autoStopped = autoStopped,
+        )
+        val callback = onFinished
+        onFinished = null
+        callback?.invoke()
+    }
+
+    /**
+     * The recognizer's callbacks. A fragment that arrives after the session was
+     * closed is ignored: the engine finalises asynchronously, and the last words
+     * of a stopped session belong to the session only when they were kept while
+     * it was still live.
+     */
+    private val listener = object : SpeechToTextListener {
+
+        override fun onLevel(level: Float) {
+            if (_state.value.phase != PinRecorderPhase.Listening) return
+            _state.value = _state.value.copy(level = level)
+        }
+
+        override fun onPartial(text: String) {
+            if (_state.value.phase != PinRecorderPhase.Listening) return
+            if (text.isBlank()) return
+            _state.value = _state.value.copy(lastText = text.trim().takeLast(LIVE_TAIL_CHARS))
+        }
+
+        override fun onSegment(text: String, startMs: Long, endMs: Long) {
+            // Accepted while the session is live and while the engine is
+            // finalising it after a stop: the last fragment is the one the user was
+            // saying when they tapped «стоп».
+            val phase = _state.value.phase
+            if (phase != PinRecorderPhase.Listening && phase != PinRecorderPhase.Paused) return
+            when (val verdict = gate.offer(RawSegment(startMs, endMs, text))) {
+                is GateVerdict.Keep -> {
+                    onKept(verdict.segment, verdict.merged)
+                    val count = if (verdict.merged) {
+                        _state.value.segmentCount
+                    } else {
+                        _state.value.segmentCount + 1
+                    }
+                    _state.value = _state.value.copy(
+                        segmentCount = count,
+                        lastText = verdict.segment.text.takeLast(LIVE_TAIL_CHARS),
+                    )
+                    if (count >= limits.maxSegments || elapsedMs() >= limits.maxDurationMs) {
+                        stop(autoStopped = true)
+                    }
+                }
+
+                is GateVerdict.Drop -> _state.value = _state.value.copy(
+                    droppedCount = _state.value.droppedCount + 1,
+                )
+            }
+        }
+
+        override fun onFinalising() = Unit
+
+        override fun onResult(text: String) {
+            // The profile has no silence end, so a result here is the engine's own
+            // cap or its finalisation after stop(): either way the session is over.
+            when (_state.value.phase) {
+                PinRecorderPhase.Listening -> finish(autoStopped = true)
+                PinRecorderPhase.Paused -> finish(_state.value.autoStopped)
+                else -> Unit
+            }
+        }
+
+        override fun onError(error: SpeechToTextError) {
+            when (_state.value.phase) {
+                // Nothing was heard at all: the session is empty, and saying so is
+                // better than an analysis of nothing.
+                PinRecorderPhase.Listening -> {
+                    _state.value = _state.value.copy(error = error)
+                    finish(autoStopped = false)
+                }
+
+                // The engine's own finalisation after a deliberate stop.
+                PinRecorderPhase.Paused -> finish(_state.value.autoStopped)
+
+                else -> Unit
+            }
+        }
+    }
+
+    private companion object {
+        /** The live line under the wave shows the tail of what is being said. */
+        const val LIVE_TAIL_CHARS = 160
+    }
+}

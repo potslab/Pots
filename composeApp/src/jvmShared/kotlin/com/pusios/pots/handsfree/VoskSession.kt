@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
  */
 internal class VoskSession(
     private val listener: SpeechToTextListener,
+    val profile: RecognitionProfile,
     private val post: (() -> Unit) -> Unit,
     private val body: (VoskSession) -> Unit,
 ) {
@@ -64,6 +65,8 @@ internal class VoskSession(
 
     fun postPartial(text: String) = deliver { listener.onPartial(text) }
 
+    fun postSegment(text: String, startMs: Long, endMs: Long) = deliver { listener.onSegment(text, startMs, endMs) }
+
     fun postFinalising() = deliver { listener.onFinalising() }
 
     fun postResult(text: String) = deliver { listener.onResult(text) }
@@ -105,12 +108,15 @@ internal class VoskSessionHost(
      * Starts a new session, superseding the previous one. Returns the new
      * session: production ignores it, the tests keep it to wait for its worker.
      */
-    fun start(listener: SpeechToTextListener): VoskSession {
+    fun start(
+        listener: SpeechToTextListener,
+        profile: RecognitionProfile = RecognitionProfile.Dialogue,
+    ): VoskSession {
         current?.let { previous ->
             previous.requestCancel()
             previous.join(joinTimeoutMs)
         }
-        val session = VoskSession(listener, post, body)
+        val session = VoskSession(listener, profile, post, body)
         current = session
         session.start()
         return session

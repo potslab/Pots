@@ -24,6 +24,7 @@ private fun blockToSpeakable(block: BlockNode): String = when (block) {
     is DisplayMath -> block.latex
     is PotsUiBlock -> block.node.collectSpeakableText()
     is PotsUiError -> ""
+    is PinSessionBlock -> ""
 }
 
 private fun itemToSpeakable(item: ListItem): String {

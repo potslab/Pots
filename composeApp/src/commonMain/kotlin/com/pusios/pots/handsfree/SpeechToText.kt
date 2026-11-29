@@ -39,6 +39,56 @@ interface SpeechToTextListener {
      * looking like it is still listening.
      */
     fun onFinalising() = Unit
+
+    /**
+     * One finished fragment of a continuous session, with its offset from the
+     * start of that session.
+     *
+     * Only engines and profiles that produce fragments call this — the dialogue
+     * profile does not, because a dialogue has one utterance and one result. The
+     * continuous-session recorder is the only consumer: it judges every fragment
+     * on its own ([com.pusios.pots.pinsession.SegmentGate]) instead of waiting
+     * for the end of a session that never comes.
+     */
+    fun onSegment(text: String, startMs: Long, endMs: Long) = Unit
+}
+
+/**
+ * How one recognition session ends, and what it reports on the way.
+ *
+ * The dialogue needs a session that ends by itself: a pause means the phrase is
+ * over, and an utterance nobody finishes must not hold the microphone forever.
+ * A continuous session («Пин») is the opposite — it ends when the user says so —
+ * and the difference is exactly these three bounds. Keeping them in one value
+ * rather than in three constructors is what lets the engines stay one class each.
+ */
+data class RecognitionProfile(
+    /** Silence that ends the session; 0 disables the rule. */
+    val endOfSpeechSilenceMs: Long = 3_000,
+    /** Silence before the first word; 0 disables the rule. */
+    val initialSilenceMs: Long = 8_000,
+    /** Upper bound on one session. */
+    val maxSessionMs: Long = 120_000,
+    /** Report every finished fragment through [SpeechToTextListener.onSegment]. */
+    val emitSegments: Boolean = false,
+) {
+    companion object {
+        /** The hands-free dialogue: one phrase per session, ending by itself. */
+        val Dialogue = RecognitionProfile()
+
+        /**
+         * A continuous session: no end by silence, a two-hour cap as the «забыл
+         * выключить» guard, and every fragment reported as it is decoded. The cap
+         * is the recorder's own limit ([PinSessionLimits]) as well, so the session
+         * closes softly with a result rather than being cut mid-fragment.
+         */
+        val ContinuousSession = RecognitionProfile(
+            endOfSpeechSilenceMs = 0,
+            initialSilenceMs = 0,
+            maxSessionMs = 2 * 60 * 60 * 1_000L,
+            emitSegments = true,
+        )
+    }
 }
 
 /**
@@ -58,8 +108,13 @@ interface SpeechToText {
      * [SpeechToTextListener.onPartial] receives the running transcript,
      * [SpeechToTextListener.onResult] the final one. Must be called from the main thread —
      * the Android recognizer requires it.
+     *
+     * [profile] is how the session ends: the dialogue's default, or the continuous
+     * one a «Пин» session runs under. Engines that cannot honour a field of it
+     * ignore that field rather than fail — a recognizer that decodes after the
+     * phrase has no fragments to emit, and the recorder does not ask it for any.
      */
-    fun start(listener: SpeechToTextListener)
+    fun start(listener: SpeechToTextListener, profile: RecognitionProfile = RecognitionProfile.Dialogue)
 
     /** Stops listening and lets the recognizer finalise the current result. */
     fun stop()

@@ -41,7 +41,7 @@ class HandsFreeControllerTest {
         var startCalls = 0
         var lastListener: SpeechToTextListener? = null
 
-        override fun start(listener: SpeechToTextListener) {
+        override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
             startCalls++
             lastListener = listener
         }

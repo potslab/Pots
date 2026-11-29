@@ -39,7 +39,10 @@ internal class SessionRoutedSpeechToText(
 
     override val isAvailable: Boolean get() = delegate?.isAvailable == true
 
-    override fun start(listener: SpeechToTextListener) {
+    override fun start(
+        listener: SpeechToTextListener,
+        profile: RecognitionProfile,
+    ) {
         // The model may have been downloaded since the last session.
         switchTo(routeSttEngine(requested, facts(neuralModelId)))
         val current = delegate
@@ -47,7 +50,7 @@ internal class SessionRoutedSpeechToText(
             listener.onError(SpeechToTextError.Unavailable)
             return
         }
-        current.start(listener)
+        current.start(listener, profile)
     }
 
     override fun stop() {

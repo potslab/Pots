@@ -76,12 +76,14 @@ import pots.composeapp.generated.resources.handsfree_action_retry
 import pots.composeapp.generated.resources.handsfree_action_send_now
 import pots.composeapp.generated.resources.ic_close
 import pots.composeapp.generated.resources.ic_handsfree
+import pots.composeapp.generated.resources.ic_handsfree_active
 import pots.composeapp.generated.resources.ic_mic_done
 import pots.composeapp.generated.resources.ic_refresh
 import pots.composeapp.generated.resources.ic_restart_dictation
 import pots.composeapp.generated.resources.ic_screen_ask
 import pots.composeapp.generated.resources.ic_send
 import pots.composeapp.generated.resources.ic_stop
+import pots.composeapp.generated.resources.pin_session_voice
 import pots.composeapp.generated.resources.potsik_cloud_cancel
 import pots.composeapp.generated.resources.potsik_cloud_chip_translate
 import pots.composeapp.generated.resources.potsik_cloud_chip_what
@@ -132,10 +134,10 @@ import kotlin.math.sin
  * transparent pixels included, so a roomier window would eat taps meant for
  * the app underneath.
  *
- * The menu is the spec's 176×64 capsule: three 48 dp actions — voice, text
- * and the screen. The screen button is last on purpose: it is the only one
- * that raises a system dialog, and a stray tap near the edge of the capsule
- * should not start a screen capture.
+ * The menu is the spec's capsule: 48 dp actions — voice, text, «Пин» and the
+ * screen. The screen button is last on purpose: it is the only one that raises
+ * a system dialog, and a stray tap near the edge of the capsule should not start
+ * a screen capture.
  */
 @Composable
 fun PotsikCloudCapsule(
@@ -166,6 +168,16 @@ fun PotsikCloudCapsule(
     onOpenSettings: () -> Unit,
     /** The bubble's own four actions; the chat's bar has its own three. */
     onVoiceAction: (PotsikVoiceAction) -> Unit = {},
+    /**
+     * The running session, when there is one: [PotsikCloudPhase.PinRecording]
+     * draws the session bubble from it. Null means no session, and the phase
+     * falls back to the pill rather than to an empty plate.
+     */
+    pin: PotsikPinUi? = null,
+    /** The «Пин» action of the menu: start a continuous session. */
+    onPin: () -> Unit = {},
+    /** The session bubble's two actions: pause/resume and finish. */
+    onPinAction: (PotsikPinAction) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(POTSIK_CLOUD_RADIUS_DP.dp)
@@ -235,6 +247,7 @@ fun PotsikCloudCapsule(
                     onVoice = onVoice,
                     onText = onText,
                     onScreen = onScreen,
+                    onPin = onPin,
                 )
 
                 // The voice bubble replaces the pill while a session lives, and
@@ -272,6 +285,34 @@ fun PotsikCloudCapsule(
                     onSpeak = onVoice,
                 )
 
+                // The session's own plate while the microphone is open. Without
+                // the snapshot there is nothing to draw, so the pill takes over
+                // and says the session is not there.
+                PotsikCloudPhase.PinRecording -> {
+                    val session = pin
+                    if (session != null) {
+                        PotsikPinBubble(
+                            elapsedMs = session.elapsedMs,
+                            segmentCount = session.segments,
+                            lastText = session.lastText,
+                            level = session.level,
+                            speaking = session.speaking,
+                            paused = session.paused,
+                            onPause = { onPinAction(PotsikPinAction.Pause) },
+                            onResume = { onPinAction(PotsikPinAction.Resume) },
+                            onFinish = { onPinAction(PotsikPinAction.Finish) },
+                        )
+                    } else {
+                        PotsikCloudPill(
+                            state = state,
+                            onPillTap = onPillTap,
+                            onCancel = onCancel,
+                            onRetry = onRetry,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
+                }
+
                 else -> PotsikCloudPill(
                     state = state,
                     onPillTap = onPillTap,
@@ -298,6 +339,7 @@ private fun PotsikCloudMenu(
     onVoice: () -> Unit,
     onText: () -> Unit,
     onScreen: () -> Unit,
+    onPin: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -332,6 +374,20 @@ private fun PotsikCloudMenu(
                 )
             },
             onClick = onText,
+        )
+        CloudActionButton(
+            // «Пин» needs a recognizer for the same reason the voice button
+            // does, and the no-recognizer line above the capsule explains the
+            // grey of both.
+            enabled = voiceAvailable,
+            icon = { tint ->
+                Icon(
+                    imageVector = vectorResource(Res.drawable.ic_handsfree_active),
+                    contentDescription = stringResource(Res.string.pin_session_voice),
+                    tint = tint,
+                )
+            },
+            onClick = onPin,
         )
         CloudActionButton(
             enabled = true,
@@ -537,6 +593,9 @@ private fun PotsikCloudPill(
             // same dots, so the button reads as busy rather than dead.
             PotsikCloudPhase.Capturing -> PotsikCloudDots(content)
 
+            // The analysis is a wait of the same kind, and the longest one.
+            PotsikCloudPhase.PinAnalysing -> PotsikCloudDots(content)
+
             PotsikCloudPhase.Speaking -> PotsikCloudWaveform(content)
 
             else -> Unit
@@ -681,6 +740,7 @@ private fun potsikCloudPillText(state: PotsikCloudState): String = when (state.p
     PotsikCloudPhase.Error -> stringResource(potsikCloudTroubleText(state.trouble))
     PotsikCloudPhase.AwaitingConsent -> stringResource(Res.string.potsik_cloud_screen_waiting)
     PotsikCloudPhase.Capturing -> stringResource(Res.string.potsik_cloud_shot_capturing)
+    PotsikCloudPhase.PinAnalysing -> stringResource(Res.string.pin_session_analysing)
     else -> ""
 }
 

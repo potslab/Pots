@@ -27,8 +27,10 @@ import org.vosk.Recognizer
  * the utterance — which cut long dictation at the first pause and closed the
  * microphone for the rest of it. Here a fired endpoint only means "this segment
  * is final": its text is appended to the running transcript and the session
- * keeps listening until [END_OF_SPEECH_SILENCE_MS] of real silence, the
- * [MAX_SESSION_MS] cap, or [stop]/[cancel].
+ * keeps listening until the [RecognitionProfile] says it is over — real silence
+ * for the dialogue, the user's own «стоп» or the profile's cap for a continuous
+ * session, which also receives every fragment through
+ * [SpeechToTextListener.onSegment].
  *
  * Session state is per attempt ([VoskSession]), not per engine: a superseded
  * attempt that is still loading the model when the next one starts keeps its
@@ -61,12 +63,15 @@ class VoskSpeechToText(
     override val isAvailable: Boolean
         get() = true
 
-    override fun start(listener: SpeechToTextListener) {
+    override fun start(
+        listener: SpeechToTextListener,
+        profile: RecognitionProfile,
+    ) {
         if (!hasRecordPermission()) {
             listener.onError(SpeechToTextError.PermissionDenied)
             return
         }
-        sessions.start(listener)
+        sessions.start(listener, profile)
     }
 
     override fun stop() {
@@ -82,6 +87,7 @@ class VoskSpeechToText(
     }
 
     private fun runWithModel(session: VoskSession, model: Model) {
+        val profile = session.profile
         val bufferSize = maxOf(
             AudioRecord.getMinBufferSize(SAMPLE_RATE_HZ, CHANNEL, ENCODING),
             READ_BUFFER_BYTES,
@@ -110,6 +116,9 @@ class VoskSpeechToText(
             var sessionBytes = 0L
             var silentBytes = 0L
             var speechStarted = false
+            // Where the fragment being decoded began, in bytes since the start of
+            // the session. Only meaningful when the profile reports fragments.
+            var segmentStartBytes = 0L
             val buffer = ByteArray(READ_BUFFER_BYTES)
             while (!session.isStopRequested && !session.isCancelRequested) {
                 val n = recorder.read(buffer, 0, buffer.size)
@@ -136,6 +145,17 @@ class VoskSpeechToText(
 
                 if (recognizer.acceptWaveForm(buffer, n)) {
                     val segment = textOf(recognizer.result)
+                    val segmentEndBytes = sessionBytes
+                    // A continuous session stores fragments, so the endpoint is a
+                    // fragment boundary rather than the end of the utterance.
+                    if (profile.emitSegments) {
+                        session.postSegment(
+                            text = segment,
+                            startMs = segmentStartBytes / BYTES_PER_MS,
+                            endMs = segmentEndBytes / BYTES_PER_MS,
+                        )
+                    }
+                    segmentStartBytes = segmentEndBytes
                     if (segment.isNotEmpty()) {
                         // Vosk ended a segment. The phrase may continue after the
                         // pause, so the session keeps listening and only the
@@ -151,19 +171,20 @@ class VoskSpeechToText(
                     }
                 }
 
-                val endOfSpeech = speechStarted &&
-                    silentBytes >= END_OF_SPEECH_SILENCE_MS * BYTES_PER_MS
-                val noSpeech = !speechStarted && silentBytes >= INITIAL_SILENCE_MS * BYTES_PER_MS
-                val capped = sessionBytes >= MAX_SESSION_MS * BYTES_PER_MS
+                val endOfSpeech = profile.endOfSpeechSilenceMs > 0 && speechStarted &&
+                    silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
+                val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
+                    silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
+                val capped = sessionBytes >= profile.maxSessionMs * BYTES_PER_MS
                 if (endOfSpeech || noSpeech || capped) {
-                    finalise(session, recognizer, accumulated)
+                    finalise(session, recognizer, accumulated, segmentStartBytes, sessionBytes)
                     return
                 }
             }
 
             if (session.isCancelRequested) return
             // stop(): finalise whatever was said so far.
-            finalise(session, recognizer, accumulated)
+            finalise(session, recognizer, accumulated, segmentStartBytes, sessionBytes)
         } catch (t: Throwable) {
             session.postError(SpeechToTextError.Failed)
         } finally {
@@ -188,9 +209,22 @@ class VoskSpeechToText(
         session: VoskSession,
         recognizer: Recognizer,
         accumulated: String,
+        segmentStartBytes: Long,
+        sessionBytes: Long,
     ) {
         session.postFinalising()
-        val result = combine(accumulated, textOf(recognizer.finalResult))
+        val tail = textOf(recognizer.finalResult)
+        if (session.profile.emitSegments && tail.isNotEmpty()) {
+            // The fragment still being decoded when the session ended is a
+            // fragment like any other: without it the last words of a session
+            // would never reach the gate.
+            session.postSegment(
+                text = tail,
+                startMs = segmentStartBytes / BYTES_PER_MS,
+                endMs = sessionBytes / BYTES_PER_MS,
+            )
+        }
+        val result = combine(accumulated, tail)
         if (result.isEmpty()) {
             session.postError(SpeechToTextError.NoMatch)
         } else {
@@ -216,19 +250,6 @@ class VoskSpeechToText(
          * enough that the end-of-speech check is not a quarter-second late.
          */
         const val READ_BUFFER_BYTES = 2048
-
-        /**
-         * Real silence that ends the utterance. Longer than any pause inside a
-         * sentence (Vosk's own rules fire at 0.5–2 s, which is why its endpoint
-         * cannot be trusted for this) and short enough to feel immediate.
-         */
-        const val END_OF_SPEECH_SILENCE_MS = 3_000L
-
-        /** Silence before the first word: «ничего не расслышал», then listen again. */
-        const val INITIAL_SILENCE_MS = 8_000L
-
-        /** Upper bound on one utterance, so the microphone is not held forever. */
-        const val MAX_SESSION_MS = 120_000L
 
         /**
          * How long a superseded session is waited for before the next one starts.

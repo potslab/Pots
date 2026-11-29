@@ -4,6 +4,9 @@ import com.pusios.pots.ui.dynamicui.PotsUiParser
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Line-based block splitter. Scans raw markdown text into a list of [BlockNode]s.
@@ -190,6 +193,10 @@ internal object BlockScanner {
             return decodePotsUi(body) to next
         }
 
+        if (info.equals("pin-session", ignoreCase = true)) {
+            return decodePinSession(body) to next
+        }
+
         if (info.equals("latex", ignoreCase = true) ||
             info.equals("tex", ignoreCase = true) ||
             info.equals("math", ignoreCase = true)
@@ -239,6 +246,20 @@ internal object BlockScanner {
         is PotsUiParser.UiBlockResult.Ui -> PotsUiBlock(result.node, result.rawJson)
         is PotsUiParser.UiBlockResult.Error -> PotsUiError(result.rawJson)
         null -> PotsUiError(body)
+    }
+
+    /**
+     * The card's own fence: `pin-session` with `{"sessionId": "…"}` inside.
+     *
+     * A body that is not that JSON is kept as the id, so a hand-written or
+     * truncated block shows «сессия не загружена» instead of disappearing from
+     * the answer without a trace.
+     */
+    private fun decodePinSession(body: String): BlockNode {
+        val id = runCatching {
+            Json.parseToJsonElement(body).jsonObject["sessionId"]?.jsonPrimitive?.content
+        }.getOrNull()
+        return PinSessionBlock(sessionId = id ?: body.trim())
     }
 
     private fun parseDisplayMath(

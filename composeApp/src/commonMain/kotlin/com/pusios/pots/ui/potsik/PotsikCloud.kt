@@ -18,8 +18,14 @@ import kotlin.math.roundToInt
  * that ends up half off the screen.
  */
 
-/** The capsule's width: three 48 dp buttons, two 8 dp gaps, two 8 dp paddings. */
-const val POTSIK_CLOUD_WIDTH_DP = 176f
+/**
+ * The capsule's width: four 48 dp buttons, three 8 dp gaps, two 8 dp paddings.
+ *
+ * It was three buttons (176 dp) until «Пин» joined the menu. 232 dp still fits
+ * the narrowest phone the app supports: 232 + 2×8 of edge margin = 248 on a
+ * 320 dp screen.
+ */
+const val POTSIK_CLOUD_WIDTH_DP = 232f
 
 /** The capsule's height: a 48 dp row inside an 8 dp padding. */
 const val POTSIK_CLOUD_HEIGHT_DP = 64f
@@ -85,6 +91,20 @@ enum class PotsikCloudPhase {
      * the same request.
      */
     Capturing,
+
+    /**
+     * A continuous session is listening: the microphone is open, the fragments
+     * are being judged and stored, and the bubble shows the timer, the count and
+     * the wave. The microphone belongs to the session, so every other entry of
+     * the cloud is closed until it ends.
+     */
+    PinRecording,
+
+    /**
+     * The session is over and its transcript is being structured: the bubble
+     * says «разбираю», and the card appears in the chat when the analysis lands.
+     */
+    PinAnalysing,
 }
 
 /** Why the pill went into [PotsikCloudPhase.Error]. */
@@ -216,6 +236,10 @@ fun potsikCloudInputsEnabled(phase: PotsikCloudPhase): Boolean = when (phase) {
     PotsikCloudPhase.Speaking,
     PotsikCloudPhase.AwaitingConsent,
     PotsikCloudPhase.Capturing,
+    // The continuous session owns the microphone and the window: its own bubble
+    // is the only surface with actions while it runs.
+    PotsikCloudPhase.PinRecording,
+    PotsikCloudPhase.PinAnalysing,
     -> false
 }
 
@@ -255,6 +279,12 @@ fun potsikPetLook(cloud: PotsikCloudPhase?): PotsikPetLook = when (cloud) {
     PotsikCloudPhase.Speaking -> PotsikPetLook(PotsikPhase.SPEAKING, null, leaning = false)
 
     PotsikCloudPhase.Error -> PotsikPetLook(PotsikPhase.ERROR, null, leaning = false)
+
+    // A session is him listening for a long time: the same lean as the voice
+    // loop, and the work phase while the transcript is being structured.
+    PotsikCloudPhase.PinRecording -> PotsikPetLook(PotsikPhase.IDLE, null, leaning = true)
+
+    PotsikCloudPhase.PinAnalysing -> PotsikPetLook(PotsikPhase.WORKING, null, leaning = false)
 }
 
 /** Which side of the character the capsule ended up on. */
@@ -541,6 +571,19 @@ private fun baseCloudSize(
     PotsikCloudPhase.Capturing,
     -> PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
 
+    // The session bubble: the wave with the LED clock and the fragment count, two
+    // lines of the live tail, and the two actions. The voice bubble's width, for
+    // the same reason (four 48 dp actions never fit beside the wave).
+    PotsikCloudPhase.PinRecording -> PotsikCloudSize(
+        POTSIK_CLOUD_PIN_WIDTH_DP,
+        POTSIK_CLOUD_PIN_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
+    )
+
+    // Analysing is a pill: the session is over, and the only thing to say is
+    // «разбираю» — the result arrives in the chat, not here.
+    PotsikCloudPhase.PinAnalysing ->
+        PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
+
     // The field of Flow 2: wider than the menu (a sentence has to be readable
     // while it is typed) and taller, because an OutlinedTextField needs 56 dp of
     // its own inside the capsule's padding.
@@ -601,6 +644,16 @@ const val POTSIK_CLOUD_VOICE_WIDTH_DP = 288f
  * ([POTSIK_CLOUD_TAIL_HEIGHT_DP]) to that.
  */
 const val POTSIK_CLOUD_VOICE_HEIGHT_DP = 96f
+
+/** The session bubble's width: the voice bubble's, for the same reason — the actions never fit beside the wave. */
+const val POTSIK_CLOUD_PIN_WIDTH_DP = 288f
+
+/**
+ * The session bubble's plate height: an 8 dp padding, a 24 dp wave row with the
+ * clock and the count, two lines of the live tail (32 dp), and a 48 dp action
+ * row, with the 4 dp gaps between them = 128 dp.
+ */
+const val POTSIK_CLOUD_PIN_HEIGHT_DP = 128f
 
 /** The pill's height: one 48 dp row, the same as the capsule's. */
 const val POTSIK_CLOUD_PILL_HEIGHT_DP = 48f

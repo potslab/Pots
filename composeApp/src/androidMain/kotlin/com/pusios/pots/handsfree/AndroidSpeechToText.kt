@@ -47,7 +47,16 @@ class AndroidSpeechToText(
     override val isAvailable: Boolean
         get() = SpeechRecognizer.isRecognitionAvailable(context)
 
-    override fun start(listener: SpeechToTextListener) {
+    /**
+     * The profile is accepted and ignored: the platform recognizer has its own
+     * lifecycle, ends a session on its own and cannot report fragments. The
+     * continuous session never runs on it — it may need the network, and a
+     * session must work in airplane mode.
+     */
+    override fun start(
+        listener: SpeechToTextListener,
+        profile: RecognitionProfile,
+    ) {
         if (!hasRecordPermission()) {
             Log.w(TAG, "start refused: RECORD_AUDIO is not granted")
             listener.onError(SpeechToTextError.PermissionDenied)
