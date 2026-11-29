@@ -145,6 +145,7 @@ Plus a built-in **Free** tier that requires no API key.
 - **[Reasoning](features/reasoning.md)** — How reasoning traces are sent back to providers and shown
 - **[System Prompts](features/system-prompts.md)** — How each prompt variant is composed
 - **[Skills](features/skills.md)** — Installable SKILL.md instruction bundles
+- **[Agent Backends](features/agent-backends.md)** — Run an agent profile on Pots or an external Hermes — from the sandbox or remote
 - **[Hands-Free](features/hands-free.md)** — Spoken dialogue loop, assist gesture and Quick Settings tile (Android)
 - **[The Cloud](features/potsik-cloud.md)** — Capsule on a double tap on Потсик: voice pill and text field (Android)
 - **[The screen mode](features/potsik-screenshot.md)** — «Экран»: one frame of the screen, one question about it (Android)
