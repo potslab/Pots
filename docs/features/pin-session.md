@@ -32,8 +32,11 @@ the card lands in the chat.
 
 Pause is not finish. A pause closes the microphone and keeps the session; the
 bubble then offers «продолжить», which reopens the recognizer and continues the
-same transcript with the same numbering. Only «завершить» (or one of the closes
-above) starts the analysis.
+same transcript with the same numbering and the same clock. The recognizer counts
+from the start of its own run, so the session shifts its clock past the last kept
+fragment — otherwise everything said after a pause would be stamped to the first
+seconds and the card would order the session wrongly. Only «завершить» (or one of
+the closes above) starts the analysis.
 
 A finish waits a moment for the recognizer's last fragment — the words the user
 was saying when they tapped — and gives up after three seconds if the engine

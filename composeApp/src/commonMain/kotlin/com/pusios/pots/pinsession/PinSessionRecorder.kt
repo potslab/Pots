@@ -114,6 +114,16 @@ class PinSessionRecorder(
     /** Where the running engine's clock starts; a resumed session continues the old numbering. */
     private var offsetMs = 0L
 
+    /**
+     * The session-time end of the last kept fragment.
+     *
+     * The engine's clock restarts with every run, so a resume has to shift it by
+     * hand: without this, every fragment after «продолжить» would be stamped from
+     * zero — the transcript would run backwards and the map prompt would date the
+     * whole session to its first minute.
+     */
+    private var lastEndMs = 0L
+
     /** Starts a new session, or resumes [existing] after a pause or a kill. */
     fun start(existing: PinSession? = null) {
         val engine = speechToText
@@ -127,7 +137,8 @@ class PinSessionRecorder(
         // The engine counts bytes from its own start, the session from its own. The
         // last stored fragment's end plus the gate's merge gap keeps a resumed
         // transcript ordered and stops the first new fragment being glued to it.
-        offsetMs = existing?.segments?.lastOrNull()?.let { it.endMs + gate.mergeGapMs } ?: 0L
+        lastEndMs = existing?.segments?.lastOrNull()?.endMs ?: 0L
+        offsetMs = continuationOffset()
         finishing = false
         _state.value = PinRecorderState(
             phase = PinRecorderPhase.Listening,
@@ -158,6 +169,10 @@ class PinSessionRecorder(
             return
         }
         finishing = false
+        // A new engine run counts from zero, so the shift has to be recomputed from
+        // the last kept fragment — otherwise everything after «продолжить» lands in
+        // the first seconds of the session.
+        offsetMs = continuationOffset()
         _state.value = _state.value.copy(phase = PinRecorderPhase.Listening, error = null)
         engine.start(newListener(), RecognitionProfile.ContinuousSession)
     }
@@ -230,6 +245,13 @@ class PinSessionRecorder(
         onFinished = block
     }
 
+    /**
+     * The shift that makes a fresh engine run continue the transcript: past the last
+     * kept fragment, plus the gate's merge gap so the first new fragment is not glued
+     * to the old one. Zero for a session that has not kept anything yet.
+     */
+    private fun continuationOffset(): Long = if (lastEndMs == 0L) 0L else lastEndMs + gate.mergeGapMs
+
     private fun finish(autoStopped: Boolean) {
         finishing = false
         _state.value = _state.value.copy(
@@ -280,6 +302,7 @@ class PinSessionRecorder(
                 when (val verdict = gate.offer(raw)) {
                     is GateVerdict.Keep -> {
                         onKept(verdict.segment, verdict.merged)
+                        lastEndMs = verdict.segment.endMs
                         val count = if (verdict.merged) {
                             _state.value.segmentCount
                         } else {

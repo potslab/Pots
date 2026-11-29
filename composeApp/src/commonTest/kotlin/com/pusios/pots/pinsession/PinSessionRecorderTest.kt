@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -29,11 +30,15 @@ class PinSessionRecorderTest {
         stt: FakePinSpeechToText,
         kept: MutableList<PinSegment> = mutableListOf(),
         finished: MutableList<Boolean> = mutableListOf(),
+        merges: MutableList<Boolean> = mutableListOf(),
     ): PinSessionRecorder {
         val recorder = PinSessionRecorder(
             speechToText = stt,
             clock = { now },
-            onKept = { segment, _ -> kept += segment },
+            onKept = { segment, merged ->
+                kept += segment
+                merges += merged
+            },
             // The stop guard is a coroutine: it runs on the test scheduler, so the
             // test advances the clock instead of sleeping.
             scope = CoroutineScope(StandardTestDispatcher(testScheduler)),
@@ -147,6 +152,32 @@ class PinSessionRecorderTest {
             "a resumed fragment follows the stored one and keeps the gate's gap, was ${resumed.startMs}",
         )
         assertEquals(2, recorder.state.value.segmentCount)
+    }
+
+    @Test
+    fun `a fragment after a pause continues the session clock instead of restarting it`() = runTest {
+        val stt = FakePinSpeechToText()
+        val kept = mutableListOf<PinSegment>()
+        val merges = mutableListOf<Boolean>()
+        val recorder = newRecorder(stt, kept, merges = merges)
+
+        recorder.start()
+        stt.say("позвони маме завтра утром", 40_000, 60_000)
+        recorder.pause()
+        advanceUntilIdle()
+        recorder.resume()
+
+        // The engine's clock started again with the new run: this fragment is at zero.
+        stt.say("и купи хлеба по дороге", 0, 2_000)
+
+        val after = kept.last()
+        assertEquals(1, after.index, "the numbering continues after a pause")
+        assertTrue(
+            after.startMs >= 60_000,
+            "a fragment after «продолжить» must follow the last kept one, was ${after.startMs}",
+        )
+        assertTrue(after.endMs > after.startMs, "the transcript must not run backwards")
+        assertFalse(merges.last(), "the pause ends the sentence: no glue across it")
     }
 
     @Test
