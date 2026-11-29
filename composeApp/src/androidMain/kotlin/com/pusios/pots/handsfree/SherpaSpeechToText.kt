@@ -55,7 +55,15 @@ class SherpaSpeechToText(
     override val isAvailable: Boolean
         get() = true
 
-    override fun start(listener: SpeechToTextListener) {
+    /**
+     * The profile is accepted and only its cap is honoured: this engine decodes
+     * after a phrase, so it has no fragments to report on the way, and the
+     * continuous session is run on Vosk instead (`createSpeechToText(SttEngine.Vosk, …)`).
+     */
+    override fun start(
+        listener: SpeechToTextListener,
+        profile: RecognitionProfile,
+    ) {
         if (!hasRecordPermission()) {
             listener.onError(SpeechToTextError.PermissionDenied)
             return

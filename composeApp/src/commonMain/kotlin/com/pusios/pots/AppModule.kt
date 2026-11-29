@@ -38,6 +38,12 @@ import com.pusios.pots.inference.createVectorizationManager
 import com.pusios.pots.mcp.McpServerManager
 import com.pusios.pots.network.Requests
 import com.pusios.pots.notifications.NotificationReader
+import com.pusios.pots.pinsession.PinCreationSink
+import com.pusios.pots.pinsession.PinSessionActions
+import com.pusios.pots.pinsession.PinSessionCards
+import com.pusios.pots.pinsession.PinSessionStore
+import com.pusios.pots.pinsession.createPinCreationSink
+import com.pusios.pots.pinsession.createPinSessionStore
 import com.pusios.pots.skills.SkillManager
 import com.pusios.pots.sms.SmsPoller
 import com.pusios.pots.sms.SmsReader
@@ -125,6 +131,21 @@ val appModule = module {
     }
     single<TaskStore> {
         TaskStore(get())
+    }
+    // «Пин»: the encrypted session store, the three destinations of «Добавить»,
+    // and the bridge the card in the chat draws from. The actions are created at
+    // start rather than on first use because they install that bridge: a card
+    // restored from a previous run must find it ready, and a card drawn from a
+    // session finished while the app was away is the whole point of the feature.
+    single<PinSessionStore> {
+        createPinSessionStore()
+    }
+    single<PinCreationSink> {
+        createPinCreationSink()
+    }
+    single<PinSessionActions>(createdAtStart = true) {
+        val store = get<PinSessionStore>()
+        PinSessionActions(store, get<PinCreationSink>()).also { PinSessionCards.install(store, it) }
     }
     single<EmailStore> {
         EmailStore(get())

@@ -60,6 +60,18 @@ data class PotsUiBlock(val node: PotsUiNode, val rawJson: String) : BlockNode
 @Immutable
 data class PotsUiError(val rawJson: String) : BlockNode
 
+/**
+ * The result of a continuous session, drawn as a native card.
+ *
+ * The block carries only the session id: the analysis is a document of its own,
+ * stored next to the transcript, and a message is capped
+ * (`MAX_MESSAGE_JSON_BYTES`). The card reads the rest from the store, which is
+ * also what makes the decisions survive a restart — and what makes a card whose
+ * file is gone say «сессия не загружена» instead of inventing an empty session.
+ */
+@Immutable
+data class PinSessionBlock(val sessionId: String) : BlockNode
+
 @Immutable
 sealed interface InlineNode
 

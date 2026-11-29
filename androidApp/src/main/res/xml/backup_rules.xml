@@ -8,4 +8,8 @@
     <!-- The ADB host key and the device registry: a key restored onto another
          device would impersonate this one to every paired Android device. -->
     <exclude domain="file" path="adb/" />
+    <!-- The «Пин» transcripts. They live under getExternalFilesDir (domain
+         "external"), so the vault's "file" rule does not cover them; a cloud
+         backup would also carry ciphertext the new device cannot decrypt. -->
+    <exclude domain="external" path="pin/" />
 </full-backup-content>

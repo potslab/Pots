@@ -341,6 +341,31 @@ interface DataRepository {
     // Silent ask (no tools, no chat history update)
     suspend fun askSilently(question: String): String
     suspend fun askSilentlyWithInstance(instanceId: String, prompt: String, timeoutMs: Long = 0L): String
+
+    /**
+     * One request with a system prompt of the caller's own: no chat history in
+     * the request, nothing written into it, and null when the request could not
+     * be made at all (no instance configured, no network, a refused key).
+     *
+     * This is the analysis path of a continuous session («Пин»): the transcript
+     * is a document to be structured, not a turn of the dialogue, so it must not
+     * appear in the chat the user is having. The same routing as the chat's own
+     * send is used — the selected instance, the local engine when it is an
+     * on-device one — because «анализ выбранным провайдером» means exactly that.
+     */
+    suspend fun askOnce(system: String, user: String): String?
+
+    /**
+     * Appends a message to the current conversation and saves it, without a
+     * model request.
+     *
+     * The overlay has no chat view model behind it: a finished session has to
+     * leave its card in the conversation the user is in, and the card's message
+     * is the only thing the analysis writes. Distinct from
+     * [addAssistantMessage], which belongs to the heartbeat conversation.
+     */
+    suspend fun appendAssistantMessage(content: String)
+
     suspend fun addAssistantMessage(content: String)
 
     /**

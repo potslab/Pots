@@ -31,6 +31,7 @@ import coil3.request.ImageRequest
 import com.pusios.pots.ui.dynamicui.FrozenSubmission
 import com.pusios.pots.ui.dynamicui.PotsUiRenderer
 import com.pusios.pots.ui.markdown.math.MathFormula
+import com.pusios.pots.ui.pin.PinSessionCard
 import kotlinx.collections.immutable.persistentListOf
 
 /**
@@ -119,6 +120,13 @@ private fun BlockRenderer(
             language = "json",
             code = block.rawJson,
             modifier = Modifier.padding(vertical = 4.dp),
+        )
+
+        // The result of a continuous session: a native card, not markdown. The
+        // block only names the session; the card reads it from the store.
+        is PinSessionBlock -> PinSessionCard(
+            sessionId = block.sessionId,
+            modifier = Modifier.padding(vertical = 8.dp),
         )
     }
 }

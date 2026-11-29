@@ -10,6 +10,16 @@ Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it
 
 On a supported platform, the empty chat offers an animated circular voice button. Once a conversation has begun, a toggle also appears in the top bar next to speech output; it remains visible while voice mode is active even before the first message. Voice controls are only shown on platforms that have a speech recognizer — currently Android.
 
+### Continuous session («Пин»)
+
+The opposite of the loop: a session that ends when the user says so, records a
+transcript for minutes and structures it into events, tasks and notes afterwards.
+It lives in the capsule's fourth action, its own bubble and a card in the chat,
+and it has its own document — `docs/features/pin-session.md`. What matters here
+is the boundary between the two: they share one microphone and one recognizer, so
+«Пин» refuses to start while a turn is in progress, and the voice button refuses
+while a session runs.
+
 ### Recognition engines
 
 Settings → General → Speech recognition picks the engine:

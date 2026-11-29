@@ -75,11 +75,19 @@ class PotsikCloudStateTest {
         assertEquals(PotsikPhase.ERROR, potsikPetLook(PotsikCloudPhase.Error).phase)
         // A capture in flight is a wait like the consent dialog: he breathes.
         assertEquals(PotsikPhase.IDLE, potsikPetLook(PotsikCloudPhase.Capturing).phase)
+
+        val session = potsikPetLook(PotsikCloudPhase.PinRecording)
+        assertEquals(PotsikPhase.IDLE, session.phase)
+        assertTrue(session.leaning, "a session is listening for longer")
+        assertEquals(PotsikPhase.WORKING, potsikPetLook(PotsikCloudPhase.PinAnalysing).phase)
     }
 
     @Test
-    fun `only listening leans`() {
-        for (phase in PotsikCloudPhase.entries - PotsikCloudPhase.Listening) {
+    fun `only the listening phases lean`() {
+        // A continuous session is him listening for longer, not a different pose:
+        // the bubble says «Слушаю», and the head says the same thing.
+        val leaning = setOf(PotsikCloudPhase.Listening, PotsikCloudPhase.PinRecording)
+        for (phase in PotsikCloudPhase.entries - leaning) {
             assertFalse(potsikPetLook(phase).leaning, "$phase must not lean")
         }
         assertFalse(potsikPetLook(null).leaning)
