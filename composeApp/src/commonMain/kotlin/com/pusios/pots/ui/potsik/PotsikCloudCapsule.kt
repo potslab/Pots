@@ -83,6 +83,7 @@ import pots.composeapp.generated.resources.ic_restart_dictation
 import pots.composeapp.generated.resources.ic_screen_ask
 import pots.composeapp.generated.resources.ic_send
 import pots.composeapp.generated.resources.ic_stop
+import pots.composeapp.generated.resources.pin_session_analysing
 import pots.composeapp.generated.resources.pin_session_voice
 import pots.composeapp.generated.resources.potsik_cloud_cancel
 import pots.composeapp.generated.resources.potsik_cloud_chip_translate

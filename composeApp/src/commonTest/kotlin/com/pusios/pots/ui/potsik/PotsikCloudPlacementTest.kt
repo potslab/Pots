@@ -358,10 +358,10 @@ class PotsikCloudPlacementTest {
 
     @Test
     fun `the capsule is built from its own parts`() {
-        // Three 48 dp slots, two 8 dp gaps, two 8 dp paddings.
+        // Four 48 dp slots — voice, text, «Пин» and the screen — two 8 dp gaps, two 8 dp paddings.
         assertEquals(
             POTSIK_CLOUD_WIDTH_DP,
-            POTSIK_CLOUD_BUTTON_DP * 3 + POTSIK_CLOUD_GAP_DP * 2 + POTSIK_CLOUD_GAP_DP * 2,
+            POTSIK_CLOUD_BUTTON_DP * 4 + POTSIK_CLOUD_GAP_DP * 2 + POTSIK_CLOUD_GAP_DP * 2,
         )
         // One row of 48 dp inside an 8 dp padding on each side.
         assertEquals(POTSIK_CLOUD_HEIGHT_DP, POTSIK_CLOUD_BUTTON_DP + POTSIK_CLOUD_GAP_DP * 2)

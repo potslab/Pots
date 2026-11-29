@@ -2671,9 +2671,12 @@ class RemoteDataRepository(
             answer.takeIf { it.isNotBlank() }
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (_: Exception) {
-            // No network, no key, a model that refused: the analyzer treats null
-            // as «this window could not be structured» and keeps the transcript.
+        } catch (_: Throwable) {
+            // No network, no key, a model that refused, or an on-device engine that
+            // ran out of memory mid-turn: the analyzer treats null as «this window
+            // could not be structured» and keeps the transcript. An Error is caught
+            // here on purpose — unwinding it through the overlay would kill the
+            // process and lose the session the user just recorded.
             null
         }
     }
