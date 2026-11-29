@@ -1,6 +1,10 @@
 package com.pusios.pots.handsfree
 
+import com.pusios.pots.ui.chat.History
+import com.pusios.pots.ui.chat.ToolCallInfo
+import com.pusios.pots.ui.chat.finalSpokenReply
 import com.pusios.pots.ui.tts.PotsTextToSpeech
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,12 @@ import kotlin.test.assertTrue
  * simply vanished. The tests below pin both halves of the fix: the watchdog is
  * re-armed by partials and by microphone levels, and no exit path drops the
  * text that was already recognised.
+ *
+ * 3.21.8 (owner): the final transcript went to the model the instant the engine
+ * produced it, and every assistant message of a turn — reasoning, tool calls,
+ * half-streamed text — was read out loud. Now the phrase waits
+ * [HandsFreeController.SUBMIT_WINDOW_MS] and a tap on the composer takes it over,
+ * and only the answer a finished turn ends with is spoken.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HandsFreeControllerTest {
@@ -56,17 +66,25 @@ class HandsFreeControllerTest {
 
     private class FakeTts : PotsTextToSpeech {
         override val isAvailable: Boolean = true
-        override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) = Unit
+
+        /** Every chunk handed to the synthesizer, in order: «что сказано». */
+        val said = mutableListOf<String>()
+
+        override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
+            said += text
+        }
+
         override fun stop() = Unit
         override fun close() = Unit
     }
 
     private fun controller(
         stt: SpeechToText,
+        tts: PotsTextToSpeech = FakeTts(),
         onSubmit: (String) -> Unit = {},
     ): HandsFreeController = HandsFreeController(
         scope = CoroutineScope(SupervisorJob() + testDispatcher),
-        textToSpeech = FakeTts(),
+        textToSpeech = tts,
         speechToText = stt,
         onSubmit = onSubmit,
     )
@@ -106,6 +124,8 @@ class HandsFreeControllerTest {
             controller.start()
             runCurrent()
             stt.lastListener?.onResult("привет")
+            advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+            runCurrent()
             assertEquals(HandsFreeStatus.Thinking, controller.status.value)
             assertEquals(listOf("привет"), submitted)
             controller.stop()
@@ -159,6 +179,8 @@ class HandsFreeControllerTest {
         controller.start()
         runCurrent()
         stt.lastListener?.onResult("привет")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
 
         advanceTimeBy(HandsFreeController.LISTEN_TIMEOUT_MS + 100)
@@ -306,6 +328,8 @@ class HandsFreeControllerTest {
         assertEquals(HandsFreeStatus.Listening, controller.status.value)
 
         stt.lastListener?.onResult("как дела")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
         assertEquals(listOf("как дела"), submitted)
 
@@ -331,6 +355,8 @@ class HandsFreeControllerTest {
         controller.dictationDraft = "Заметка:"
         stt.lastListener?.onPartial("купи хлеб")
         stt.lastListener?.onResult("купи хлеб и молоко")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
 
         assertEquals(listOf("Заметка: купи хлеб и молоко"), submitted, "text typed before dictation is kept")
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
@@ -360,7 +386,17 @@ class HandsFreeControllerTest {
         assertEquals(RecordingPhase.Finalising, controller.recording.value?.phase)
 
         stt.lastListener?.onResult("готово")
-        assertEquals(listOf<RecordingPhase?>(RecordingPhase.Sending), phases, "the strip says «Отправляю…» while the text is handed over")
+        assertEquals(
+            RecordingPhase.Sending,
+            controller.recording.value?.phase,
+            "the strip says the send is coming while the window runs",
+        )
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop has not left listening yet")
+
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
+
+        assertEquals(listOf<RecordingPhase?>(RecordingPhase.Sending), phases, "the strip says «отправляю» while the text is handed over")
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
         assertNull(controller.recording.value)
     }
@@ -527,6 +563,8 @@ class HandsFreeControllerTest {
         assertEquals("Заметка:! купи хлеб и молоко", field)
 
         stt.lastListener?.onResult("купи хлеб и молоко")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
 
         assertEquals(
             listOf("Заметка:! купи хлеб и молоко"),
@@ -551,5 +589,188 @@ class HandsFreeControllerTest {
 
         assertEquals("Заметка:", controller.dictationDraft, "restart must not keep the dropped phrase in the field")
         assertEquals(2, stt.startCalls)
+    }
+
+    // --- 3.21.8: the two-second window, and speech for the answer only ---
+
+    @Test
+    fun aFinalPhraseIsSentOnlyAfterTheWindow() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onResult("как дела")
+        runCurrent()
+
+        assertEquals(emptyList(), submitted, "the phrase must not reach the chat the instant the engine finalises")
+        assertEquals(
+            RecordingPhase.Sending,
+            controller.recording.value?.phase,
+            "while the window runs the strip says the send is coming",
+        )
+
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS - 1)
+        runCurrent()
+        assertEquals(emptyList(), submitted, "a millisecond short of the window is still no send")
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("как дела"), submitted, "the phrase leaves once the window has passed")
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+    }
+
+    @Test
+    fun aTapOnTheComposerTakesThePhraseOverInsteadOfSending() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onResult("как дела и молока")
+
+        // The composer as ChatScreen keeps it: the loop's transcript lands in the
+        // field, and the field is what the user is about to tap. Modelled here by
+        // the same function the composer uses, so the assertion below is about
+        // what the field shows, not about a field the test made up.
+        var field = ""
+        val written = applyDictation(field, "", controller.transcript.value)
+        field = written.text
+        controller.dictationDraft = written.draft
+
+        advanceTimeBy(500)
+        controller.cancelPendingSubmit()
+        runCurrent()
+
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 2)
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "a tap inside the window sends nothing")
+        assertEquals("как дела и молока", field, "the phrase stays in the field as an ordinary draft")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop goes back to listening")
+        assertEquals(2, stt.startCalls, "the taken-over session is replaced by a listening one")
+    }
+
+    @Test
+    fun aSecondFinalResultReplacesTheOpenWindow() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onResult("первая")
+        advanceTimeBy(1_000)
+        // The engine corrects itself before the window closes.
+        stt.lastListener?.onResult("вторая")
+
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS - 1)
+        runCurrent()
+        assertEquals(emptyList(), submitted, "the first window was replaced, not queued")
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("вторая"), submitted, "only the latest phrase is sent, and once")
+    }
+
+    @Test
+    fun stopCancelsTheOpenWindow() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("не отправляй")
+
+        controller.stop()
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 2)
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "a window cancelled by the stop must not fire afterwards")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun intermediateStepsOfATurnAreNeverSpoken() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("сколько будет два плюс два")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
+
+        // A whole turn as the chat builds it: reasoning, then a tool-call request,
+        // then the tool's row, then the answer. The decision of what to speak is
+        // the chat's own — `finalSpokenReply(!isLoading)` — so the test drives the
+        // same function the effect does instead of copying its rules.
+        val history = mutableListOf<History>()
+        fun effect(turnFinished: Boolean) {
+            history.finalSpokenReply(turnFinished)?.let { controller.onAssistantReply(it.id, it.content) }
+        }
+
+        history += History(id = "h1", role = History.Role.ASSISTANT, content = "думаю", isThinking = true)
+        effect(turnFinished = false)
+        history += History(
+            id = "h2",
+            role = History.Role.ASSISTANT,
+            content = "",
+            toolCalls = persistentListOf(ToolCallInfo(id = "c1", name = "search", arguments = "{}")),
+        )
+        effect(turnFinished = false)
+        history += History(id = "h3", role = History.Role.TOOL, content = "результат поиска", toolName = "search")
+        effect(turnFinished = false)
+        history += History(id = "h4", role = History.Role.ASSISTANT, content = "Четыре")
+        // Streaming: the text is already in the history, the turn is not finished.
+        effect(turnFinished = false)
+        runCurrent()
+
+        assertTrue(tts.said.isEmpty(), "nothing of an unfinished turn is read out loud")
+
+        // The turn ends — now, and only now, the answer is spoken.
+        effect(turnFinished = true)
+        runCurrent()
+
+        assertEquals(listOf("Четыре"), tts.said)
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "after the reply the loop listens again")
+    }
+
+    @Test
+    fun aTurnThatEndsOnAToolCallHasNoAnswerToSpeak() {
+        val history = listOf(
+            History(
+                id = "a1",
+                role = History.Role.ASSISTANT,
+                content = "Секунду, проверю",
+                toolCalls = persistentListOf(ToolCallInfo(id = "c1", name = "search", arguments = "{}")),
+            ),
+        )
+
+        assertNull(history.finalSpokenReply(turnFinished = true), "a tool-call request is not an answer")
+    }
+
+    @Test
+    fun theSameFinalAnswerIsNeverSpokenTwice() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("привет")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
+
+        controller.onAssistantReply("m1", "Привет!")
+        runCurrent()
+        assertEquals(listOf("Привет!"), tts.said)
+
+        // The effect restarts on the same last answer (a re-render, a tool update
+        // that leaves it in place): the agent must not repeat itself.
+        controller.onAssistantReply("m1", "Привет!")
+        runCurrent()
+        assertEquals(listOf("Привет!"), tts.said, "one answer — one reading")
     }
 }

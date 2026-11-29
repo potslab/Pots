@@ -950,6 +950,12 @@ private fun ChatModeScreen(
     val handsFreeRecording by handsFree.recording.collectAsStateWithLifecycle()
     val handsFreeTranscript by handsFree.transcript.collectAsStateWithLifecycle()
 
+    // A phrase waiting to be sent must not fire a request from a screen the user
+    // has already left.
+    DisposableEffect(handsFree) {
+        onDispose { handsFree.cancelPendingSubmit() }
+    }
+
     // The part of the composer that the running dictation wrote. The next
     // partial replaces exactly it, so text typed meanwhile is not eaten.
     var dictationTail by remember { mutableStateOf("") }
@@ -982,9 +988,14 @@ private fun ChatModeScreen(
             ),
         )
     }
-    val lastAssistantMessage = uiState.history.lastRenderedAssistant()
-    LaunchedEffect(lastAssistantMessage?.id) {
-        val assistant = lastAssistantMessage ?: return@LaunchedEffect
+    // Speak only the answer a hands-free turn ends with. An intermediate step —
+    // a reasoning-only entry, a tool-call request, a TOOL row — is never read
+    // out, and a reply that lands while the agent is still working is spoken
+    // once when the turn finishes, because the turn's own end is part of the
+    // selection. The effect speaks again only when the final reply changes.
+    val finalReply = uiState.history.finalSpokenReply(turnFinished = !uiState.isLoading)
+    LaunchedEffect(finalReply?.id) {
+        val assistant = finalReply ?: return@LaunchedEffect
         if (handsFree.isActive) {
             val lastUser = uiState.history.lastOrNull { it.role == History.Role.USER }?.content?.lowercase().orEmpty()
             val goodbye = listOf(
@@ -1619,6 +1630,9 @@ private fun ChatModeScreen(
                     supportedFileExtensions = uiState.supportedFileExtensions,
                     textState = questionInputText,
                     onTextStateChange = onQuestionInputTextChange,
+                    // A tap on the field takes over the phrase the loop is about
+                    // to send: it stays in the field as a draft to edit.
+                    onFieldTap = { handsFree.cancelPendingSubmit() },
                     isLoading = uiState.isLoading,
                     cancel = uiState.actions.cancel,
                     availableServices = uiState.availableServices,

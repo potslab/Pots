@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +51,9 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.TextRange
@@ -96,6 +100,15 @@ fun QuestionInput(
     availableServices: ImmutableList<ServiceEntry> = persistentListOf(),
     onSelectService: (String) -> Unit = {},
     installedSkills: ImmutableList<SkillManifest> = persistentListOf(),
+    /**
+     * Called on any press inside the text field.
+     *
+     * The hands-free loop uses it to take over a phrase that is waiting to be
+     * sent: the user taps the field, and the phrase becomes their draft. It
+     * fires before the field's own handling and consumes nothing, so a tap still
+     * focuses the field and puts the cursor where it landed.
+     */
+    onFieldTap: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -184,6 +197,10 @@ fun QuestionInput(
         }
 
         val focusRequester = remember { FocusRequester() }
+        // The press handler is read here rather than keyed into `pointerInput`:
+        // a reappearing lambda would restart the gesture detector and could
+        // swallow a tap that is already in progress.
+        val currentOnFieldTap by rememberUpdatedState(onFieldTap)
         // The cap is expressed in dp but bounds a number of text lines, so it has to
         // grow with the font scale — otherwise the composer shows a single line of
         // what the user is typing at the largest accessibility font size.
@@ -192,6 +209,16 @@ fun QuestionInput(
             value = textState,
             onValueChange = onTextStateChange,
             modifier = Modifier
+                // Outermost, and on the Initial pass: the press reaches the loop
+                // before the field handles it, and nothing is consumed — the tap
+                // still focuses the field.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) currentOnFieldTap()
+                        }
+                    }
+                }
                 .focusRequester(focusRequester)
                 .padding(16.dp)
                 .heightIn(max = maxComposerHeight)

@@ -158,6 +158,19 @@ data class History(
 /** Latest assistant message that should render in the UI (non-empty content, not a thinking-only entry). */
 fun List<History>.lastRenderedAssistant(): History? = lastOrNull { it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking }
 
+/**
+ * The reply a hands-free turn ends with, or null while there is none.
+ *
+ * Only a finished turn has an answer, and only an answer is worth reading out loud: a
+ * reasoning-only entry, a tool-call request and the TOOL/TOOL_EXECUTING rows of a turn are
+ * intermediate steps, and speaking them makes the agent say tool names and half-written
+ * sentences. [turnFinished] is the chat's `!isLoading`.
+ */
+fun List<History>.finalSpokenReply(turnFinished: Boolean): History? {
+    if (!turnFinished) return null
+    return lastRenderedAssistant()?.takeIf { it.toolCalls.isNullOrEmpty() }
+}
+
 @Immutable
 data class ToolCallInfo(
     val id: String,

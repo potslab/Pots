@@ -56,7 +56,11 @@ enum class RecordingPhase {
     /** The engine decided the utterance ended and is producing the final text. */
     Finalising,
 
-    /** The transcript is being handed to the chat. */
+    /**
+     * The transcript is final and the loop is holding it before sending it
+     * ([HandsFreeController.SUBMIT_WINDOW_MS]). The composer already shows the
+     * phrase, and a tap on it takes the phrase over instead of sending it.
+     */
     Sending,
 
     /** The session failed; [HandsFreeRecording.error] says why. */
@@ -96,6 +100,9 @@ data class HandsFreeRecording(
  *   results and microphone levels while the user talks, and every such report re-arms it; a
  *   dead service reports nothing and is failed after [LISTEN_TIMEOUT_MS]. A phrase of any
  *   length is recognised in full.
+ * * A final transcript is not sent the moment the engine hands it over: the loop holds it for
+ *   [SUBMIT_WINDOW_MS] first, and a tap on the composer takes the phrase over as a draft.
+ *   Misheard words used to fly to the model before the user could read them.
  */
 @Stable
 class HandsFreeController(
@@ -131,6 +138,7 @@ class HandsFreeController(
 
     private var speakJob: Job? = null
     private var listenWatchdog: Job? = null
+    private var pendingSubmit: Job? = null
     private var spokenMessageId: String? = null
     private var stopAfterReply: Boolean = false
     private var sessionId = 0
@@ -170,6 +178,17 @@ class HandsFreeController(
          * reopens by itself (the spec's two seconds).
          */
         internal const val NO_MATCH_NOTICE_MS = 2_000L
+
+        /**
+         * How long a final transcript is held before it is sent.
+         *
+         * An owner's UX requirement, not a tuning knob: the recognizer's final
+         * text used to go to the model the instant it arrived, so a misheard
+         * word was already a request by the time the user read it. Two seconds
+         * is long enough to see the phrase and tap the composer to take it over,
+         * and short enough that the dialogue does not feel stalled.
+         */
+        internal const val SUBMIT_WINDOW_MS = 2_000L
     }
 
     /**
@@ -431,7 +450,7 @@ class HandsFreeController(
 
                 override fun onResult(text: String) {
                     if (id != sessionId) return
-                    submit(text, appendDraft = true)
+                    holdBeforeSend(text)
                 }
 
                 override fun onError(error: SpeechToTextError) {
@@ -528,6 +547,8 @@ class HandsFreeController(
     }
 
     private fun stopSession() {
+        pendingSubmit?.cancel()
+        pendingSubmit = null
         listenWatchdog?.cancel()
         listenWatchdog = null
         sessionId++
@@ -543,6 +564,49 @@ class HandsFreeController(
     private inline fun updateRecording(block: (HandsFreeRecording) -> HandsFreeRecording) {
         val current = _recording.value ?: return
         _recording.value = block(current)
+    }
+
+    /**
+     * Takes the phrase that is waiting to be sent over as an ordinary draft.
+     *
+     * A tap on the composer: nothing is sent for this phrase, the text stays in
+     * the field the user is now editing, and the loop goes back to listening.
+     * A tap at any other moment does nothing.
+     */
+    fun cancelPendingSubmit() {
+        val pending = pendingSubmit ?: return
+        pending.cancel()
+        pendingSubmit = null
+        _status.value = HandsFreeStatus.Listening
+        listen()
+    }
+
+    /**
+     * Holds the final transcript for [SUBMIT_WINDOW_MS] and then sends it.
+     *
+     * The phrase goes into [transcript] first, so the composer shows what is
+     * about to be sent and the user can tap it to take it over. A second final
+     * result replaces the window rather than queueing a second send.
+     */
+    private fun holdBeforeSend(text: String) {
+        pendingSubmit?.cancel()
+        pendingSubmit = null
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            // Nothing to send: keep listening instead of ending the mode.
+            _status.value = HandsFreeStatus.Listening
+            listen()
+            return
+        }
+        _transcript.value = trimmed
+        updateRecording { it.copy(phase = RecordingPhase.Sending, level = 0f) }
+        val id = sessionId
+        pendingSubmit = scope.launch {
+            delay(SUBMIT_WINDOW_MS)
+            if (id != sessionId) return@launch
+            pendingSubmit = null
+            submit(trimmed, appendDraft = true)
+        }
     }
 
     /**
