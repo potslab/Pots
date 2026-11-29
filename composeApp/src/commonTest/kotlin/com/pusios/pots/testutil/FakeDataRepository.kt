@@ -806,6 +806,22 @@ class FakeDataRepository : DataRepository {
     var askWithToolsResponse: String = "HEARTBEAT_OK"
     override suspend fun askSilently(question: String): String = ""
     override suspend fun askSilentlyWithInstance(instanceId: String, prompt: String, timeoutMs: Long): String = ""
+
+    /** Answers of [askOnce] in order; the last one repeats, an empty list means «no answer». */
+    val askOnceAnswers = mutableListOf<String>()
+    var askOnceSystem: String? = null
+    var askOnceUser: String? = null
+    override suspend fun askOnce(system: String, user: String): String? {
+        askOnceSystem = system
+        askOnceUser = user
+        return if (askOnceAnswers.isEmpty()) null else askOnceAnswers.removeAt(0)
+    }
+
+    /** Messages the overlay appended without a model request, in order. */
+    val appendedMessages = mutableListOf<String>()
+    override suspend fun appendAssistantMessage(content: String) {
+        appendedMessages += content
+    }
     override suspend fun addAssistantMessage(content: String) {}
     override suspend fun getOrCreateHeartbeatConversationId(): String = "fake-heartbeat-conversation"
 

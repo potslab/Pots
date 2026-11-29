@@ -119,6 +119,12 @@ class PinSessionController(
     fun start() {
         if (_state.value.phase != PinRunPhase.Idle) return
         runCatching { store.purgeExpired() }
+        // A kill in the middle of an analysis leaves a transcript and no card: it
+        // is re-run here, in the background, instead of waiting for the retention
+        // purge. The new session is unaffected — the two do not share state.
+        store.interruptedAnalysis()
+            ?.takeIf { now() - it.startedAtMs < RESUME_WINDOW_MS }
+            ?.let { orphan -> scope.launch { analyse(orphan) } }
         val resumable = store.unfinished()?.takeIf { now() - it.startedAtMs < RESUME_WINDOW_MS }
         if (resumable != null) {
             session = resumable
@@ -175,20 +181,34 @@ class PinSessionController(
         store.save(next)
     }
 
-    private suspend fun analyse() {
-        val current = session ?: return
+    /**
+     * Structures [target] and leaves its card in the chat.
+     *
+     * A null [target] means the session this controller is running: the phase
+     * moves to «разбираю» and back to idle. A non-null one is a session a kill
+     * left behind, re-run at [start] — it has no bubble of its own, so the state
+     * of the new session is not touched.
+     */
+    private suspend fun analyse(target: PinSession? = null) {
+        val current = target ?: session ?: return
+        val live = target == null
         val endedAt = now()
-        _state.value = _state.value.copy(phase = PinRunPhase.Analysing, level = 0f)
+        if (live) _state.value = _state.value.copy(phase = PinRunPhase.Analysing, level = 0f)
         if (current.segments.isEmpty()) {
             // Nothing was heard: there is no session worth a card, and saying so
-            // is better than an analysis of nothing.
-            session = null
+            // is better than an analysis of nothing. The chat is where the card
+            // would have been, so the sentence goes there — a bubble that merely
+            // reset would look like a bug.
+            if (live) {
+                session = null
+                _state.value = PinRunState(message = EMPTY_SESSION_TEXT)
+                postMessage(EMPTY_SESSION_TEXT)
+            }
             store.delete(current.id)
-            _state.value = PinRunState(message = "ничего не распознано — сессия пуста")
             return
         }
         val ended = current.copy(state = PinSessionState.Analysing, endedAtMs = endedAt)
-        session = ended
+        if (live) session = ended
         store.save(ended)
         val outcome = PinAnalyzer(model).analyse(
             session = ended,
@@ -202,18 +222,21 @@ class PinSessionController(
             windowsTotal = outcome.windowsTotal,
             failure = outcome.failure,
         )
-        session = finished
+        if (live) session = finished
         store.save(finished)
         // The card is shown from the store, so the same object the user sees is
         // the object the buttons act on.
         PinSessionCards.publish(finished)
         postMessage(pinSessionBlock(finished.id))
-        _state.value = PinRunState()
+        if (live) _state.value = PinRunState()
     }
 
     private companion object {
         /** A session older than this is not resumed on a tap: it is not «the one I was in». */
         const val RESUME_WINDOW_MS = 6L * 60 * 60 * 1000
+
+        /** What the chat is told when a session ends without a single kept fragment. */
+        const val EMPTY_SESSION_TEXT = "ничего не распознано — сессия пуста"
     }
 }
 

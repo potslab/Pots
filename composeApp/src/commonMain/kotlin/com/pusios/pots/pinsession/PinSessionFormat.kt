@@ -18,7 +18,7 @@ object PinSessionFormat {
 
     /** «1:42:07» for a session, «42:07» under an hour. */
     fun clock(ms: Long): String {
-        val total = (ms / 1_000).coerceAtLeast(0)
+        val total = (ms / 1_000).coerceAtLeast(0).toInt()
         val hours = total / 3_600
         val minutes = (total % 3_600) / 60
         val seconds = total % 60
@@ -78,12 +78,13 @@ object PinDateField {
         val year = date.third ?: reference.year
         val hour = time?.first ?: 9
         val minute = time?.second ?: 0
-        var millis = LocalDateTime(year, date.first, date.second, hour, minute)
+        // parseDate answers (day, month, year); LocalDateTime wants (year, month, day).
+        var millis = LocalDateTime(year, date.second, date.first, hour, minute)
             .toInstant(zone)
             .toEpochMilliseconds()
         if (date.third == null && millis < referenceMs - HALF_YEAR_MS) {
             // A day without a year that already passed: it is the next one.
-            millis = LocalDateTime(year + 1, date.first, date.second, hour, minute)
+            millis = LocalDateTime(year + 1, date.second, date.first, hour, minute)
                 .toInstant(zone)
                 .toEpochMilliseconds()
         }

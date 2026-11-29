@@ -86,6 +86,7 @@ import io.github.vinceglb.filekit.readBytes
 import io.github.vinceglb.filekit.size
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -2644,6 +2645,42 @@ class RemoteDataRepository(
             requestTimeoutMs = timeoutMs.takeIf { it > 0 },
             retry = false,
         ).content
+    }
+
+    override suspend fun askOnce(system: String, user: String): String? {
+        // The same routing the chat's own send uses — the ordered fallback list,
+        // the local engine for an on-device instance — but with a history of one
+        // message and a system prompt the caller wrote. Nothing of it is written
+        // into `chatHistory`: a transcript is not a turn of the dialogue.
+        val target = getOrderedFallbackEntries().firstOrNull() ?: return null
+        val service = target.service
+        val instanceId = target.instanceId
+        val messages = listOf(History(role = History.Role.USER, content = user))
+        return try {
+            val answer = if (service.isOnDevice) {
+                askWithLocalEngine(messages, system, instanceId, MutableStateFlow(messages)).content
+            } else {
+                plainChat(
+                    service = service,
+                    credentials = instanceCredentials(instanceId, service),
+                    messages = messages,
+                    systemPrompt = system,
+                    retry = false,
+                ).content
+            }
+            answer.takeIf { it.isNotBlank() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // No network, no key, a model that refused: the analyzer treats null
+            // as «this window could not be structured» and keeps the transcript.
+            null
+        }
+    }
+
+    override suspend fun appendAssistantMessage(content: String) {
+        chatHistory.update { it + History(role = History.Role.ASSISTANT, content = content) }
+        saveCurrentConversation()
     }
 
     private val _hasUnreadHeartbeat = MutableStateFlow(false)

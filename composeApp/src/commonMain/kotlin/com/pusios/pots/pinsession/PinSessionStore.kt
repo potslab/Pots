@@ -82,6 +82,14 @@ class PinSessionStore(
      */
     fun unfinished(): PinSession? = list().firstOrNull { it.isResumable }
 
+    /**
+     * The session a kill caught in the middle of its analysis: the transcript is
+     * stored, the result is not, and the card was never posted. The controller
+     * re-runs it at the next start instead of letting the retention purge throw
+     * away words the user did say.
+     */
+    fun interruptedAnalysis(): PinSession? = list().firstOrNull { it.state == PinSessionState.Analysing }
+
     fun update(id: String, transform: (PinSession) -> PinSession): PinSession? {
         val current = load(id) ?: return null
         val next = transform(current)

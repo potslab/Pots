@@ -1,6 +1,6 @@
 # Hands-Free Voice Mode
 
-**Last verified:** 2026-11-28
+**Last verified:** 2026-11-29
 
 Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it heard, waits for the agent, speaks the answer and listens again. The user never has to touch the screen for the whole round trip.
 
@@ -9,6 +9,16 @@ Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it
 ### Voice mode
 
 On a supported platform, the empty chat offers an animated circular voice button. Once a conversation has begun, a toggle also appears in the top bar next to speech output; it remains visible while voice mode is active even before the first message. Voice controls are only shown on platforms that have a speech recognizer — currently Android.
+
+### Continuous session («Пин»)
+
+The opposite of the loop: a session that ends when the user says so, records a
+transcript for minutes and structures it into events, tasks and notes afterwards.
+It lives in the capsule's fourth action, its own bubble and a card in the chat,
+and it has its own document — `docs/features/pin-session.md`. What matters here
+is the boundary between the two: they share one microphone and one recognizer, so
+«Пин» refuses to start while a turn is in progress, and the voice button refuses
+while a session runs.
 
 ### Recognition engines
 

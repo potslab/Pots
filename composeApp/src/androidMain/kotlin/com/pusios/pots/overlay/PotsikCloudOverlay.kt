@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
@@ -51,6 +52,11 @@ import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.SpeechToTextError
 import com.pusios.pots.handsfree.joinDictation
 import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
+import com.pusios.pots.pinsession.PinModel
+import com.pusios.pots.pinsession.PinRunPhase
+import com.pusios.pots.pinsession.PinRunState
+import com.pusios.pots.pinsession.PinSessionController
+import com.pusios.pots.pinsession.PinSessionStore
 import com.pusios.pots.shared.R
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
@@ -64,6 +70,8 @@ import com.pusios.pots.ui.potsik.PotsikCloudQuestion
 import com.pusios.pots.ui.potsik.PotsikCloudState
 import com.pusios.pots.ui.potsik.PotsikCloudTrouble
 import com.pusios.pots.ui.potsik.PotsikCloudVoice
+import com.pusios.pots.ui.potsik.PotsikPinAction
+import com.pusios.pots.ui.potsik.PotsikPinUi
 import com.pusios.pots.ui.potsik.PotsikScreenMode
 import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
@@ -212,6 +220,33 @@ internal class PotsikCloudOverlay(
     private val cloudState = mutableStateOf(PotsikCloudState())
 
     /**
+     * The continuous session («Пин»): the recorder, the encrypted store and the
+     * analysis behind one controller.
+     *
+     * It posts its card into the chat and creates nothing itself — the card's own
+     * buttons are the only path to the calendar, the tasks and the notes. Null
+     * when the process has no session store: the button then does nothing rather
+     * than half-starting a session.
+     */
+    private val pinStore: PinSessionStore? = GlobalContext.getOrNull()?.getOrNull()
+
+    private val pin: PinSessionController? by lazy {
+        val store = pinStore ?: return@lazy null
+        PinSessionController(
+            store = store,
+            speechToText = speechToText,
+            model = PinModel { system, user -> repository?.askOnce(system, user) },
+            scope = scope,
+            now = { System.currentTimeMillis() },
+            engine = settings?.getSttEngine()?.name.orEmpty(),
+            postMessage = { block -> repository?.appendAssistantMessage(block) },
+        )
+    }
+
+    /** The last snapshot of the session: what the bubble draws and what the placement reads. */
+    private val pinRun = mutableStateOf(PinRunState())
+
+    /**
      * What the overlay has already moved from the loop's transcript into the
      * field's draft.
      *
@@ -288,7 +323,7 @@ internal class PotsikCloudOverlay(
         get() = when (handsFree.recording.value?.phase) {
             RecordingPhase.Listening, RecordingPhase.SpeechDetected, RecordingPhase.Finalising -> true
             else -> false
-        }
+        } || pinRun.value.isLive
 
     /** The screen is off or the device is locked: the microphone would not start anyway. */
     private fun screenInteractive(): Boolean = runCatching {
@@ -476,6 +511,12 @@ internal class PotsikCloudOverlay(
             PotsikCloudDraft.set(joinDictation(PotsikCloudDraft.text.value, said))
         }
         handsFree.stop()
+        // A session that is still open when the window goes is not thrown away
+        // with it: «завершить» is what the close means for «Пин», and the card
+        // lands in the chat. The analysis runs in this scope, which outlives the
+        // window — the store is what the card is drawn from, not the bubble.
+        if (pinRun.value.isLive) pin?.finish()
+        pinRun.value = PinRunState()
         PotsikCloudVoice.setActive(false)
         asker.reset()
         // A question nobody will answer now must not leave a marker behind that
@@ -545,7 +586,10 @@ internal class PotsikCloudOverlay(
      * so both take the bubble's own size and its placement order.
      */
     private fun isVoiceBubble(state: PotsikCloudState): Boolean =
-        potsikCloudShowsVoiceBubble(state, handsFree.recording.value != null)
+        potsikCloudShowsVoiceBubble(state, handsFree.recording.value != null) ||
+            // The session bubble is as wide as the voice one and never fits beside
+            // him either, so it takes the same order — above, then below.
+            state.phase == PotsikCloudPhase.PinRecording
 
     private fun place(params: WindowManager.LayoutParams, pet: WindowManager.LayoutParams) {
         val metrics = context.resources.displayMetrics
@@ -681,6 +725,11 @@ internal class PotsikCloudOverlay(
     private fun watchVoice() {
         watcherJob?.cancel()
         watcherJob = scope.launch {
+            launch {
+                // The session's own snapshot: the bubble draws from it, and the
+                // phase it reports is what the window shows while it runs.
+                pin?.state?.collect { run -> onPinRun(run) }
+            }
             launch {
                 handsFree.status.collect { status ->
                     PotsikCloudVoice.setActive(status != HandsFreeStatus.Idle)
@@ -821,6 +870,70 @@ internal class PotsikCloudOverlay(
             return
         }
         handsFree.start()
+    }
+
+    /**
+     * «Пин»: the menu's fourth action — a continuous session instead of one phrase.
+     *
+     * The same three refusals as the microphone (a turn in progress, the screen
+     * off, no permission), because the two share one microphone and a session
+     * would fail in exactly the same three ways. What it does not do is start
+     * while the loop is listening: [potsikCloudInputsEnabled] already says no.
+     */
+    fun onPin() {
+        val controller = pin ?: return
+        if (!voiceAvailable) return
+        if (!potsikCloudInputsEnabled(state.phase)) return
+        if (!screenInteractive()) {
+            setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenOff))
+            return
+        }
+        if (!hasMicrophone()) {
+            setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.PermissionDenied))
+            return
+        }
+        controller.start()
+    }
+
+    /** The session bubble's two actions: pause/resume and «завершить и разобрать». */
+    fun onPinAction(action: PotsikPinAction) {
+        val controller = pin ?: return
+        when (action) {
+            PotsikPinAction.Pause -> controller.pause()
+            PotsikPinAction.Resume -> controller.resume()
+            PotsikPinAction.Finish -> controller.finish()
+        }
+    }
+
+    /**
+     * Follows the session and folds it into the capsule's state.
+     *
+     * While it runs, the session owns the microphone and the window: every other
+     * entry is closed, and the bubble's own plate is what is drawn. «Разбираю» is
+     * a pill, because the result arrives in the chat and not here — and the menu
+     * comes back when the analysis has posted its card.
+     */
+    private fun onPinRun(run: PinRunState) {
+        pinRun.value = run
+        when (run.phase) {
+            PinRunPhase.Listening, PinRunPhase.Paused ->
+                if (state.phase != PotsikCloudPhase.PinRecording) {
+                    setState(PotsikCloudState(phase = PotsikCloudPhase.PinRecording))
+                }
+
+            PinRunPhase.Analysing ->
+                if (state.phase != PotsikCloudPhase.PinAnalysing) {
+                    setState(PotsikCloudState(phase = PotsikCloudPhase.PinAnalysing))
+                }
+
+            // The session is over or was never there. Only a phase this handler
+            // put up is taken down: a question of the loop's own is not ours to
+            // replace with the menu.
+            PinRunPhase.Idle ->
+                if (state.phase == PotsikCloudPhase.PinRecording || state.phase == PotsikCloudPhase.PinAnalysing) {
+                    setState(PotsikCloudState())
+                }
+        }
     }
 
     /**
@@ -1227,6 +1340,18 @@ internal class PotsikCloudOverlay(
                 // bubble's wave is the microphone's own level and not an
                 // animation that merely looks like one.
                 val liveRecording by handsFree.recording.collectAsState()
+                // The session's own numbers: the recorder reports fragments, so the
+                // clock is ticked here — a bubble that only moved when a phrase
+                // landed would look frozen during a silence.
+                val run = pinRun.value
+                var elapsed by remember(run.sessionId, run.phase) { mutableStateOf(0L) }
+                LaunchedEffect(run.sessionId, run.phase) {
+                    if (!run.isLive) return@LaunchedEffect
+                    while (true) {
+                        elapsed = (System.currentTimeMillis() - run.startedAtMs).coerceAtLeast(0)
+                        delay(PIN_TICK_MS)
+                    }
+                }
                 PotsikCloudCapsule(
                     state = state,
                     voiceAvailable = voiceAvailable,
@@ -1250,6 +1375,25 @@ internal class PotsikCloudOverlay(
                         shell?.haptic(HapticFeedbackConstants.CONFIRM)
                         onVoiceAction(action)
                     },
+                    // The session: its snapshot while it is live, and the two taps
+                    // its bubble offers. A tap is the same confirmation as the rest.
+                    pin = if (run.isLive) {
+                        PotsikPinUi(
+                            elapsedMs = elapsed,
+                            segments = run.segments,
+                            lastText = run.lastText,
+                            level = run.level,
+                            speaking = run.phase == PinRunPhase.Listening,
+                            paused = run.phase == PinRunPhase.Paused,
+                        )
+                    } else {
+                        null
+                    },
+                    onPin = tapped(::onPin),
+                    onPinAction = { action ->
+                        shell?.haptic(HapticFeedbackConstants.CONFIRM)
+                        onPinAction(action)
+                    },
                     modifier = Modifier.graphicsLayer {
                         alpha = appear.value
                         val scale = 0.92f + 0.08f * appear.value
@@ -1265,6 +1409,8 @@ internal class PotsikCloudOverlay(
         const val OPEN_MS = 120
         const val CLOUD_FADE_MS = 90L
         const val THINKING_CANCEL_MS = 3_000L
+        /** The session clock's tick: one second, the unit the bubble shows. */
+        const val PIN_TICK_MS = 1_000L
     }
 }
 
