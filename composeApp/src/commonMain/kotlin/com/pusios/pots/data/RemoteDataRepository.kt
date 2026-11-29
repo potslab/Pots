@@ -3,6 +3,7 @@
 package com.pusios.pots.data
 
 import com.pusios.pots.SandboxController
+import com.pusios.pots.sendCompanionTool
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.compressImageBytes
 import com.pusios.pots.currentPlatform
@@ -1459,6 +1460,9 @@ class RemoteDataRepository(
         val executingIds = toolCalls.map { Uuid.random().toString() }
         for ((index, toolCall) in toolCalls.withIndex()) {
             val (_, name, _) = toolCall
+            // Tell the cube what the agent is doing, so the character mimes the
+            // task instead of a generic shuffle. Once per call, before it runs.
+            sendCompanionTool(name)
             val toolDisplayName = toolExecutor.getToolDisplayName(name)
             history.update {
                 it.toMutableList().apply {

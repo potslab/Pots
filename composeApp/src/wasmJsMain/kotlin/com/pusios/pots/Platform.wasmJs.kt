@@ -200,3 +200,9 @@ actual fun moveAppStorageFolder(fromRelativePath: String, toRelativePath: String
 actual suspend fun compressImageToJpeg(bytes: ByteArray, maxDim: Int, quality: Int): ByteArray? = null
 
 actual val isImageCompressionSupported: Boolean = false
+
+// No companion link on the web: the message stays in the app.
+actual fun sendCompanionMessage(title: String, text: String) = Unit
+
+// No companion bridge on the web build: nothing to tell.
+actual fun sendCompanionTool(name: String) = Unit
