@@ -119,7 +119,10 @@ class AgentBackendSheetUiTest {
             }
         }
 
-        onAllNodesWithText(rejected).assertCountEquals(1)
-        onNodeWithText(unreachable).assertExists()
+        // Unmerged: the block's clickable Surface merges every child into one node, so a merged
+        // query collapses the current result and its copy in the log into a single match and
+        // stays green while the result is printed twice.
+        onAllNodesWithText(rejected, useUnmergedTree = true).assertCountEquals(1)
+        onAllNodesWithText(unreachable, useUnmergedTree = true).assertCountEquals(1)
     }
 }
