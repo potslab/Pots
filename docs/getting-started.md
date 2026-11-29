@@ -34,14 +34,13 @@ winget install pusi-os.Pots
 
 | Platform | Format | Download |
 |----------|--------|----------|
-| Android | APK | [pots.guru/apps](https://pots.guru/apps/) |
-| macOS | DMG | [pots.guru/apps](https://pots.guru/apps/) |
-| Windows | MSI | [pots.guru/apps](https://pots.guru/apps/) |
-| Linux | DEB | [pots.guru/apps](https://pots.guru/apps/) |
-| Linux | RPM | [pots.guru/apps](https://pots.guru/apps/) |
-| Linux | AppImage | [pots.guru/apps](https://pots.guru/apps/) |
-| Linux | Flatpak | [pots.guru/apps](https://pots.guru/apps/) |
-| Linux | Tarball | [pots.guru/apps](https://pots.guru/apps/) |
+| Android | APK (arm64) | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | Portable tar.gz (x86_64) | [pots.guru/apps](https://pots.guru/apps/) |
+| Linux | DEB (when a release ships one) | [pots.guru/apps](https://pots.guru/apps/) |
+
+The channel carries exactly what the publisher built for that release: the Android APK and the
+portable Linux tarball today, plus a DEB whenever one is produced (the publisher accepts `.apk`,
+`.deb` and `.tar.gz` only). Other desktops install through the package managers listed above.
 
 ## First Steps
 

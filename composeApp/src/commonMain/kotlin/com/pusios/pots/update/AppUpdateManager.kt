@@ -33,10 +33,10 @@ private sealed interface ChannelResult {
  * Checks the Pots update channel for a newer build and downloads it on explicit user action.
  *
  * The manifest at [POTS_MANIFEST_URL] is the channel. GitHub's releases endpoint is read only
- * after the manifest request failed, so a running install keeps working without the project's
- * GitHub account while never preferring the dead source. Nothing here runs on its own: the
- * settings screen calls [check] when the user presses the button, and [download] only after the
- * check found a newer release.
+ * after the manifest request failed: GitHub Releases stopped at v3.21.4, so the fallback is a
+ * stale mirror and never the preferred source. Nothing here runs on its own: the settings screen
+ * calls [check] when the user presses the button, and [download] only after the check found a
+ * newer release.
  */
 class AppUpdateManager(
     private val client: HttpClient,

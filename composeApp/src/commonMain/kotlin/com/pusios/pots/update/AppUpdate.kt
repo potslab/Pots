@@ -11,8 +11,9 @@ import kotlinx.serialization.json.Json
 const val POTS_MANIFEST_URL = "https://pots.guru/apps/manifest.json"
 
 /**
- * The old GitHub Releases endpoint. The project's GitHub account is gone, so this is only a
- * fallback for when the manifest above cannot be read — never the primary source.
+ * The old GitHub Releases endpoint. It stopped at v3.21.4 — new builds are published to the
+ * manifest above — so this is only a fallback for when that manifest cannot be read, never the
+ * primary source.
  */
 const val POTS_RELEASES_URL = "https://api.github.com/repos/pusi-os/pots/releases/latest"
 

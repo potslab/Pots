@@ -1,6 +1,6 @@
 # App update and onboarding replay
 
-**Last verified:** 2026-11-28
+**Last verified:** 2026-11-29
 
 Two deliberate, one-shot actions live in **Settings → Services**, in the card directly under
 PotsGame: replaying the first-launch wizard and updating Pots from its own update channel.
@@ -34,8 +34,9 @@ and points at `https://pots.guru/apps/` until a check has found an update to dow
 
 GitHub's `GET /repos/pusi-os/pots/releases/latest` is kept only as a fallback and is requested
 solely after the manifest request failed (no answer, 404, 5xx, or a body that is not a
-manifest). The project's GitHub account no longer exists, so the manifest is always the
-preferred answer; when both channels fail the app reports the manifest's error.
+manifest). GitHub Releases stopped at v3.21.4: the repository is still up, but new builds are
+published on `pots.guru/apps` only, so the fallback is a stale mirror and the manifest is always
+the preferred answer. When both channels fail the app reports the manifest's error.
 
 ### Version comparison
 
