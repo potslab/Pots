@@ -14,7 +14,6 @@
 
 package com.pusios.pots.ui.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -67,6 +65,7 @@ import com.pusios.pots.data.BackendProbeFailure
 import com.pusios.pots.data.BackendProbeResult
 import com.pusios.pots.data.BackendValidationError
 import com.pusios.pots.data.isPlaintextOverNetwork
+import com.pusios.pots.data.isSupported
 import com.pusios.pots.data.validateBackend
 import com.pusios.pots.ui.PotsOutlinedTextField
 import com.pusios.pots.ui.handCursor
@@ -105,7 +104,6 @@ import pots.composeapp.generated.resources.settings_agent_backend_sandbox_use
 import pots.composeapp.generated.resources.settings_agent_backend_secret
 import pots.composeapp.generated.resources.settings_agent_backend_secret_hint
 import pots.composeapp.generated.resources.settings_agent_backend_secret_keep
-import pots.composeapp.generated.resources.settings_agent_backend_tls
 import pots.composeapp.generated.resources.settings_agent_backend_unsupported
 import pots.composeapp.generated.resources.settings_memories_edit_cancel
 import pots.composeapp.generated.resources.settings_memories_edit_save
@@ -134,8 +132,8 @@ data class AgentBackendDraft(
 
     val validationError: BackendValidationError? get() = validateBackend(backend, connection)
 
-    /** Pi and OpenCode are in the model but have no adapter in 3.22.0 — the UI must say so. */
-    val unsupportedBackend: Boolean get() = backend == AgentBackend.PI || backend == AgentBackend.OPENCODE
+    /** True for any engine this build cannot serve — the sheet must say so instead of falling back silently. */
+    val unsupportedBackend: Boolean get() = !backend.isSupported
 
     val warnsAboutPlaintext: Boolean get() = connection?.isPlaintextOverNetwork() == true
 
@@ -321,38 +319,21 @@ private fun BackendConnectionFields(
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             label = { Text(stringResource(Res.string.settings_agent_backend_secret)) },
-            placeholder = {
-                Text(
-                    stringResource(
-                        if (hasStoredSecret) {
-                            Res.string.settings_agent_backend_secret_keep
-                        } else {
-                            Res.string.settings_agent_backend_secret_hint
-                        },
-                    ),
-                )
-            },
         )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable { onDraftChange(draft.copy(verifyTls = !draft.verifyTls)) }
-                .handCursor(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(Res.string.settings_agent_backend_tls),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = draft.verifyTls,
-                onCheckedChange = { onDraftChange(draft.copy(verifyTls = it)) },
-            )
-        }
+        // Under the field, not in its placeholder: M3 hides a placeholder while the field is empty
+        // and unfocused, which is exactly the state "a key is stored" describes.
+        Text(
+            text = stringResource(
+                if (hasStoredSecret) {
+                    Res.string.settings_agent_backend_secret_keep
+                } else {
+                    Res.string.settings_agent_backend_secret_hint
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, top = 4.dp),
+        )
 
         if (draft.warnsAboutPlaintext) {
             Spacer(Modifier.height(8.dp))
@@ -445,9 +426,12 @@ private fun BackendDiagnostics(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
-        if (probe.attempts.isNotEmpty()) {
+        // The newest attempt is the same value [probe.result] already shows above; printing it here
+        // too made every check look like it ran twice.
+        val earlier = probe.attempts.dropLast(1)
+        if (earlier.isNotEmpty()) {
             // One Text per attempt: a composable cannot be called inside map's lambda result.
-            probe.attempts.forEach { attempt ->
+            earlier.forEach { attempt ->
                 Text(
                     text = probeResultText(attempt),
                     style = MaterialTheme.typography.bodySmall,

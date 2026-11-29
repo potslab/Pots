@@ -17,6 +17,17 @@ enum class AgentBackend {
     OPENCODE,
 }
 
+/**
+ * The engines this build can actually answer a chat with. Everything else is offered in the sheet
+ * but served by Pots, and the sheet says so — a silent fallback would be exactly the lie the
+ * profile invariant forbids. The adapter card flips one entry here instead of teaching the UI a
+ * second rule.
+ */
+val SUPPORTED_AGENT_BACKENDS: Set<AgentBackend> = setOf(AgentBackend.POTS)
+
+/** True when choosing this engine would still be answered by Pots in this build. */
+val AgentBackend.isSupported: Boolean get() = this in SUPPORTED_AGENT_BACKENDS
+
 /** How the secret travels. The secret itself never lives in the profile: see [BackendConnection]. */
 @Serializable
 enum class BackendAuth {
@@ -35,7 +46,11 @@ data class BackendConnection(
     val baseUrl: String = "",
     /** BASIC needs a login and a login is not a secret, so it rides with the connection. */
     val username: String = "",
-    /** false is only the owner's deliberate choice for a self-signed certificate. */
+    /**
+     * Kept for the adapter, which will honour it when it opens a connection. This build has no
+     * non-native adapter, so the sheet deliberately shows no switch: a toggle that changes nothing
+     * is worse than a missing one.
+     */
     val verifyTls: Boolean = true,
     val auth: BackendAuth = BackendAuth.BEARER,
 )

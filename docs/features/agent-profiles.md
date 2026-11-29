@@ -14,18 +14,20 @@ A Потс is one named agent setup: its character/system prompt, enabled tools,
 | Local-model tool selection | Built-in tool and MCP allowlist is independent per profile |
 | MCP selection | Server configurations/credentials remain shared; enabled server ids are per profile |
 | Skills | Installed globally, selected for each profile; an untouched selection means all installed skills |
-| Backend | Engine, address, authorization type, login and TLS choice are per profile; the key is stored separately (see below) |
+| Backend | Engine, address, authorization type, login and the TLS-verification flag are per profile; the key is stored separately (see below) |
 | Потсик | Visibility, costume, colors, shades, size, tempo, banter, dragging, placement mode and remembered position |
 
 ## Backend
 
-A profile's **Backend** badge on its card opens a sheet with four engines: **Pots** (the native engine, default), **Hermes** (`api_server` over HTTP), **Pi** and **OpenCode**. Only Pots and Hermes have an adapter in 3.22.0; picking Pi or OpenCode is allowed and kept, but the sheet says plainly that Pots is used instead — there is no silent fallback. Pots shows no connection fields at all, so an untouched profile looks exactly as it did before 3.22.0.
+A profile's **Backend** badge on its card opens a sheet with four engines: **Pots** (the native engine, default), **Hermes** (`api_server` over HTTP), **Pi** and **OpenCode**. In 3.22.0 only Pots has an adapter, so every other choice is kept but answered by Pots, and the sheet says so in a banner for as long as the choice is not served — there is no silent fallback. The set of served engines is one value (`SUPPORTED_AGENT_BACKENDS`); the adapter card adds its engine there and the banner disappears by itself. Pots shows no connection fields at all, so an untouched profile looks exactly as it did before 3.22.0.
 
-For a non-native engine the sheet asks for an `http(s)://host:port` address, Bearer or Basic authorization (Basic also needs a login), the key/password, and whether to verify the TLS certificate. A plaintext `http://` address outside loopback is accepted with a permanent warning, because that is the owner's deliberate risk on their own LAN.
+For a non-native engine the sheet asks for an `http(s)://host:port` address, Bearer or Basic authorization (Basic also needs a login), and the key/password. A plaintext `http://` address outside loopback is accepted with a permanent warning, because that is the owner's deliberate risk on their own LAN.
+
+The connection model also carries `verifyTls` (default true) for the adapter to honour. The sheet shows no switch for it while no adapter reads it: a toggle that changes nothing would be a lie. The adapter card adds the switch together with the confirmation the plan requires for turning verification off.
 
 The key never lives in the profile. It is stored in the protected settings store under `backend_secret_<profileId>`, so it cannot reach `profile.json`, `profile.md`, a settings export or a log; the sheet never reads it back and shows only that one is stored. An empty field on save keeps the existing key. Cloning a profile copies the key; deleting the profile removes it.
 
-**Diagnostics** is a collapsed block with a "Check the connection" button (`GET /v1/capabilities`), the last result and the last few attempts. It saves the draft first and then asks the stored address, so the answer always describes the profile as it is. A 401 reads as a wrong key, not as an unreachable host.
+**Diagnostics** is a collapsed block with a "Check the connection" button (`GET /v1/capabilities`), the last result and the attempts before it. It saves the draft first and then asks the stored address, so the answer always describes the profile as it is. A 401 reads as a wrong key, not as an unreachable host.
 
 Existing profiles need no migration: the field's default is Pots, so a `profile.json` written before 3.22.0 decodes as the native engine and is written back with `backend` on the next save. Switching the backend keeps the profile id, its name and the local chat history — the history is stored per conversation, not per engine.
 

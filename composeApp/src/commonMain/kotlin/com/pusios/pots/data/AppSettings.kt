@@ -315,23 +315,26 @@ class AppSettings(internal val settings: Settings) {
         }
         saveAgentProfiles(remaining)
         deleteAgentProfileFiles(id)
-        settings.remove("backend_secret_$id")
+        settings.remove(backendSecretKey(id))
         return true
     }
+
+    /** One place for the storage key: three call sites must never drift apart. */
+    private fun backendSecretKey(profileId: String): String = "backend_secret_$profileId"
 
     /**
      * Backend key/password of [profileId]. It is stored here, not in [AgentProfile], so that no
      * `profile.json`, `profile.md` or settings export can carry it — the UI only learns whether one
      * is set, never the value.
      */
-    fun getAgentBackendSecret(profileId: String): String = settings.getString("backend_secret_$profileId", "")
+    fun getAgentBackendSecret(profileId: String): String = settings.getString(backendSecretKey(profileId), "")
 
     /** Blank clears the stored secret instead of storing an empty one. */
     fun setAgentBackendSecret(profileId: String, secret: String) {
         if (secret.isBlank()) {
-            settings.remove("backend_secret_$profileId")
+            settings.remove(backendSecretKey(profileId))
         } else {
-            settings.putString("backend_secret_$profileId", secret)
+            settings.putString(backendSecretKey(profileId), secret)
         }
     }
 
@@ -341,6 +344,9 @@ class AppSettings(internal val settings: Settings) {
         if (current.none { it.id == id }) return false
         // Switching engines must not look like a lost conversation: the profile keeps its
         // hermesSessionId and the local chat history is stored elsewhere, untouched.
+        // The stored key is kept on purpose when the profile goes back to Pots: it is the owner's
+        // credential for a Hermes they configured earlier, and dropping it would silently make a
+        // switch back ask for the key again. Deleting the profile is what removes it.
         saveAgentProfiles(current.map { if (it.id == id) it.copy(backend = backend, connection = connection) else it })
         return true
     }

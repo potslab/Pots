@@ -48,7 +48,7 @@
     <string name="settings_agent_backend_pots">Pots</string>
     <string name="settings_agent_backend_pots_description">Нативный движок Pots — тот же чат, что и раньше.</string>
     <string name="settings_agent_backend_hermes">Hermes</string>
-    <string name="settings_agent_backend_hermes_description">Hermes api_server по HTTP, ответ приходит потоком.</string>
+    <string name="settings_agent_backend_hermes_description">Hermes api_server по HTTP.</string>
     <string name="settings_agent_backend_pi">Pi</string>
     <string name="settings_agent_backend_pi_description">Pi RPC — пока не поддерживается.</string>
     <string name="settings_agent_backend_opencode">OpenCode</string>
@@ -63,7 +63,6 @@
     <string name="settings_agent_backend_secret">Ключ или пароль</string>
     <string name="settings_agent_backend_secret_hint">Не короче 16 символов</string>
     <string name="settings_agent_backend_secret_keep">Ключ сохранён. Оставьте поле пустым, чтобы не менять.</string>
-    <string name="settings_agent_backend_tls">Проверять TLS-сертификат</string>
     <string name="settings_agent_backend_plaintext_warning">Ключ пойдёт по сети открытым текстом. Для всего, кроме loopback, используйте https://.</string>
     <string name="settings_agent_backend_sandbox">Подключение из песочницы</string>
     <string name="settings_agent_backend_sandbox_source">Значения взяты из запуска песочницы: этого Hermes подняло само приложение, поэтому адрес ему известен.</string>

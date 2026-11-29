@@ -53,7 +53,7 @@
     <string name="settings_agent_backend_pots">Pots</string>
     <string name="settings_agent_backend_pots_description">Native Pots engine — the same chat as before.</string>
     <string name="settings_agent_backend_hermes">Hermes</string>
-    <string name="settings_agent_backend_hermes_description">Hermes api_server over HTTP, with streaming replies.</string>
+    <string name="settings_agent_backend_hermes_description">Hermes api_server over HTTP.</string>
     <string name="settings_agent_backend_pi">Pi</string>
     <string name="settings_agent_backend_pi_description">Pi RPC — not supported yet.</string>
     <string name="settings_agent_backend_opencode">OpenCode</string>
@@ -68,7 +68,6 @@
     <string name="settings_agent_backend_secret">Key or password</string>
     <string name="settings_agent_backend_secret_hint">At least 16 characters</string>
     <string name="settings_agent_backend_secret_keep">A key is stored. Leave the field empty to keep it.</string>
-    <string name="settings_agent_backend_tls">Verify the TLS certificate</string>
     <string name="settings_agent_backend_plaintext_warning">The key will cross the network in clear text. Use https:// for anything outside loopback.</string>
     <string name="settings_agent_backend_sandbox">Connection from the sandbox</string>
     <string name="settings_agent_backend_sandbox_source">Taken from the sandbox launch: the app started this Hermes itself and knows its address.</string>

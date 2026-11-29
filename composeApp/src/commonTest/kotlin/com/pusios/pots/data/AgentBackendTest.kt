@@ -169,6 +169,33 @@ class AgentBackendTest {
         assertEquals("", settings.getAgentBackendSecret(id))
     }
 
+    /**
+     * Switching to Pots keeps the key: it is the owner's credential for a Hermes they already
+     * configured, and a silent wipe would make switching back ask for it again. Deleting the
+     * profile is the one action that removes it.
+     */
+    @Test
+    fun `switching back to Pots keeps the stored key until the profile is deleted`() {
+        val settings = AppSettings(MapSettings())
+        val id = settings.getActiveAgentProfile().id
+        settings.setAgentProfileBackend(id, AgentBackend.HERMES, BackendConnection(baseUrl = "http://127.0.0.1:8642"))
+        settings.setAgentBackendSecret(id, PLACEHOLDER_SECRET)
+
+        assertTrue(settings.setAgentProfileBackend(id, AgentBackend.POTS, null))
+
+        assertEquals(AgentBackend.POTS, settings.getActiveAgentProfile().backend)
+        assertEquals(PLACEHOLDER_SECRET, settings.getAgentBackendSecret(id))
+    }
+
+    @Test
+    fun `only the native engine is served by this build`() {
+        assertEquals(setOf(AgentBackend.POTS), SUPPORTED_AGENT_BACKENDS)
+        assertTrue(AgentBackend.POTS.isSupported)
+        assertFalse(AgentBackend.HERMES.isSupported)
+        assertFalse(AgentBackend.PI.isSupported)
+        assertFalse(AgentBackend.OPENCODE.isSupported)
+    }
+
     /** The current profile shape with the three 3.22.0 keys removed — what 3.21.x wrote. */
     private fun legacyProfilesJson(): String {
         val profile = AgentProfile(id = "default", name = "Потсик")
