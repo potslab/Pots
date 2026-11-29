@@ -1,15 +1,15 @@
 pkgbase = pots-bin
 	pkgdesc = Pots — AI assistant by Pusi with persistent memory and local models
-	pkgver = 3.21.4
+	pkgver = 3.21.5
 	pkgrel = 1
-	url = https://github.com/pusi-os/pots
+	url = https://pots.guru
 	arch = x86_64
 	license = Apache-2.0
 	depends = hicolor-icon-theme
 	provides = pots
 	conflicts = pots
 	options = !strip
-	source = Pots-3.21.4-linux-x86_64.tar.gz::https://github.com/pusi-os/pots/releases/download/v3.21.4/Pots-3.21.4-linux-x86_64.tar.gz
-	sha256sums = 844aa0d1adb68c62f3ae36f6520795cb7cbf85f1e3ebb9dada31948773568f76
+	source = Pots-3.21.5-linux-x86_64.tar.gz::https://pots.guru/apps/downloads/Pots-3.21.5-linux-x86_64.tar.gz
+	sha256sums = d76680ca8864a8cc09b3a93e288212860b03f22367cf45760ae9faec9c7ed5a3
 
 pkgname = pots-bin
