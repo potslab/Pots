@@ -11,6 +11,7 @@ import com.pusios.pots.data.ScheduledTask
 import com.pusios.pots.data.TaskStatus
 import com.pusios.pots.data.TaskTrigger
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
@@ -111,39 +112,62 @@ fun nextCronRunEpochMs(
 }
 
 /**
- * Parses the `YYYY-MM-DD HH:MM` form the edit dialog shows. Returns the epoch millisecond of
- * that local wall clock, or null when the text is not a real date-time — the dialog keeps the
- * save button disabled on null, so a typo can never reschedule a task to the epoch.
+ * The wall clock the owner picked, from a calendar day plus a time of day.
+ *
+ * [dateUtcMillis] is what `DatePicker` reports: midnight UTC of the chosen day. That is the
+ * picker's contract, not a time-zone decision of ours, so the day is read back in UTC and only
+ * then paired with the local hour and minute. Reading the day in the local zone would shift it
+ * by a whole day for anyone east of UTC — the classic "picked the 3rd, scheduled the 2nd".
  */
-fun parseTaskDateTime(text: String, zone: TimeZone = TimeZone.currentSystemDefault()): Long? {
-    val normalized = text.trim().replace(' ', 'T')
-    if (normalized.length < 16) return null
-    return try {
-        LocalDateTime.parse(normalized.take(16)).toInstant(zone).toEpochMilliseconds()
-    } catch (_: Exception) {
-        null
-    }
-}
-
-/** The `YYYY-MM-DD HH:MM` form used to prefill the edit dialog for [epochMs]. */
-fun formatTaskDateTimeInput(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
-    if (epochMs <= 0L) return ""
-    val local = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
-    val month = local.monthNumber.toString().padStart(2, '0')
-    val day = local.day.toString().padStart(2, '0')
-    val hour = local.hour.toString().padStart(2, '0')
-    val minute = local.minute.toString().padStart(2, '0')
-    return "${local.year}-$month-$day $hour:$minute"
+fun combineTaskDateAndTime(
+    dateUtcMillis: Long,
+    hour: Int,
+    minute: Int,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+): Long {
+    val date = Instant.fromEpochMilliseconds(dateUtcMillis).toLocalDateTime(TimeZone.UTC).date
+    return LocalDateTime(date, LocalTime(hour, minute)).toInstant(zone).toEpochMilliseconds()
 }
 
 /**
- * Human-readable timestamp for the list and history rows: `28 Nov 2026 9:05`. Returns an
- * em dash for the epoch, which is what "never ran" and "no schedule" both store.
+ * The midnight-UTC millis `DatePicker` wants as its initial selection for a local [epochMs].
+ * The reverse of [combineTaskDateAndTime], so opening the picker and confirming without
+ * touching anything leaves the schedule exactly where it was.
+ */
+fun taskPickerDateMillis(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Long {
+    val date = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).date
+    return LocalDateTime(date, LocalTime(0, 0)).toInstant(TimeZone.UTC).toEpochMilliseconds()
+}
+
+/** The date part of the picker row: `29.11.2026`. Numeric on purpose — no month-name table. */
+fun formatTaskDateShort(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val local = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
+    val month = local.monthNumber.toString().padStart(2, '0')
+    val day = local.day.toString().padStart(2, '0')
+    return "$day.$month.${local.year}"
+}
+
+/** The time part of the picker row: `9:05` — the same shape [formatTaskTimestamp] uses. */
+fun formatTaskTimeShort(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val local = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
+    val minute = local.minute.toString().padStart(2, '0')
+    return "${local.hour}:$minute"
+}
+
+/** Hour of day of [epochMs] — what the clock picker opens on. */
+fun taskHourOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int =
+    Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).hour
+
+/** Minute of hour of [epochMs] — what the clock picker opens on. */
+fun taskMinuteOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int =
+    Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).minute
+
+/**
+ * Human-readable timestamp for the list and history rows: `29.11.2026 9:05`. Numeric rather than
+ * `29 Nov 2026`, because the app speaks Russian and a hand-rolled English month table read as a
+ * bug. Returns an em dash for the epoch, which is what "never ran" and "no schedule" both store.
  */
 fun formatTaskTimestamp(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     if (epochMs <= 0L) return "—"
-    val local = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
-    val month = local.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-    val minute = local.minute.toString().padStart(2, '0')
-    return "${local.day} $month ${local.year} ${local.hour}:$minute"
+    return "${formatTaskDateShort(epochMs, zone)} ${formatTaskTimeShort(epochMs, zone)}"
 }

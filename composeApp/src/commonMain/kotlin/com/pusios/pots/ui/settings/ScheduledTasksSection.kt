@@ -8,9 +8,15 @@ package com.pusios.pots.ui.settings
 // owner looking at an empty list could not tell "nothing scheduled" from "the section is off" —
 // and could not reach the tasks at all. The section is always rendered now; the toggle only says
 // whether the scheduler may fire anything.
+//
+// The editor is a bottom sheet, not an AlertDialog: a dialog caps its body height, so the fields,
+// the type selector and the schedule control ended up scrolling inside a box the height of a
+// notification. The sheet also rides above the keyboard, which the dialog could not.
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,10 +35,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,8 +99,13 @@ import pots.composeapp.generated.resources.settings_task_action_resume
 import pots.composeapp.generated.resources.settings_task_action_run_now
 import pots.composeapp.generated.resources.settings_task_action_running
 import pots.composeapp.generated.resources.settings_task_cancel_action
+import pots.composeapp.generated.resources.settings_task_close
 import pots.composeapp.generated.resources.settings_task_create_action
 import pots.composeapp.generated.resources.settings_task_create_title
+import pots.composeapp.generated.resources.settings_task_cron_daily
+import pots.composeapp.generated.resources.settings_task_cron_hourly
+import pots.composeapp.generated.resources.settings_task_cron_presets
+import pots.composeapp.generated.resources.settings_task_cron_weekdays
 import pots.composeapp.generated.resources.settings_task_delete_body
 import pots.composeapp.generated.resources.settings_task_delete_confirm
 import pots.composeapp.generated.resources.settings_task_delete_title
@@ -98,13 +117,14 @@ import pots.composeapp.generated.resources.settings_task_details_no_heartbeat_ru
 import pots.composeapp.generated.resources.settings_task_details_no_runs
 import pots.composeapp.generated.resources.settings_task_details_prompt
 import pots.composeapp.generated.resources.settings_task_details_runs
+import pots.composeapp.generated.resources.settings_task_details_scheduled
 import pots.composeapp.generated.resources.settings_task_details_type
 import pots.composeapp.generated.resources.settings_task_edit_revive_hint
 import pots.composeapp.generated.resources.settings_task_edit_title
 import pots.composeapp.generated.resources.settings_task_field_cron
+import pots.composeapp.generated.resources.settings_task_field_date
 import pots.composeapp.generated.resources.settings_task_field_description
 import pots.composeapp.generated.resources.settings_task_field_invalid_cron
-import pots.composeapp.generated.resources.settings_task_field_invalid_time
 import pots.composeapp.generated.resources.settings_task_field_prompt
 import pots.composeapp.generated.resources.settings_task_field_time
 import pots.composeapp.generated.resources.settings_task_field_type
@@ -114,7 +134,11 @@ import pots.composeapp.generated.resources.settings_task_save
 import pots.composeapp.generated.resources.settings_task_state_active
 import pots.composeapp.generated.resources.settings_task_state_done
 import pots.composeapp.generated.resources.settings_task_state_paused
+import pots.composeapp.generated.resources.settings_task_type_caption
 import pots.composeapp.generated.resources.settings_task_type_heartbeat
+import pots.composeapp.generated.resources.settings_task_type_hint_heartbeat
+import pots.composeapp.generated.resources.settings_task_type_hint_one_off
+import pots.composeapp.generated.resources.settings_task_type_hint_recurring
 import pots.composeapp.generated.resources.settings_task_type_one_off
 import pots.composeapp.generated.resources.settings_task_type_recurring
 import kotlin.time.Clock
@@ -242,7 +266,7 @@ internal fun ScheduledTaskList(
 
     val editingTask = editingTaskId?.let { id -> tasks.firstOrNull { it.id == id } }
     if (editingTask != null) {
-        TaskEditorDialog(
+        TaskEditorSheet(
             existing = editingTask,
             onDismiss = { editingTaskId = null },
             onSave = { description, prompt, _, scheduledAtEpochMs, cron ->
@@ -262,7 +286,7 @@ internal fun ScheduledTaskList(
     }
 
     if (showCreateDialog) {
-        TaskEditorDialog(
+        TaskEditorSheet(
             existing = null,
             onDismiss = { showCreateDialog = false },
             onSave = { description, prompt, trigger, scheduledAtEpochMs, cron ->
@@ -311,11 +335,7 @@ private fun ScheduledTaskRowItem(
     onDelete: () -> Unit,
 ) {
     val row = scheduledTaskRow(task)
-    val typeLabel = when (row.type) {
-        ScheduledTaskType.ONE_OFF -> stringResource(Res.string.settings_task_type_one_off)
-        ScheduledTaskType.RECURRING -> stringResource(Res.string.settings_task_type_recurring)
-        ScheduledTaskType.EVERY_HEARTBEAT -> stringResource(Res.string.settings_task_type_heartbeat)
-    }
+    val typeLabel = row.type.label()
     val scheduleText = when {
         row.nextRunEpochMs != null ->
             stringResource(Res.string.settings_task_row_next_run, formatTaskTimestamp(row.nextRunEpochMs))
@@ -423,11 +443,25 @@ private fun TaskDetailsSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            Text(
-                text = task.description,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+            // The state used to be visible only in the list, so opening a task hid the one fact
+            // that decides whether anything will fire. It belongs next to the title.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = task.description,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                TaskStatePill(state = row.state)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).handCursor()) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.settings_task_close),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
 
             FlowRow(
@@ -446,8 +480,10 @@ private fun TaskDetailsSheet(
                     // A finished one-off has nothing to pause or resume.
                     enabled = row.state != ScheduledTaskState.DONE,
                 )
+                // A bolt, not a second PlayArrow: "run now" and "resume" sat next to each other
+                // with the same icon and the owner could not tell which one fired the task.
                 TaskActionButton(
-                    icon = Icons.Default.PlayArrow,
+                    icon = Icons.Default.Bolt,
                     label = if (runningNow) {
                         stringResource(Res.string.settings_task_action_running)
                     } else {
@@ -475,11 +511,7 @@ private fun TaskDetailsSheet(
             Spacer(Modifier.height(12.dp))
             TaskDetailRow(
                 label = stringResource(Res.string.settings_task_details_type),
-                value = when (row.type) {
-                    ScheduledTaskType.ONE_OFF -> stringResource(Res.string.settings_task_type_one_off)
-                    ScheduledTaskType.RECURRING -> stringResource(Res.string.settings_task_type_recurring)
-                    ScheduledTaskType.EVERY_HEARTBEAT -> stringResource(Res.string.settings_task_type_heartbeat)
-                },
+                value = row.type.label(),
             )
             if (task.cron != null) {
                 TaskDetailRow(
@@ -487,10 +519,18 @@ private fun TaskDetailsSheet(
                     value = task.cron,
                 )
             }
+            // A finished one-off has no "next run", but the time it was set for is still the
+            // reason it exists — without this row the details of a completed reminder were
+            // blank where the schedule should be.
             if (row.nextRunEpochMs != null) {
                 TaskDetailRow(
                     label = stringResource(Res.string.settings_task_details_next_run),
                     value = formatTaskTimestamp(row.nextRunEpochMs),
+                )
+            } else if (task.trigger != TaskTrigger.HEARTBEAT && task.scheduledAtEpochMs > 0L) {
+                TaskDetailRow(
+                    label = stringResource(Res.string.settings_task_details_scheduled),
+                    value = formatTaskTimestamp(task.scheduledAtEpochMs),
                 )
             }
             TaskDetailRow(
@@ -562,7 +602,7 @@ private fun TaskDetailsSheet(
 
 @Composable
 private fun TaskActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -588,12 +628,12 @@ private fun TaskActionButton(
 }
 
 /**
- * One dialog for both "create" and "edit": the fields are identical, and a second composable
+ * One sheet for both "create" and "edit": the fields are identical, and a second composable
  * would drift. [existing] null = create (the type selector is live); otherwise the type is fixed
  * because the trigger decides which extra field the scheduler reads.
  */
 @Composable
-private fun TaskEditorDialog(
+private fun TaskEditorSheet(
     existing: ScheduledTask?,
     onDismiss: () -> Unit,
     onSave: (description: String, prompt: String, trigger: TaskTrigger, scheduledAtEpochMs: Long, cron: String?) -> Unit,
@@ -602,182 +642,410 @@ private fun TaskEditorDialog(
     var description by remember(existing?.id) { mutableStateOf(existing?.description.orEmpty()) }
     var prompt by remember(existing?.id) { mutableStateOf(existing?.prompt.orEmpty()) }
     var trigger by remember(existing?.id) { mutableStateOf(existing?.trigger ?: TaskTrigger.TIME) }
-    var timeText by remember(existing?.id) {
+    // The schedule is one value, not a string: the pickers write it and the save reads it, so
+    // there is no text to parse and nothing to validate.
+    var scheduledAtEpochMs by remember(existing?.id) {
         mutableStateOf(
-            formatTaskDateTimeInput(
-                existing?.scheduledAtEpochMs
-                    ?: (Clock.System.now() + 1.hours).toEpochMilliseconds(),
-            ),
+            existing?.scheduledAtEpochMs?.takeIf { it > 0L }
+                ?: (Clock.System.now() + 1.hours).toEpochMilliseconds(),
         )
     }
     var cronText by remember(existing?.id) { mutableStateOf(existing?.cron.orEmpty()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
 
-    val parsedTime = if (trigger == TaskTrigger.TIME) parseTaskDateTime(timeText) else null
-    val timeValid = trigger != TaskTrigger.TIME || parsedTime != null
     val cronValid = trigger != TaskTrigger.CRON || isValidCron(cronText)
-    val canSave = description.isNotBlank() && timeValid && cronValid
+    val canSave = description.isNotBlank() && cronValid
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                stringResource(
-                    if (isEdit) Res.string.settings_task_edit_title else Res.string.settings_task_create_title,
-                ),
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PotsOutlinedTextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = description,
-                    onValueChange = { description = it },
-                    maxLines = 2,
-                    label = { Text(stringResource(Res.string.settings_task_field_description)) },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(
+                        if (isEdit) Res.string.settings_task_edit_title else Res.string.settings_task_create_title,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
-                PotsOutlinedTextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    minLines = 3,
-                    maxLines = 6,
-                    label = { Text(stringResource(Res.string.settings_task_field_prompt)) },
-                )
-
-                if (!isEdit) {
-                    Text(
-                        text = stringResource(Res.string.settings_task_field_type),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
+                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).handCursor()) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.settings_task_close),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = trigger == TaskTrigger.TIME,
-                            onClick = { trigger = TaskTrigger.TIME },
-                            label = { Text(stringResource(Res.string.settings_task_type_one_off)) },
-                            modifier = Modifier.handCursor(),
-                        )
-                        FilterChip(
-                            selected = trigger == TaskTrigger.CRON,
-                            onClick = { trigger = TaskTrigger.CRON },
-                            label = { Text(stringResource(Res.string.settings_task_type_recurring)) },
-                            modifier = Modifier.handCursor(),
-                        )
-                        FilterChip(
-                            selected = trigger == TaskTrigger.HEARTBEAT,
-                            onClick = { trigger = TaskTrigger.HEARTBEAT },
-                            label = { Text(stringResource(Res.string.settings_task_type_heartbeat)) },
-                            modifier = Modifier.handCursor(),
-                        )
-                    }
+                }
+            }
+
+            PotsOutlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = description,
+                onValueChange = { description = it },
+                maxLines = 2,
+                label = { Text(stringResource(Res.string.settings_task_field_description)) },
+            )
+            PotsOutlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = prompt,
+                onValueChange = { prompt = it },
+                minLines = 3,
+                maxLines = 6,
+                label = { Text(stringResource(Res.string.settings_task_field_prompt)) },
+            )
+
+            Text(
+                text = stringResource(Res.string.settings_task_field_type),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            if (isEdit) {
+                // The trigger decides which field the scheduler reads, so switching it after
+                // creation would leave the other field's value lying. Show it, do not offer it.
+                TaskTypeSummary(trigger)
+            } else {
+                TaskTypeSelector(selected = trigger, onSelect = { trigger = it })
+            }
+
+            when (trigger) {
+                TaskTrigger.TIME -> {
+                    ScheduleCells(
+                        scheduledAtEpochMs = scheduledAtEpochMs,
+                        onPickDate = { showDatePicker = true },
+                        onPickTime = { showTimePicker = true },
+                    )
                 }
 
-                when (trigger) {
-                    TaskTrigger.TIME -> {
-                        PotsOutlinedTextField(
-                            modifier = Modifier.fillMaxWidth(),
-                            value = timeText,
-                            onValueChange = { timeText = it },
-                            label = { Text(stringResource(Res.string.settings_task_field_time)) },
+                TaskTrigger.CRON -> {
+                    PotsOutlinedTextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = cronText,
+                        onValueChange = { cronText = it },
+                        label = { Text(stringResource(Res.string.settings_task_field_cron)) },
+                    )
+                    if (cronText.isNotBlank() && !cronValid) {
+                        Text(
+                            text = stringResource(Res.string.settings_task_field_invalid_cron),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
-                        if (timeText.isNotBlank() && parsedTime == null) {
-                            Text(
-                                text = stringResource(Res.string.settings_task_field_invalid_time),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
                     }
-
-                    TaskTrigger.CRON -> {
-                        PotsOutlinedTextField(
-                            modifier = Modifier.fillMaxWidth(),
-                            value = cronText,
-                            onValueChange = { cronText = it },
-                            label = { Text(stringResource(Res.string.settings_task_field_cron)) },
-                        )
-                        if (cronText.isNotBlank() && !cronValid) {
-                            Text(
-                                text = stringResource(Res.string.settings_task_field_invalid_cron),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-
-                    TaskTrigger.HEARTBEAT -> Unit
-                }
-
-                // A finished task is editable, but the save only matters if the new time is in
-                // the future — say so instead of letting the owner wonder why nothing fires.
-                if (existing?.status == TaskStatus.COMPLETED && trigger != TaskTrigger.HEARTBEAT) {
                     Text(
-                        text = stringResource(Res.string.settings_task_edit_revive_hint),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = stringResource(Res.string.settings_task_cron_presets),
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CronPreset(stringResource(Res.string.settings_task_cron_daily), "0 9 * * *") { cronText = it }
+                        CronPreset(stringResource(Res.string.settings_task_cron_hourly), "0 * * * *") { cronText = it }
+                        CronPreset(stringResource(Res.string.settings_task_cron_weekdays), "0 9 * * 1-5") { cronText = it }
+                    }
                 }
+
+                TaskTrigger.HEARTBEAT -> Unit
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        description.trim(),
-                        prompt.trim(),
-                        trigger,
-                        when (trigger) {
-                            TaskTrigger.TIME -> parsedTime ?: 0L
 
-                            // An edited cron must keep a future next run: leaving 0 would make
-                            // the scheduler fire it on the next poll.
-                            TaskTrigger.CRON -> if (existing != null && existing.cron == cronText.trim()) {
-                                existing.scheduledAtEpochMs
-                            } else {
-                                nextCronRunEpochMs(cronText.trim(), Clock.System.now().toEpochMilliseconds())
-                            }
-
-                            TaskTrigger.HEARTBEAT -> existing?.scheduledAtEpochMs ?: 0L
-                        },
-                        if (trigger == TaskTrigger.CRON) cronText.trim() else null,
-                    )
-                },
-                enabled = canSave,
-                modifier = Modifier.handCursor(),
-            ) {
+            // A finished task is editable, but the save only matters if the new time is in
+            // the future — say so instead of letting the owner wonder why nothing fires.
+            if (existing?.status == TaskStatus.COMPLETED && trigger != TaskTrigger.HEARTBEAT) {
                 Text(
-                    stringResource(if (isEdit) Res.string.settings_task_save else Res.string.settings_task_create_action),
+                    text = stringResource(Res.string.settings_task_edit_revive_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
-                Text(stringResource(Res.string.settings_task_cancel_action))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).handCursor(),
+                ) {
+                    Text(stringResource(Res.string.settings_task_cancel_action))
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            description.trim(),
+                            prompt.trim(),
+                            trigger,
+                            when (trigger) {
+                                TaskTrigger.TIME -> scheduledAtEpochMs
+
+                                // An edited cron must keep a future next run: leaving 0 would
+                                // make the scheduler fire it on the next poll.
+                                TaskTrigger.CRON -> if (existing != null && existing.cron == cronText.trim()) {
+                                    existing.scheduledAtEpochMs
+                                } else {
+                                    nextCronRunEpochMs(cronText.trim(), Clock.System.now().toEpochMilliseconds())
+                                }
+
+                                TaskTrigger.HEARTBEAT -> existing?.scheduledAtEpochMs ?: 0L
+                            },
+                            if (trigger == TaskTrigger.CRON) cronText.trim() else null,
+                        )
+                    },
+                    enabled = canSave,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).handCursor(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (isEdit) Res.string.settings_task_save else Res.string.settings_task_create_action,
+                        ),
+                    )
+                }
             }
-        },
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (showDatePicker) {
+        TaskDatePickerDialog(
+            initialEpochMs = scheduledAtEpochMs,
+            hour = taskHourOf(scheduledAtEpochMs),
+            minute = taskMinuteOf(scheduledAtEpochMs),
+            onDismiss = { showDatePicker = false },
+            onConfirm = { picked ->
+                scheduledAtEpochMs = picked
+                showDatePicker = false
+            },
+        )
+    }
+    if (showTimePicker) {
+        TaskTimePickerDialog(
+            initialHour = taskHourOf(scheduledAtEpochMs),
+            initialMinute = taskMinuteOf(scheduledAtEpochMs),
+            onDismiss = { showTimePicker = false },
+            onConfirm = { hour, minute ->
+                // The day stays what it was; only the clock moves.
+                scheduledAtEpochMs = combineTaskDateAndTime(taskPickerDateMillis(scheduledAtEpochMs), hour, minute)
+                showTimePicker = false
+            },
+        )
+    }
+}
+
+/**
+ * Three icon cells instead of three text chips. The caption under them names the selected type
+ * and says what it does: an icon alone is not a label, and the previous chips spent a whole row
+ * on three words that wrapped on a narrow screen.
+ */
+@Composable
+private fun TaskTypeSelector(selected: TaskTrigger, onSelect: (TaskTrigger) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TaskTypeOption(
+            selected = selected == TaskTrigger.TIME,
+            icon = Icons.Default.Event,
+            label = stringResource(Res.string.settings_task_type_one_off),
+            onClick = { onSelect(TaskTrigger.TIME) },
+            modifier = Modifier.weight(1f),
+        )
+        TaskTypeOption(
+            selected = selected == TaskTrigger.CRON,
+            icon = Icons.Default.Repeat,
+            label = stringResource(Res.string.settings_task_type_recurring),
+            onClick = { onSelect(TaskTrigger.CRON) },
+            modifier = Modifier.weight(1f),
+        )
+        TaskTypeOption(
+            selected = selected == TaskTrigger.HEARTBEAT,
+            icon = Icons.Default.MonitorHeart,
+            label = stringResource(Res.string.settings_task_type_heartbeat),
+            onClick = { onSelect(TaskTrigger.HEARTBEAT) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+    val selectedLabel = selected.label()
+    val selectedHint = selected.hint()
+    Text(
+        text = stringResource(Res.string.settings_task_type_caption, selectedLabel, selectedHint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun TaskTypeOption(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(56.dp).handCursor(),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                // The caption below names the type; the icon still needs a name of its own for
+                // a screen reader, which reads the cells one by one.
+                contentDescription = label,
+                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+/** The fixed type of an existing task: same icon, same caption, not tappable. */
+@Composable
+private fun TaskTypeSummary(trigger: TaskTrigger) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .potsAdaptiveCardSurface(RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = trigger.icon(),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(
+                text = trigger.label(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = trigger.hint(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Date and time as two tappable cells. They look like fields because that is what they replace,
+ * but a tap opens a picker — the owner no longer types `2026-11-29 09:00` on a phone keyboard.
+ */
+@Composable
+private fun ScheduleCells(
+    scheduledAtEpochMs: Long,
+    onPickDate: () -> Unit,
+    onPickTime: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ScheduleCell(
+            icon = Icons.Default.CalendarMonth,
+            label = stringResource(Res.string.settings_task_field_date),
+            value = formatTaskDateShort(scheduledAtEpochMs),
+            onClick = onPickDate,
+            modifier = Modifier.weight(1.4f),
+        )
+        ScheduleCell(
+            icon = Icons.Default.Schedule,
+            label = stringResource(Res.string.settings_task_field_time),
+            value = formatTaskTimeShort(scheduledAtEpochMs),
+            onClick = onPickTime,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ScheduleCell(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp).handCursor(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CronPreset(label: String, cron: String, onPick: (String) -> Unit) {
+    FilterChip(
+        selected = false,
+        onClick = { onPick(cron) },
+        label = { Text(label) },
+        modifier = Modifier.handCursor(),
     )
 }
 
 @Composable
 private fun TaskDetailRow(label: String, value: String) {
-    // The label column is sized in dp for a fixed amount of text, so it has to track the font
-    // scale; the value needs a weight or it overflows the row.
-    val fontScale = LocalDensity.current.fontScale
+    // Weights, not a fixed 140 dp label column: the column has to hold «Следующий запуск» at any
+    // font scale, and a dp width sized for one font size clips the label at another.
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(140.dp * fontScale),
+            modifier = Modifier.weight(0.42f),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(0.58f),
         )
     }
 }
@@ -824,4 +1092,31 @@ private fun EmptyLogText(text: String) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+private fun ScheduledTaskType.label(): String = when (this) {
+    ScheduledTaskType.ONE_OFF -> stringResource(Res.string.settings_task_type_one_off)
+    ScheduledTaskType.RECURRING -> stringResource(Res.string.settings_task_type_recurring)
+    ScheduledTaskType.EVERY_HEARTBEAT -> stringResource(Res.string.settings_task_type_heartbeat)
+}
+
+@Composable
+private fun TaskTrigger.label(): String = when (this) {
+    TaskTrigger.TIME -> stringResource(Res.string.settings_task_type_one_off)
+    TaskTrigger.CRON -> stringResource(Res.string.settings_task_type_recurring)
+    TaskTrigger.HEARTBEAT -> stringResource(Res.string.settings_task_type_heartbeat)
+}
+
+@Composable
+private fun TaskTrigger.hint(): String = when (this) {
+    TaskTrigger.TIME -> stringResource(Res.string.settings_task_type_hint_one_off)
+    TaskTrigger.CRON -> stringResource(Res.string.settings_task_type_hint_recurring)
+    TaskTrigger.HEARTBEAT -> stringResource(Res.string.settings_task_type_hint_heartbeat)
+}
+
+private fun TaskTrigger.icon(): ImageVector = when (this) {
+    TaskTrigger.TIME -> Icons.Default.Event
+    TaskTrigger.CRON -> Icons.Default.Repeat
+    TaskTrigger.HEARTBEAT -> Icons.Default.MonitorHeart
 }
