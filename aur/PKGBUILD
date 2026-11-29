@@ -2,7 +2,7 @@
 # https://github.com/pusi-os/pots
 
 pkgname=pots-bin
-pkgver=3.21.5
+pkgver=3.21.7
 pkgrel=1
 pkgdesc='Pots — AI assistant by Pusi with persistent memory and local models'
 arch=('x86_64')
@@ -16,8 +16,8 @@ options=('!strip')
 # Артефакты публикуются на pots.guru: GitHub Releases больше не используется
 # (аккаунт проекта недоступен). Имена файлов и версия те же, что в манифесте
 # https://pots.guru/apps/manifest.json
-source=("Pots-${pkgver}-linux-x86_64.tar.gz::https://pots.guru/apps/downloads/Pots-${pkgver}-linux-x86_64.tar.gz")
-sha256sums=('d76680ca8864a8cc09b3a93e288212860b03f22367cf45760ae9faec9c7ed5a3')
+source=("Pots-3.21.7-linux-x86_64.tar.gz::https://pots.guru/apps/downloads/Pots-3.21.7-linux-x86_64.tar.gz")
+sha256sums=('2d83b76659e847198d799e9d63836cb5aeb9eadf7fbed4789575eb182b6e5c8f')
 
 package() {
     # Install application files
