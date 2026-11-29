@@ -32,9 +32,11 @@ import pots.composeapp.generated.resources.ic_send
  *
  * Actions are icon-only with a `contentDescription`, 48 dp targets, vector
  * icons. In [RecordingPhase.Finalising] they are disabled — the engine is
- * already producing the result and a second command would race it. «Отправить
- * сейчас» is also disabled while [canSend] is false: an enabled button that
- * silently does nothing is worse than a visibly disabled one.
+ * already producing the result and a second command would race it. In
+ * [RecordingPhase.Sending] there are none at all: the phrase is already decided
+ * and every action is dead, while three 48 dp targets next to the caption cut it
+ * to «Сейчас отправлю — тап по» on a 360 dp phone. The «облачко» hides them in
+ * the same phase for the same reason.
  */
 @Composable
 internal fun HandsFreeRecordingBar(
@@ -57,6 +59,7 @@ internal fun HandsFreeRecordingBar(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
+        if (phase == RecordingPhase.Sending) return@RecordingPlate
         if (phase == RecordingPhase.Error) {
             RecordingAction(
                 icon = Res.drawable.ic_refresh,

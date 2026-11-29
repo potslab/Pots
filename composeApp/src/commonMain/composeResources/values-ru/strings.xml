@@ -19,7 +19,7 @@
     <string name="handsfree_state_listening">Слушаю…</string>
     <string name="handsfree_state_speech">Записываю…</string>
     <string name="handsfree_state_finalising">Распознаю…</string>
-    <string name="handsfree_state_sending">Сейчас отправлю — тап по полю отменит</string>
+    <string name="handsfree_state_sending">Отправлю — тап отменит</string>
     <string name="handsfree_state_error">Ошибка записи</string>
     <string name="handsfree_error_no_speech">Ничего не расслышал</string>
     <string name="handsfree_error_mic">Нет доступа к микрофону</string>

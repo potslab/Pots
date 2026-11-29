@@ -8,6 +8,8 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -629,16 +631,30 @@ class HandsFreeControllerTest {
         controller.start()
         runCurrent()
 
-        stt.lastListener?.onResult("как дела и молока")
-
-        // The composer as ChatScreen keeps it: the loop's transcript lands in the
-        // field, and the field is what the user is about to tap. Modelled here by
-        // the same function the composer uses, so the assertion below is about
-        // what the field shows, not about a field the test made up.
+        // The composer as ChatModeScreen keeps it: every transcript the loop
+        // publishes is dictated into the field by the same function the screen
+        // uses. The phrase a tap takes over is therefore the one the loop put
+        // there, not one the test wrote into a variable of its own.
         var field = ""
-        val written = applyDictation(field, "", controller.transcript.value)
-        field = written.text
-        controller.dictationDraft = written.draft
+        var tail = ""
+        backgroundScope.launch {
+            controller.transcript.collect { spoken ->
+                if (spoken.isEmpty()) return@collect
+                val update = applyDictation(field, tail, spoken)
+                field = update.text
+                tail = update.tail
+                controller.dictationDraft = update.draft
+            }
+        }
+        runCurrent()
+
+        stt.lastListener?.onResult("как дела и молока")
+        runCurrent()
+        assertEquals(
+            "как дела и молока",
+            field,
+            "while the window runs the phrase is in the composer — that is what a tap takes over",
+        )
 
         advanceTimeBy(500)
         controller.cancelPendingSubmit()
@@ -648,6 +664,7 @@ class HandsFreeControllerTest {
         runCurrent()
 
         assertTrue(submitted.isEmpty(), "a tap inside the window sends nothing")
+        assertEquals("", controller.transcript.value, "the loop drops its own copy: the phrase is the composer's now")
         assertEquals("как дела и молока", field, "the phrase stays in the field as an ordinary draft")
         assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop goes back to listening")
         assertEquals(2, stt.startCalls, "the taken-over session is replaced by a listening one")
@@ -676,7 +693,7 @@ class HandsFreeControllerTest {
     }
 
     @Test
-    fun stopCancelsTheOpenWindow() = runTest(testDispatcher) {
+    fun leavingTheScreenStopsTheLoopAndDropsTheOpenWindow() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
@@ -684,11 +701,18 @@ class HandsFreeControllerTest {
         runCurrent()
         stt.lastListener?.onResult("не отправляй")
 
+        // What ChatModeScreen's onDispose does when the user leaves for the
+        // interactive mode, Pots Build or a mini-app: the loop ends with the
+        // screen. Reopening a session here — the tap path — left the microphone
+        // listening to a screen that no longer exists, and the phrase it heard
+        // there went to the chat.
         controller.stop()
+        runCurrent()
         advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 2)
         runCurrent()
 
         assertTrue(submitted.isEmpty(), "a window cancelled by the stop must not fire afterwards")
+        assertEquals(1, stt.startCalls, "no recognition session is opened after the screen is gone")
         assertEquals(HandsFreeStatus.Idle, controller.status.value)
     }
 

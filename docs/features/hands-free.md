@@ -50,7 +50,7 @@ The loop is a small state machine with six states:
 
 The cycle is: listen → send → wait → speak → listen. The transition back to *Listening* happens when the speech has finished, so the microphone is open again the moment the agent stops talking. Long replies are split into platform-sized chunks (under 3,000 characters) and spoken in order; this avoids the Android TTS input limit that previously cut long answers short and dropped the loop back to listening mid-reply.
 
-**The two-second window.** The final transcript is not sent the moment the engine hands it over: the loop holds it for `SUBMIT_WINDOW_MS` (2 s), and the strip says «Сейчас отправлю — тап по полю отменит» with the phrase already in the composer. A tap on the composer inside that window takes the phrase over: nothing is sent for it, the text stays in the field as an ordinary draft to edit and send by hand, and the loop goes back to listening. A second final result replaces the window instead of queueing a second send; stop, switching the mode off, «Отменить и начать заново» and leaving the screen cancel it. The delay exists because a misheard phrase used to be a request before the user could read it.
+**The two-second window.** The final transcript is not sent the moment the engine hands it over: the loop holds it for `SUBMIT_WINDOW_MS` (2 s), and the strip says «Отправлю — тап отменит» with the phrase already in the composer. A tap on the composer inside that window takes the phrase over: nothing is sent for it, the text stays in the field as an ordinary draft to edit and send by hand, and the loop goes back to listening. A second final result replaces the window instead of queueing a second send; stop, switching the mode off, «Отменить и начать заново» and leaving the screen cancel it. The delay exists because a misheard phrase used to be a request before the user could read it.
 
 ### The recording indicator
 
@@ -73,7 +73,7 @@ A strip sits directly above the composer (in `ChatModeScreen`, above `QuestionIn
 | Listening | «Слушаю…» | flat, `waveIdle` | runs | restart · stop-and-keep · send |
 | Speech detected | «Записываю…» | live, `wave` | runs | restart · stop-and-keep · send |
 | Finalising | «Распознаю…» | flat, `waveIdle` | frozen | — (buttons disabled) |
-| Sending | «Сейчас отправлю — тап по полю отменит» | hidden | frozen | — |
+| Sending | «Отправлю — тап отменит» | hidden | frozen | — (none) |
 | Error | «Ошибка записи» + reason | hidden | frozen | retry · stop-and-keep · restart |
 
 The strip has no *idle* state of its own: when the session ends the strip leaves the composition and the composer returns to normal, with the recognised text already in it.
@@ -152,7 +152,7 @@ The same controller drives the capsule that opens on a double tap on Потси�
 - A recognition session that ends without a result («no match») is not an error: the loop announces `HandsFreeStatus.NoMatch` for two seconds and then reopens the microphone on its own. It is a status of its own rather than *Error* on purpose — the chat pauses the loop on *Error*, and a missed phrase must not pause anything; a tap on the button during the notice skips the wait instead of stopping the mode
 - A real failure (no recognition service, denied permission, a recognizer that stops answering) pauses the loop in the *Error* state; the recording indicator shows the reason and «Повторить», and the recognised text stays in the composer
 - Every recognition session carries an id, so a late callback from a session that was already replaced — because the user interrupted, or because a new session started — is ignored and cannot derail the loop
-- Leaving the chat screen cancels the recognition session and releases the recognizer; a phrase that is still waiting in the two-second window goes with it, so a request cannot fire from a screen the user has already left
+- Leaving the chat screen (the interactive mode, Pots Build, a mini-app) stops the loop with it: the recognition session is cancelled, the recognizer released, and a phrase still waiting in the two-second window goes with it, so neither a request nor the microphone can outlive the screen. The mode has to be switched on again when the chat comes back
 - On Android 10+, the system assist gesture (long-press Home or power) and the Quick Settings tile «Pots» start a fresh chat and turn this loop on. The role cannot be requested in code — Settings → General sends the user to default apps. There is no always-on «hey pots» wake word.
 
 ## UI strings
@@ -162,7 +162,7 @@ The same controller drives the capsule that opens on a double tap on Потси�
 | `handsfree_state_listening` | Слушаю… | Listening… |
 | `handsfree_state_speech` | Записываю… | Recording… |
 | `handsfree_state_finalising` | Распознаю… | Finishing… |
-| `handsfree_state_sending` | Сейчас отправлю — тап по полю отменит | Sending in a moment — tap the field to cancel |
+| `handsfree_state_sending` | Отправлю — тап отменит | Sending — tap to cancel |
 | `handsfree_state_error` | Ошибка записи | Recording error |
 | `handsfree_error_no_speech` | Ничего не расслышал | Didn't catch that |
 | `handsfree_error_mic` | Нет доступа к микрофону | No microphone access |

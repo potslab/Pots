@@ -950,10 +950,13 @@ private fun ChatModeScreen(
     val handsFreeRecording by handsFree.recording.collectAsStateWithLifecycle()
     val handsFreeTranscript by handsFree.transcript.collectAsStateWithLifecycle()
 
-    // A phrase waiting to be sent must not fire a request from a screen the user
-    // has already left.
+    // The loop belongs to this screen: leaving it for the interactive mode, Pots
+    // Build or a mini-app ends the session, so neither a phrase waiting in the
+    // two-second window nor the microphone itself outlives the screen. Cancelling
+    // only the window is not enough — that path reopens a session, and the
+    // microphone then listens to a screen that is gone.
     DisposableEffect(handsFree) {
-        onDispose { handsFree.cancelPendingSubmit() }
+        onDispose { handsFree.stop() }
     }
 
     // The part of the composer that the running dictation wrote. The next
