@@ -277,6 +277,9 @@ class AppSettings(internal val settings: Settings) {
             name = cleanName,
             enabledMcpServerIds = source.enabledMcpServerIds ?: readLegacyEnabledMcpIds(),
         )
+        // A cloned profile is a copy of its source, key included: a Hermes profile without its
+        // secret is a profile that answers 401 on the first message.
+        getAgentBackendSecret(source.id).takeIf { it.isNotBlank() }?.let { setAgentBackendSecret(id, it) }
         saveAgentProfiles(_agentProfilesFlow.value + profile)
         return profile
     }
@@ -312,6 +315,33 @@ class AppSettings(internal val settings: Settings) {
         }
         saveAgentProfiles(remaining)
         deleteAgentProfileFiles(id)
+        settings.remove("backend_secret_$id")
+        return true
+    }
+
+    /**
+     * Backend key/password of [profileId]. It is stored here, not in [AgentProfile], so that no
+     * `profile.json`, `profile.md` or settings export can carry it — the UI only learns whether one
+     * is set, never the value.
+     */
+    fun getAgentBackendSecret(profileId: String): String = settings.getString("backend_secret_$profileId", "")
+
+    /** Blank clears the stored secret instead of storing an empty one. */
+    fun setAgentBackendSecret(profileId: String, secret: String) {
+        if (secret.isBlank()) {
+            settings.remove("backend_secret_$profileId")
+        } else {
+            settings.putString("backend_secret_$profileId", secret)
+        }
+    }
+
+    /** Backend choice plus connection for one profile; the secret stays in [setAgentBackendSecret]. */
+    fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean {
+        val current = _agentProfilesFlow.value
+        if (current.none { it.id == id }) return false
+        // Switching engines must not look like a lost conversation: the profile keeps its
+        // hermesSessionId and the local chat history is stored elsewhere, untouched.
+        saveAgentProfiles(current.map { if (it.id == id) it.copy(backend = backend, connection = connection) else it })
         return true
     }
 

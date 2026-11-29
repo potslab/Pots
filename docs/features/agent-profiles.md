@@ -1,8 +1,8 @@
 # Agent Profiles (Потсы)
 
-**Last verified:** 2026-10-27
+**Last verified:** 2026-11-29
 
-A Потс is one named agent setup: its character/system prompt, enabled tools, installed-skill selection, MCP server selection, and complete Потсик look/behavior. Profiles are selectable from **Settings → Agent** or the person icon in the chat toolbar.
+A Потс is one named agent setup: its character/system prompt, enabled tools, installed-skill selection, MCP server selection, the engine that answers its chat, and complete Потсик look/behavior. Profiles are selectable from **Settings → Agent** or the person icon in the chat toolbar.
 
 ## Profile-owned settings
 
@@ -14,7 +14,20 @@ A Потс is one named agent setup: its character/system prompt, enabled tools,
 | Local-model tool selection | Built-in tool and MCP allowlist is independent per profile |
 | MCP selection | Server configurations/credentials remain shared; enabled server ids are per profile |
 | Skills | Installed globally, selected for each profile; an untouched selection means all installed skills |
+| Backend | Engine, address, authorization type, login and TLS choice are per profile; the key is stored separately (see below) |
 | Потсик | Visibility, costume, colors, shades, size, tempo, banter, dragging, placement mode and remembered position |
+
+## Backend
+
+A profile's **Backend** badge on its card opens a sheet with four engines: **Pots** (the native engine, default), **Hermes** (`api_server` over HTTP), **Pi** and **OpenCode**. Only Pots and Hermes have an adapter in 3.22.0; picking Pi or OpenCode is allowed and kept, but the sheet says plainly that Pots is used instead — there is no silent fallback. Pots shows no connection fields at all, so an untouched profile looks exactly as it did before 3.22.0.
+
+For a non-native engine the sheet asks for an `http(s)://host:port` address, Bearer or Basic authorization (Basic also needs a login), the key/password, and whether to verify the TLS certificate. A plaintext `http://` address outside loopback is accepted with a permanent warning, because that is the owner's deliberate risk on their own LAN.
+
+The key never lives in the profile. It is stored in the protected settings store under `backend_secret_<profileId>`, so it cannot reach `profile.json`, `profile.md`, a settings export or a log; the sheet never reads it back and shows only that one is stored. An empty field on save keeps the existing key. Cloning a profile copies the key; deleting the profile removes it.
+
+**Diagnostics** is a collapsed block with a "Check the connection" button (`GET /v1/capabilities`), the last result and the last few attempts. It saves the draft first and then asks the stored address, so the answer always describes the profile as it is. A 401 reads as a wrong key, not as an unreachable host.
+
+Existing profiles need no migration: the field's default is Pots, so a `profile.json` written before 3.22.0 decodes as the native engine and is written back with `backend` on the next save. Switching the backend keeps the profile id, its name and the local chat history — the history is stored per conversation, not per engine.
 
 ## Shared app settings
 
@@ -31,8 +44,11 @@ Switching profiles stops an in-flight turn, starts a fresh chat session, applies
 | File | Purpose |
 |---|---|
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/AgentProfile.kt` | Serializable profile model |
+| `composeApp/src/commonMain/kotlin/com/pusios/pots/data/AgentBackend.kt` | Backend enum, connection model, address validation and the plaintext warning rule |
+| `composeApp/src/commonMain/kotlin/com/pusios/pots/data/BackendProbe.kt` | `GET /v1/capabilities` check behind the Diagnostics button |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/AppSettings.kt` | Registry, active profile, migrations, profile-scoped data and JSON/Markdown snapshots |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/data/RemoteDataRepository.kt` | Applies profile activation, starts a fresh session and updates MCP connections |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/settings/AgentSettings.kt` | Create/select/rename profiles, choose skills and edit the profile character |
+| `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/settings/AgentBackendSheet.kt` | Backend sheet: engine choice, connection fields, sandbox suggestion, diagnostics |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/chat/composables/AgentProfilesToolbar.kt` | Animated chooser and Потсик handoff |
 | `composeApp/src/commonMain/kotlin/com/pusios/pots/ui/potsik/PotsikLook.kt` | Serializable Потсик look and behavior bundle |

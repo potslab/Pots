@@ -1,9 +1,11 @@
 package com.pusios.pots.testutil
 
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
 import com.pusios.pots.data.AppLanguage
+import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.EmailAccount
@@ -513,6 +515,18 @@ class FakeDataRepository : DataRepository {
             if (profile.id == id) profile.copy(enabledSkillIds = ids.toList(), skillSelectionConfigured = true) else profile
         }
     }
+    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean {
+        if (agentProfiles.value.none { it.id == id }) return false
+        agentProfiles.value = agentProfiles.value.map { profile ->
+            if (profile.id == id) profile.copy(backend = backend, connection = connection) else profile
+        }
+        return true
+    }
+    override fun getAgentBackendSecret(id: String): String = backendSecrets[id].orEmpty()
+    override fun setAgentBackendSecret(id: String, secret: String) {
+        if (secret.isBlank()) backendSecrets.remove(id) else backendSecrets[id] = secret
+    }
+    private val backendSecrets = mutableMapOf<String, String>()
 
     // Agent loop tuning
     private var agentTuning = AgentTuning.Default

@@ -19,4 +19,10 @@ data class AgentProfile(
     val enabledSkillIds: List<String> = emptyList(),
     val skillSelectionConfigured: Boolean = false,
     val potsikLook: PotsikLook = PotsikLook.Default,
+    /** Default = today's behaviour: a `profile.json` without this key reads as the native engine. */
+    val backend: AgentBackend = AgentBackend.POTS,
+    /** null for POTS and for a Hermes the app itself started in the sandbox; see BackendConnection. */
+    val connection: BackendConnection? = null,
+    /** Hermes session this profile continues (`POST /api/sessions`); an id, never a secret. */
+    val hermesSessionId: String? = null,
 )

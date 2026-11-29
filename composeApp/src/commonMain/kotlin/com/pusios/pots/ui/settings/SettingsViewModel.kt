@@ -8,8 +8,10 @@ import com.pusios.pots.Version
 import com.pusios.pots.assistant.currentAssistantAvailability
 import com.pusios.pots.assistant.openDefaultAppsSettings
 import com.pusios.pots.currentPlatform
+import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentTuning
 import com.pusios.pots.data.AppLanguage
+import com.pusios.pots.data.BackendProbe
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.ImportSection
 import com.pusios.pots.data.LocalToolSelection
@@ -93,6 +95,8 @@ class SettingsViewModel(
     private val backgroundDispatcher: CoroutineContext = getBackgroundDispatcher(),
     private val localNetworkPermissionController: PermissionController = PermissionController(AppPermission.LOCAL_NETWORK),
     private val balanceClient: ProviderBalanceClient = ProviderBalanceClient(),
+    /** Seam for the connection check; tests hand in a MockEngine-backed probe. */
+    private val backendProbe: BackendProbe = BackendProbe(),
 ) : ViewModel() {
 
     private var connectionCheckJobs: MutableMap<String, Job> = mutableMapOf()
@@ -116,6 +120,10 @@ class SettingsViewModel(
             tools = dataRepository.getToolDefinitions().toImmutableList(),
             soulText = dataRepository.getSoulText(),
             agentProfiles = dataRepository.getAgentProfiles().toImmutableList(),
+            agentProfilesWithBackendSecret = dataRepository.getAgentProfiles()
+                .filter { dataRepository.getAgentBackendSecret(it.id).isNotBlank() }
+                .map { it.id }
+                .toPersistentSet(),
             activeAgentProfileId = dataRepository.getActiveAgentProfile().id,
             activeProfileSkillIds = dataRepository.getActiveAgentProfile().enabledSkillIds.toPersistentSet(),
             activeProfileSkillSelectionConfigured = dataRepository.getActiveAgentProfile().skillSelectionConfigured,
@@ -211,6 +219,8 @@ class SettingsViewModel(
         onActivateAgentProfile = ::onActivateAgentProfile,
         onSetActiveProfileSkills = ::onSetActiveProfileSkills,
         onSetAgentProfileSkills = ::onSetAgentProfileSkills,
+        onSaveAgentBackend = ::onSaveAgentBackend,
+        onCheckAgentBackend = ::onCheckAgentBackend,
         onSaveSoul = ::onSaveSoul,
         onChangeAgentTuning = ::onChangeAgentTuning,
         onToggleDynamicUi = ::onToggleDynamicUi,
@@ -757,12 +767,55 @@ class SettingsViewModel(
         refreshAgentProfileState()
     }
 
+    private fun onSaveAgentBackend(draft: AgentBackendDraft) {
+        if (draft.validationError != null) return
+        if (!dataRepository.setAgentProfileBackend(draft.profileId, draft.backend, draft.connection)) return
+        // An empty field means "keep the stored key": the screen never reads the secret back, so it
+        // has no value to send and must not wipe one.
+        if (draft.secret.isNotBlank()) dataRepository.setAgentBackendSecret(draft.profileId, draft.secret)
+        refreshAgentProfileState()
+    }
+
+    /**
+     * Checks the backend the profile now stores, not the draft: the sheet saves first. A result is
+     * a fact about this session only, and the log keeps the last few attempts so a repeated 401 is
+     * visible as a pattern instead of a single unexplained line.
+     */
+    private fun onCheckAgentBackend(profileId: String) {
+        val profile = dataRepository.getAgentProfiles().firstOrNull { it.id == profileId } ?: return
+        if (profile.backend == AgentBackend.POTS) return
+        val connection = profile.connection ?: return
+        if (_state.value.agentBackendProbes[profileId]?.inFlight == true) return
+        updateBackendProbe(profileId) { it.copy(inFlight = true) }
+        viewModelScope.launch(backgroundDispatcher) {
+            val result = backendProbe.probe(connection, dataRepository.getAgentBackendSecret(profileId))
+            updateBackendProbe(profileId) { probe ->
+                probe.copy(
+                    inFlight = false,
+                    result = result,
+                    attempts = (probe.attempts + result).takeLast(BACKEND_PROBE_LOG_LIMIT).toImmutableList(),
+                )
+            }
+        }
+    }
+
+    private fun updateBackendProbe(profileId: String, transform: (AgentBackendProbeUiState) -> AgentBackendProbeUiState) {
+        _state.update { state ->
+            val current = state.agentBackendProbes[profileId] ?: AgentBackendProbeUiState()
+            state.copy(agentBackendProbes = (state.agentBackendProbes + (profileId to transform(current))).toImmutableMap())
+        }
+    }
+
     private fun refreshAgentProfileState() {
         val active = dataRepository.getActiveAgentProfile()
         val servers = dataRepository.getMcpServers()
         _state.update {
             it.copy(
                 agentProfiles = dataRepository.getAgentProfiles().toImmutableList(),
+                agentProfilesWithBackendSecret = dataRepository.getAgentProfiles()
+                    .filter { dataRepository.getAgentBackendSecret(it.id).isNotBlank() }
+                    .map { it.id }
+                    .toPersistentSet(),
                 activeAgentProfileId = active.id,
                 activeProfileSkillIds = active.enabledSkillIds.toPersistentSet(),
                 activeProfileSkillSelectionConfigured = active.skillSelectionConfigured,
@@ -1688,5 +1741,10 @@ class SettingsViewModel(
                 updateConnectionStatus(instanceId, status)
             }
         }
+    }
+
+    private companion object {
+        /** The diagnostics block shows the last few attempts, not an unbounded log. */
+        const val BACKEND_PROBE_LOG_LIMIT = 5
     }
 }

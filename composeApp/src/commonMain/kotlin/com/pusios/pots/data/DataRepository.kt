@@ -136,6 +136,11 @@ interface DataRepository {
     fun setActiveProfileSkillIds(ids: Set<String>)
     fun setAgentProfileSkillIds(id: String, ids: Set<String>)
 
+    /** Backend choice + connection are profile data; the key never is — see [getAgentBackendSecret]. */
+    fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean
+    fun getAgentBackendSecret(id: String): String
+    fun setAgentBackendSecret(id: String, secret: String)
+
     // Skills (stored in the Linux sandbox at ~/skills/<id>/; Android-only)
     fun getInstalledSkills(): List<SkillManifest>
     suspend fun uninstallSkill(id: String)

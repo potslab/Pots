@@ -2067,6 +2067,15 @@ class RemoteDataRepository(
         appSettings.setAgentProfileSkillIds(id, ids)
     }
 
+    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean =
+        appSettings.setAgentProfileBackend(id, backend, connection)
+
+    override fun getAgentBackendSecret(id: String): String = appSettings.getAgentBackendSecret(id)
+
+    override fun setAgentBackendSecret(id: String, secret: String) {
+        appSettings.setAgentBackendSecret(id, secret)
+    }
+
     // Skills
     override fun getInstalledSkills(): List<SkillManifest> = skillManager.getInstalled()
 
