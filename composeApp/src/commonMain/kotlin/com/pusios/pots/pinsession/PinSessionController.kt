@@ -95,6 +95,7 @@ class PinSessionController(
                 _state.value = current.copy(
                     phase = when (recorded.phase) {
                         PinRecorderPhase.Listening -> PinRunPhase.Listening
+
                         // A stop closes the microphone through the same call as a
                         // pause and waits for the engine's tail; that wait is the
                         // beginning of the analysis, not a session the user can
@@ -103,6 +104,7 @@ class PinSessionController(
                             if (recorder.isFinishing) PinRunPhase.Analysing else PinRunPhase.Paused
 
                         PinRecorderPhase.Finished -> PinRunPhase.Analysing
+
                         // The recorder going idle is either a cancel or the end of an
                         // analysis; the analysis keeps its own phase until it lands.
                         PinRecorderPhase.Idle, PinRecorderPhase.Unavailable ->
@@ -254,5 +256,4 @@ class PinSessionController(
  * card, and nothing else. The summary, the items and the decisions live in the
  * store — a message is capped and the card must outlive it.
  */
-fun pinSessionBlock(sessionId: String): String =
-    "```pin-session\n{\"sessionId\":\"$sessionId\"}\n```"
+fun pinSessionBlock(sessionId: String): String = "```pin-session\n{\"sessionId\":\"$sessionId\"}\n```"

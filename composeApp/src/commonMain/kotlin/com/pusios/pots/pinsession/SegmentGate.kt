@@ -194,11 +194,9 @@ class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
             "это",
         )
 
-        fun normalizeWord(word: String): String =
-            NON_WORD.replace(word.lowercase(), "").trim()
+        fun normalizeWord(word: String): String = NON_WORD.replace(word.lowercase(), "").trim()
 
-        fun normalizeForCompare(text: String): String =
-            NON_WORD.replace(text.lowercase(), " ").trim().replace(WHITESPACE, " ")
+        fun normalizeForCompare(text: String): String = NON_WORD.replace(text.lowercase(), " ").trim().replace(WHITESPACE, " ")
 
         /** «ну ну ну ну ну» is a stutter, not five words. */
         fun collapseRepeats(text: String, maxRepeat: Int): String {

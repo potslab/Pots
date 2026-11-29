@@ -530,8 +530,7 @@ private val ASSIST_NOTE_PHASES = setOf(
  * recording is a parameter and not a field of [PotsikCloudState]: it carries a
  * `TimeMark`, and a data class holding one compares badly.
  */
-fun potsikCloudShowsVoiceBubble(state: PotsikCloudState, hasRecording: Boolean): Boolean =
-    hasRecording && (state.phase == PotsikCloudPhase.Listening || state.phase == PotsikCloudPhase.Error)
+fun potsikCloudShowsVoiceBubble(state: PotsikCloudState, hasRecording: Boolean): Boolean = hasRecording && (state.phase == PotsikCloudPhase.Listening || state.phase == PotsikCloudPhase.Error)
 
 private fun baseCloudSize(
     state: PotsikCloudState,

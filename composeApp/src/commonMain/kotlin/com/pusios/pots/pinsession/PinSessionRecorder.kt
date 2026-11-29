@@ -331,9 +331,11 @@ class PinSessionRecorder(
                     // The profile has no silence end, so a result while still
                     // listening is the engine's own cap: the session is over.
                     PinRecorderPhase.Listening -> finish(autoStopped = true)
+
                     // A result while paused is the finalisation of a stop — and only
                     // of a stop: a pause is confirmed here too, and must stay paused.
                     PinRecorderPhase.Paused -> if (finishing) finish(_state.value.autoStopped)
+
                     else -> Unit
                 }
             }

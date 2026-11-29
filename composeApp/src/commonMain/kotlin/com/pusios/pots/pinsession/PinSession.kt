@@ -110,10 +110,9 @@ data class PinSessionResult(
     val isEmpty: Boolean get() = events.isEmpty() && tasks.isEmpty() && notes.isEmpty()
 
     /** Every item of the result as one list, in the order the card shows them. */
-    fun refs(): List<PinItemRef> =
-        events.indices.map { PinItemRef(PinItemKind.Event, it) } +
-            tasks.indices.map { PinItemRef(PinItemKind.Task, it) } +
-            notes.indices.map { PinItemRef(PinItemKind.Note, it) }
+    fun refs(): List<PinItemRef> = events.indices.map { PinItemRef(PinItemKind.Event, it) } +
+        tasks.indices.map { PinItemRef(PinItemKind.Task, it) } +
+        notes.indices.map { PinItemRef(PinItemKind.Note, it) }
 }
 
 /** The schema id the analyzer asks for and the validator insists on. */

@@ -108,7 +108,8 @@ A tap is the only way an item reaches the app:
   than given an invented time;
 - a note goes into the Obsidian vault the user pointed at in Settings → Tools →
   Obsidian. Without a vault there is nowhere to put it and the card says so; Pots
-  keeps no notes folder of its own.
+  keeps no notes folder of its own. A note has no date, so «Изменить» edits only
+  its title.
 
 «Добавить всё» walks the pending items in order and stops at the first refusal —
 a missing calendar permission otherwise produces one error per event. A refused
@@ -147,6 +148,12 @@ second tap creates nothing. «Пропустить» creates nothing and is reme
   with AES-256-GCM. The key is 32 random bytes generated once per install and kept
   in the platform's secure settings (encrypted preferences on Android), never in
   the repository, a log line or a backup of the sessions.
+- **The `pin` directory is excluded from Auto Backup and device transfer.** The
+  transcripts sit in the app's external files directory, which the vault's
+  internal-files rule does not cover, so `backup_rules.xml` and both blocks of
+  `data_extraction_rules.xml` exclude `external:pin/` explicitly: a ciphertext
+  restored onto another device has no key, would be skipped by every read, and
+  the 30-day retention could never delete it.
 - **No audio is stored.** The analysis needs the text, not the sound: Opus would
   cost about 7 MB per hour and raw PCM about 115 MB, and neither is worth keeping
   for a result that fits in a few kilobytes.
@@ -183,7 +190,7 @@ second tap creates nothing. «Пропустить» creates nothing and is reme
 | `pin_session_events`, `pin_session_tasks`, `pin_session_notes` | the card's groups |
 | `pin_session_add`, `pin_session_edit`, `pin_session_skip`, `pin_session_add_all` | the card's actions |
 | `pin_session_added`, `pin_session_skipped`, `pin_session_added_count` | what a tap did |
-| `pin_session_transcript`, `pin_session_delete`, `pin_session_deleted` | the transcript and the way out |
+| `pin_session_transcript`, `pin_session_delete` | the transcript and the way out |
 | `pin_session_failed`, `pin_session_empty`, `pin_session_partial` | what the analysis managed |
 | `pin_session_missing` | the card's refusal when the session is gone |
 | `pin_session_edit_title`, `pin_session_edit_when`, `pin_session_save`, `pin_session_cancel` | the edit row |

@@ -12,6 +12,7 @@ import android.content.Context
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.TaskStore
 import com.pusios.pots.network.tools.Tool
+import com.pusios.pots.permissionQualifier
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.CalendarRepository
 import com.pusios.pots.tools.CalendarResult
@@ -24,8 +25,15 @@ import kotlin.time.Instant
 actual fun createPinCreationSink(): PinCreationSink {
     val context: Context = KoinJavaComponent.get(Context::class.java)
     val settings: AppSettings = KoinJavaComponent.get(AppSettings::class.java)
+    // The same controller instance the permission launcher is subscribed to: a
+    // fresh PermissionController would raise `permissionRequested` into the void
+    // and the system dialog would never appear.
+    val calendarPermission: PermissionController = KoinJavaComponent.get(
+        PermissionController::class.java,
+        permissionQualifier(AppPermission.CALENDAR),
+    )
     return AndroidPinCreationSink(
-        calendar = CalendarRepository(context, PermissionController(AppPermission.CALENDAR)),
+        calendar = CalendarRepository(context, calendarPermission),
         tasks = KoinJavaComponent.get(TaskStore::class.java),
         notes = ObsidianWriteNoteTool.create(context, settings),
     )
@@ -38,12 +46,10 @@ private class AndroidPinCreationSink(
 ) : PinCreationSink {
 
     override suspend fun createEvent(event: PinEvent): String? {
-        // The permission is asked for by [CalendarRepository] itself, which is why
-        // the refusal below only covers a user who said no: the overlay cannot
-        // raise the system dialog, the repository's request can.
-        if (!calendar.hasCalendarPermission()) {
-            return "нет доступа к календарю — разрешите его в настройках приложения"
-        }
+        // [CalendarRepository.createEvent] asks for the permission itself, through
+        // the Koin controller the launcher listens to, so the dialog appears here
+        // just as it does for the agent's `create_calendar_event` tool. A refusal
+        // comes back as [CalendarResult.Error] and is translated below.
         return when (
             val result = calendar.createEvent(
                 title = event.title,
@@ -56,7 +62,7 @@ private class AndroidPinCreationSink(
             )
         ) {
             is CalendarResult.Success -> null
-            is CalendarResult.Error -> result.message
+            is CalendarResult.Error -> calendarErrorText(result.message)
         }
     }
 
@@ -91,6 +97,17 @@ private class AndroidPinCreationSink(
             error
         }
     }
+}
+
+/** [CalendarRepository] speaks English to the agent; the card speaks to the user. */
+private fun calendarErrorText(message: String): String = when {
+    message.startsWith("Calendar permission denied") ->
+        "нет доступа к календарю — разрешите его в настройках приложения"
+
+    message.startsWith("No writable calendar found") ->
+        "на устройстве нет календаря, куда можно записать событие"
+
+    else -> "календарь не принял событие: $message"
 }
 
 /** What the agent is asked to do when the reminder fires: the item, nothing invented. */

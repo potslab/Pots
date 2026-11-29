@@ -49,12 +49,13 @@ import com.pusios.pots.pinsession.PinItemDecision
 import com.pusios.pots.pinsession.PinItemKind
 import com.pusios.pots.pinsession.PinItemRef
 import com.pusios.pots.pinsession.PinSession
-import com.pusios.pots.pinsession.PinSessionCards
 import com.pusios.pots.pinsession.PinSessionCardData
+import com.pusios.pots.pinsession.PinSessionCards
 import com.pusios.pots.pinsession.PinSessionFormat
 import com.pusios.pots.pinsession.PinSessionState
 import com.pusios.pots.pinsession.PinTask
 import com.pusios.pots.ui.potsAdaptiveCardBorder
+import org.jetbrains.compose.resources.stringResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.pin_session_add
 import pots.composeapp.generated.resources.pin_session_add_all
@@ -63,7 +64,6 @@ import pots.composeapp.generated.resources.pin_session_added_count
 import pots.composeapp.generated.resources.pin_session_analysing
 import pots.composeapp.generated.resources.pin_session_cancel
 import pots.composeapp.generated.resources.pin_session_delete
-import pots.composeapp.generated.resources.pin_session_deleted
 import pots.composeapp.generated.resources.pin_session_due
 import pots.composeapp.generated.resources.pin_session_edit
 import pots.composeapp.generated.resources.pin_session_edit_title
@@ -87,7 +87,6 @@ import pots.composeapp.generated.resources.pin_session_tasks
 import pots.composeapp.generated.resources.pin_session_title
 import pots.composeapp.generated.resources.pin_session_transcript
 import pots.composeapp.generated.resources.pin_session_transcript_hide
-import org.jetbrains.compose.resources.stringResource
 
 /**
  * The card of one session, drawn where its message sits in the chat.
@@ -319,18 +318,16 @@ private fun PinItemRow(
                     enabled = !busy,
                     onClick = { PinSessionCards.add(sessionId, ref.id) },
                 )
-                if (ref.kind != PinItemKind.Note) {
-                    PinAction(
-                        icon = Icons.Filled.Edit,
-                        label = stringResource(Res.string.pin_session_edit),
-                        enabled = !busy,
-                        onClick = {
-                            draftTitle = title
-                            draftWhen = ""
-                            editing = !editing
-                        },
-                    )
-                }
+                PinAction(
+                    icon = Icons.Filled.Edit,
+                    label = stringResource(Res.string.pin_session_edit),
+                    enabled = !busy,
+                    onClick = {
+                        draftTitle = title
+                        draftWhen = ""
+                        editing = !editing
+                    },
+                )
                 PinAction(
                     icon = Icons.Filled.Close,
                     label = stringResource(Res.string.pin_session_skip),

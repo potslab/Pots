@@ -98,11 +98,9 @@ class PinSessionStore(
     }
 
     /** Appends one fragment and saves at once — this is the kill-recovery write. */
-    fun append(session: PinSession, segment: PinSegment): PinSession? =
-        update(session.id) { it.copy(segments = it.segments + segment) }
+    fun append(session: PinSession, segment: PinSegment): PinSession? = update(session.id) { it.copy(segments = it.segments + segment) }
 
-    fun decide(id: String, itemId: String, decision: PinItemDecision): PinSession? =
-        update(id) { it.copy(decisions = it.decisions + (itemId to decision)) }
+    fun decide(id: String, itemId: String, decision: PinItemDecision): PinSession? = update(id) { it.copy(decisions = it.decisions + (itemId to decision)) }
 
     fun delete(id: String): Boolean = io.delete(fileName(id))
 

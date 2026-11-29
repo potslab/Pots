@@ -160,6 +160,21 @@ class PinSessionActionsTest {
     }
 
     @Test
+    fun `a note is renamed from the card and keeps its body`() {
+        val (store, id) = storeWithResult()
+        val actions = PinSessionActions(store, RecordingSink())
+
+        // The card passes whenText = null for a note: it has no date to edit.
+        val failure = actions.edit(id, "note:0", "Хлеб и молоко", whenText = null, referenceMs = start)
+
+        assertNull(failure)
+        val note = store.load(id)!!.result!!.notes.single()
+        assertEquals("Хлеб и молоко", note.title)
+        assertEquals("купить по дороге", note.body)
+        assertEquals("note:0", note.id)
+    }
+
+    @Test
     fun `an edit that cannot be parsed is refused and changes nothing`() {
         val (store, id) = storeWithResult()
         val actions = PinSessionActions(store, RecordingSink())

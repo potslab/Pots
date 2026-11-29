@@ -94,10 +94,9 @@ object PinDateField {
      * `IllegalArgumentException` that would take the whole app down from the card's
      * coroutine. The field is typed by a human, so a typo is the expected input.
      */
-    private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone): Long? =
-        runCatching {
-            LocalDateTime(year, month, day, hour, minute).toInstant(zone).toEpochMilliseconds()
-        }.getOrNull()
+    private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone): Long? = runCatching {
+        LocalDateTime(year, month, day, hour, minute).toInstant(zone).toEpochMilliseconds()
+    }.getOrNull()
 
     /** «18:00» → (18, 0). */
     private fun parseTime(text: String): Pair<Int, Int>? {

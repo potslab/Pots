@@ -1200,7 +1200,6 @@
     <string name="pin_session_transcript">Show transcript</string>
     <string name="pin_session_transcript_hide">Hide transcript</string>
     <string name="pin_session_delete">Delete recording</string>
-    <string name="pin_session_deleted">Recording deleted</string>
     <string name="pin_session_failed">Analysis failed</string>
     <string name="pin_session_empty">Nothing found — the transcript is kept</string>
     <string name="pin_session_missing">Session is not loaded</string>

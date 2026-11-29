@@ -374,8 +374,7 @@ object PinSessionValidator {
         }
     }
 
-    private fun JsonObject.items(key: String): List<JsonElement> =
-        (this[key] as? JsonArray)?.toList().orEmpty()
+    private fun JsonObject.items(key: String): List<JsonElement> = (this[key] as? JsonArray)?.toList().orEmpty()
 
     private fun JsonObject.intList(key: String): List<Int> = items(key).mapNotNull { element ->
         val primitive = element as? JsonPrimitive ?: return@mapNotNull null
@@ -394,8 +393,7 @@ object PinSessionValidator {
         return ms.floorDiv(DAY_MS)
     }
 
-    private fun normalizeTitle(title: String): String =
-        NON_WORD.replace(title.lowercase(), " ").trim().replace(WHITESPACE, " ")
+    private fun normalizeTitle(title: String): String = NON_WORD.replace(title.lowercase(), " ").trim().replace(WHITESPACE, " ")
 
     private const val DAY_MS = 24L * 60 * 60 * 1000
 

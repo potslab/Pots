@@ -50,8 +50,8 @@ import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.SpeechToTextError
-import com.pusios.pots.handsfree.joinDictation
 import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
+import com.pusios.pots.handsfree.joinDictation
 import com.pusios.pots.pinsession.PinModel
 import com.pusios.pots.pinsession.PinRunPhase
 import com.pusios.pots.pinsession.PinRunState
@@ -75,12 +75,12 @@ import com.pusios.pots.ui.potsik.PotsikPinUi
 import com.pusios.pots.ui.potsik.PotsikScreenMode
 import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
+import com.pusios.pots.ui.potsik.PotsikShot
 import com.pusios.pots.ui.potsik.PotsikShotUi
 import com.pusios.pots.ui.potsik.PotsikVoiceAction
 import com.pusios.pots.ui.potsik.PotsikVoiceFold
 import com.pusios.pots.ui.potsik.PotsikVoiceOutcome
 import com.pusios.pots.ui.potsik.PotsikVoiceTail
-import com.pusios.pots.ui.potsik.PotsikShot
 import com.pusios.pots.ui.potsik.isScreenTrouble
 import com.pusios.pots.ui.potsik.potsikCloudInputTop
 import com.pusios.pots.ui.potsik.potsikCloudInputsEnabled
@@ -88,11 +88,11 @@ import com.pusios.pots.ui.potsik.potsikCloudPlacement
 import com.pusios.pots.ui.potsik.potsikCloudSendEnabled
 import com.pusios.pots.ui.potsik.potsikCloudShowsVoiceBubble
 import com.pusios.pots.ui.potsik.potsikCloudWindowSize
+import com.pusios.pots.ui.potsik.potsikScreenshotCaption
 import com.pusios.pots.ui.potsik.potsikScreenshotSizeLabel
+import com.pusios.pots.ui.potsik.potsikScreenshotVisionSupported
 import com.pusios.pots.ui.potsik.potsikVoiceBubblePlacement
 import com.pusios.pots.ui.potsik.potsikVoiceOutcome
-import com.pusios.pots.ui.potsik.potsikScreenshotCaption
-import com.pusios.pots.ui.potsik.potsikScreenshotVisionSupported
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import com.pusios.pots.ui.tts.createPiperTextToSpeech
@@ -1091,7 +1091,6 @@ internal class PotsikCloudOverlay(
         scope.launch {
             when (screenMode.tap()) {
                 PotsikScreenStep.AskConsent -> context.startActivity(potsikScreenConsentIntent(context))
-
                 PotsikScreenStep.Captured -> showScreen(announce = true)
             }
         }
@@ -1411,6 +1410,7 @@ internal class PotsikCloudOverlay(
         const val OPEN_MS = 120
         const val CLOUD_FADE_MS = 90L
         const val THINKING_CANCEL_MS = 3_000L
+
         /** The session clock's tick: one second, the unit the bubble shows. */
         const val PIN_TICK_MS = 1_000L
     }

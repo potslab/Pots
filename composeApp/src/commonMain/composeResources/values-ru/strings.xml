@@ -1201,7 +1201,6 @@
     <string name="pin_session_transcript">Показать расшифровку</string>
     <string name="pin_session_transcript_hide">Скрыть расшифровку</string>
     <string name="pin_session_delete">Удалить запись</string>
-    <string name="pin_session_deleted">Запись удалена</string>
     <string name="pin_session_failed">Разбор не удался</string>
     <string name="pin_session_empty">Ничего не нашлось — расшифровка сохранена</string>
     <string name="pin_session_missing">Сессия не загружена</string>

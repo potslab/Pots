@@ -15,16 +15,14 @@ class PinSessionStoreTest {
 
     private val now = 1_760_000_000_000L
 
-    private fun store(io: MemoryPinIo = MemoryPinIo(), sealer: PinSealer? = ReversingPinSealer()) =
-        PinSessionStore(io, sealer, { now })
+    private fun store(io: MemoryPinIo = MemoryPinIo(), sealer: PinSealer? = ReversingPinSealer()) = PinSessionStore(io, sealer, { now })
 
-    private fun session(id: String, startedAtMs: Long = now, state: PinSessionState = PinSessionState.Recording) =
-        PinSession(
-            id = id,
-            startedAtMs = startedAtMs,
-            state = state,
-            segments = listOf(PinSegment(0, 0, 10_000, "позвони маме завтра утром")),
-        )
+    private fun session(id: String, startedAtMs: Long = now, state: PinSessionState = PinSessionState.Recording) = PinSession(
+        id = id,
+        startedAtMs = startedAtMs,
+        state = state,
+        segments = listOf(PinSegment(0, 0, 10_000, "позвони маме завтра утром")),
+    )
 
     @Test
     fun `a session comes back the way it went in`() {

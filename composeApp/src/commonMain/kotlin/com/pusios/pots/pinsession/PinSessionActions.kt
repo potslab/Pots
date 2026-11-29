@@ -136,7 +136,9 @@ class PinSessionActions(
         for (ref in result.refs()) {
             when (session.decision(ref.id)) {
                 PinItemDecision.Added -> added++
+
                 PinItemDecision.Skipped -> skipped++
+
                 PinItemDecision.Pending -> {
                     val outcome = add(sessionId, ref.id)
                     if (outcome.decision == PinItemDecision.Added) {
