@@ -10,6 +10,7 @@ import com.pusios.pots.network.OpenAICompatibleConnectionException
 import com.pusios.pots.network.ProviderFailureReason
 import com.pusios.pots.network.isRetryableProviderFailure
 import com.pusios.pots.network.providerFailureReason
+import com.pusios.pots.sendCompanionMessage
 import com.pusios.pots.sendHeartbeatNotification
 import com.pusios.pots.sms.SmsPoller
 import com.pusios.pots.ui.markdown.parseMarkdown
@@ -190,6 +191,9 @@ class TaskScheduler(
         if (response.isNotBlank()) {
             val header = task.description.ifBlank { "Scheduled task" }
             dataRepository.addAssistantMessage("**$header**\n\n$response")
+            // The scheduled result is a message like any other: the cube shows
+            // it and answers into this chat.
+            sendCompanionMessage(title = header, text = response)
         }
         handleTaskCompletion(task, run.note)
     }
@@ -400,6 +404,10 @@ class TaskScheduler(
             manager.recordHeartbeat(success = true, note = run.note)
             if (response.isNotBlank() && "HEARTBEAT_OK" !in response) {
                 dataRepository.addAssistantMessage(response)
+                // The cube is the always-on surface: a report that lands while
+                // nobody is looking at the phone wakes the device and can be
+                // answered there, into this very chat.
+                sendCompanionMessage(title = "Пульс", text = response)
                 // Push-notify only when the user won't see the in-app banner.
                 // Tapping the notification deep-links into the heartbeat
                 // conversation via `EXTRA_OPEN_HEARTBEAT` (Android actual).

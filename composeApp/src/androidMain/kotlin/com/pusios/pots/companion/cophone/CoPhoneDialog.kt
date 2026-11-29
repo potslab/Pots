@@ -46,6 +46,10 @@ internal class CoPhoneDialog(
     private val tts = CoPhoneTts(appCtx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    init {
+        live = this
+    }
+
     @Volatile
     private var peerMac: String? = null
 
@@ -141,6 +145,8 @@ internal class CoPhoneDialog(
                     sendLook()
                     // The device and phone share the currently open conversation.
                     sendHistory()
+                    // ...and the agents it may switch to (its VOL- menu).
+                    sendProfiles()
                     startDialog()
                 }
 
@@ -150,6 +156,13 @@ internal class CoPhoneDialog(
                 }
 
                 "sessions" -> sendSessions()
+
+                // The cube's grid: the agents this app offers, plus its own
+                // Settings cell. Sent with every snapshot so the roster is never
+                // stale on a device that reconnected.
+                "profiles" -> sendProfiles()
+
+                "profile.select" -> selectAgent(o.optString("profile"))
 
                 "session" -> switchSession(o.optString("id"))
 
@@ -534,16 +547,24 @@ internal class CoPhoneDialog(
         try {
             repository.loadConversations()
             val active = repository.currentConversationId.value ?: ""
+            // The heartbeat chat ("Пульс") is a chat like any other here: the
+            // runs land in it, and answering one from the cube means switching
+            // to it. It used to be filtered out, so the device could never
+            // reply into the chat a heartbeat wrote to.
             val chats = repository.savedConversations.value
-                .filter { it.type == Conversation.TYPE_CHAT }
+                .filter { it.type == Conversation.TYPE_CHAT || it.type == Conversation.TYPE_HEARTBEAT }
                 .sortedByDescending { it.updatedAt }
                 .take(8)
             sessionIds.clear()
             val items = JSONArray()
             chats.forEachIndexed { i, c ->
                 sessionIds.add(c.id)
-                val title = c.title.ifBlank {
-                    c.messages.firstOrNull { it.role == "user" }?.content?.take(32) ?: "Чат"
+                val title = if (c.type == Conversation.TYPE_HEARTBEAT) {
+                    HEARTBEAT_TITLE
+                } else {
+                    c.title.ifBlank {
+                        c.messages.firstOrNull { it.role == "user" }?.content?.take(32) ?: "Чат"
+                    }
                 }
                 items.put(
                     JSONObject()
@@ -561,6 +582,97 @@ internal class CoPhoneDialog(
         } catch (t: Throwable) {
             Log.w(TAG, "sessions failed", t)
         }
+    }
+
+    /**
+     * An unsolicited message for the cube: a heartbeat run ("Пульс") or a
+     * scheduled task's result landed in a chat while nobody was talking. The
+     * cube wakes, shows it, and answers into that chat — so the frame carries
+     * the chat's short token from a sessions snapshot published right before it,
+     * and the text is spoken the same way a dialog reply is.
+     *
+     * Runs on its own thread: speaking paces the Opus at real time, which is
+     * minutes for a long answer, and the caller is the scheduler's coroutine.
+     */
+    fun pushMessage(title: String, text: String) {
+        if (peerMac == null || !prefs.enabled) return
+        val body = deviceText(text).take(NOTIFY_MAX_CHARS)
+        if (body.isBlank()) return
+        Thread { pushMessageNow(title, body) }.apply { isDaemon = true }.start()
+    }
+
+    private fun pushMessageNow(title: String, body: String) {
+        if (turnRunning) return  // the dialog's own answer is already on its way
+        val chat = heartbeatShortId()
+        if (chat == null) {
+            sendSessions()  // no snapshot yet: publish one, the next message carries a token
+            return
+        }
+        val titleText = title.ifBlank { HEARTBEAT_TITLE }.take(36)
+        sendText(
+            JSONObject().put("type", "notify").put("chat", chat)
+                .put("title", titleText).put("text", body).toString(),
+        )
+        Log.i(TAG, "notify: ${body.length} chars from $titleText")
+        speak(body)
+    }
+
+    /**
+     * Names the tool the agent is running. The cube maps the name to one of its
+     * work pools (web, calendar, contacts, documents, media, code, memory) and
+     * the character mimes that task until the answer arrives. Nothing is spoken:
+     * this is an animation cue, not a message.
+     */
+    fun pushTool(name: String) {
+        if (name.isBlank()) return
+        sendText(JSONObject().put("type", "tool").put("name", name).toString())
+    }
+
+    /**
+     * The agents this app offers, for the cube's grid (its VOL- menu): one cell
+     * per agent plus the device's own Settings cell, exactly as the HerPots
+     * plugin's bot picker worked. `active` marks the one answering now.
+     */
+    private fun sendProfiles() {
+        val profiles = repository.getAgentProfiles()
+        val items = org.json.JSONArray()
+        for (p in profiles) {
+            items.put(JSONObject().put("id", p.id).put("name", p.name))
+        }
+        val active = repository.getActiveAgentProfile().id
+        sendText(JSONObject().put("type", "profiles").put("profiles", items).put("active", active).toString())
+        Log.i(TAG, "profiles: ${profiles.size} offered, active=$active")
+    }
+
+    /**
+     * The cube picked an agent. The app is the one that owns profiles, so it
+     * switches and answers with the outcome; the device shows the greeting or
+     * the refusal it gets back.
+     */
+    private fun selectAgent(id: String) {
+        if (id.isBlank()) return
+        scope.launch {
+            val ok = try {
+                repository.activateAgentProfile(id)
+            } catch (t: Throwable) {
+                Log.w(TAG, "profile.select: switch failed", t)
+                false
+            }
+            val reply = JSONObject().put("type", "profile")
+            if (ok) reply.put("profile", id) else reply.put("error", "unknown")
+            sendText(reply.toString())
+            Log.i(TAG, "profile.select $id -> $ok")
+            if (ok) sendProfiles()
+        }
+    }
+
+    /** The heartbeat chat's token in the current snapshot, publishing one if needed. */
+    private fun heartbeatShortId(): String? {
+        if (sessionIds.isEmpty()) sendSessions()
+        val id = repository.savedConversations.value
+            .find { it.type == Conversation.TYPE_HEARTBEAT }?.id ?: return null
+        val idx = sessionIds.indexOf(id)
+        return if (idx >= 0) idx.toString() else null
     }
 
     private fun switchSession(shortId: String) {
@@ -740,6 +852,7 @@ internal class CoPhoneDialog(
     fun shutdown() {
         resetAudioState()
         peerMac = null
+        if (live === this) live = null
         tts.shutdown()
     }
 
@@ -747,5 +860,15 @@ internal class CoPhoneDialog(
         private const val TAG = "CoPhoneDialog"
         private const val MAX_FRAMES = 6000
         private const val SPEECH_END = "\u0000"
+        private const val HEARTBEAT_TITLE = "Пульс"
+        private const val NOTIFY_MAX_CHARS = 400
+
+        /**
+         * The bridge that is currently wired to a cube, if any. Background runs
+         * (a heartbeat, a scheduled task) reach the device through it — they
+         * have no reference to the companion controller, only the repository.
+         */
+        @Volatile
+        var live: CoPhoneDialog? = null
     }
 }

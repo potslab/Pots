@@ -70,3 +70,30 @@ private fun ensureChannel(manager: NotificationManager) {
         },
     )
 }
+
+/**
+ * Hands a background message to the cube when one is paired and connected. The
+ * bridge is a singleton of the live companion link: a heartbeat or a scheduled
+ * task knows nothing about BLE, it only knows the message.
+ */
+actual fun sendCompanionMessage(title: String, text: String) {
+    try {
+        com.pusios.pots.companion.cophone.CoPhoneDialog.live?.pushMessage(title, text)
+    } catch (t: Throwable) {
+        // The device is an extra surface, never the only one: a dead link must
+        // not take the heartbeat down with it.
+        android.util.Log.w("CoPhoneDialog", "companion push failed", t)
+    }
+}
+
+/**
+ * Names the tool being executed so the cube's character mimes that task. Same
+ * singleton, same rule: a dead link is not an error worth failing a tool for.
+ */
+actual fun sendCompanionTool(name: String) {
+    try {
+        com.pusios.pots.companion.cophone.CoPhoneDialog.live?.pushTool(name)
+    } catch (t: Throwable) {
+        android.util.Log.w("CoPhoneDialog", "companion tool frame failed", t)
+    }
+}

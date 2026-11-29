@@ -121,3 +121,20 @@ expect suspend fun saveFileToDevice(bytes: ByteArray, baseName: String, extensio
  * without deep-linking back to the conversation. No-op on web.
  */
 expect fun sendHeartbeatNotification(title: String, body: String)
+
+/**
+ * Tells the paired cube which tool the agent is running, so the character mimes
+ * that task instead of a generic "thinking" shuffle (the firmware maps the tool
+ * name to one of its work pools: web, calendar, contacts, documents, media,
+ * code, memory). Called once per tool call, before it executes. A no-op wherever
+ * there is no companion bridge or no cube is connected.
+ */
+expect fun sendCompanionTool(name: String)
+
+/**
+ * Sends a message that arrived on its own — a heartbeat run or a scheduled
+ * task's result — to the paired cube, so the device wakes, shows it and can be
+ * answered into the chat it came from. A no-op wherever there is no companion
+ * bridge (iOS, desktop, web) or no cube is connected.
+ */
+expect fun sendCompanionMessage(title: String, text: String)
