@@ -1,9 +1,14 @@
 package com.pusios.pots.testutil
 
+import com.pusios.pots.build.SandboxHermes
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
 import com.pusios.pots.data.AppLanguage
+import com.pusios.pots.data.BackendApprovalRequest
+import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.EmailAccount
@@ -513,6 +518,37 @@ class FakeDataRepository : DataRepository {
             if (profile.id == id) profile.copy(enabledSkillIds = ids.toList(), skillSelectionConfigured = true) else profile
         }
     }
+    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean {
+        if (agentProfiles.value.none { it.id == id }) return false
+        agentProfiles.value = agentProfiles.value.map { profile ->
+            if (profile.id == id) profile.copy(backend = backend, connection = connection) else profile
+        }
+        return true
+    }
+    override fun getAgentBackendSecret(id: String): String = backendSecrets[id].orEmpty()
+    override fun setAgentBackendSecret(id: String, secret: String) {
+        if (secret.isBlank()) backendSecrets.remove(id) else backendSecrets[id] = secret
+    }
+    private val backendSecrets = mutableMapOf<String, String>()
+
+    private val backendApproval = MutableStateFlow<BackendApprovalRequest?>(null)
+
+    /** Every approval answer this fake was given, in order: (requestId, choice). */
+    val approvalAnswers = mutableListOf<Pair<String, String>>()
+
+    private val hermesSessions = mutableMapOf<String, String>()
+
+    override fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        hermesSessions[id] = sessionId
+    }
+
+    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = backendApproval
+
+    override suspend fun respondBackendApproval(requestId: String, choice: String): Boolean {
+        approvalAnswers += requestId to choice
+        backendApproval.value = null
+        return true
+    }
 
     // Agent loop tuning
     private var agentTuning = AgentTuning.Default
@@ -753,10 +789,29 @@ class FakeDataRepository : DataRepository {
 
     val storedWebPanelPreferences = mutableMapOf<String, WebPanelPreferences>()
 
+    /** The sandbox's api_server as [ensureSandboxHermesApi] left it; null before the first call. */
+    var storedSandboxHermesApi: SandboxHermesApi? = null
+
     override fun getWebPanelPreferences(panelId: String): WebPanelPreferences = storedWebPanelPreferences[panelId] ?: WebPanelPreferences()
 
     override fun setWebPanelPreferences(panelId: String, prefs: WebPanelPreferences) {
         storedWebPanelPreferences[panelId] = prefs
+    }
+
+    override fun getSandboxHermesApi(): SandboxHermesApi? = storedSandboxHermesApi
+
+    override fun setSandboxHermesApi(api: SandboxHermesApi) {
+        storedSandboxHermesApi = api
+    }
+
+    override fun ensureSandboxHermesApi(port: Int?): SandboxHermesApi {
+        val stored = storedSandboxHermesApi
+        val api = SandboxHermesApi(
+            port = port ?: stored?.port ?: SandboxHermes.PREFERRED_API_PORT,
+            key = stored?.key ?: SandboxHermes.generateKey(),
+        )
+        storedSandboxHermesApi = api
+        return api
     }
 
     override fun getHeartbeatConfig(): HeartbeatConfig = HeartbeatConfig()

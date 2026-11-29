@@ -2,8 +2,10 @@ package com.pusios.pots.ui.settings
 
 import androidx.compose.runtime.Immutable
 import com.pusios.pots.assistant.AssistantAvailability
+import com.pusios.pots.build.SandboxHermesState
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
+import com.pusios.pots.data.BackendProbeResult
 import com.pusios.pots.data.EmailAccount
 import com.pusios.pots.data.EmailSyncState
 import com.pusios.pots.data.HeartbeatLogEntry
@@ -65,6 +67,14 @@ enum class ConnectionStatus {
     Error,
 }
 
+/** Last connection check of one profile's backend; [attempts] is the short log the block shows. */
+@Immutable
+data class AgentBackendProbeUiState(
+    val inFlight: Boolean = false,
+    val result: BackendProbeResult? = null,
+    val attempts: ImmutableList<BackendProbeResult> = persistentListOf(),
+)
+
 enum class SettingsTab {
     General,
     Agent,
@@ -88,6 +98,20 @@ data class SettingsUiState(
     val soulText: String = "",
     val agentProfiles: ImmutableList<AgentProfile> = persistentListOf(),
     val activeAgentProfileId: String = "default",
+    /**
+     * Last connection check per profile id, plus the attempts behind it. Kept in memory: a probe
+     * result is a fact about this session, and persisting it would be a second source of truth
+     * next to the profile itself.
+     */
+    val agentBackendProbes: ImmutableMap<String, AgentBackendProbeUiState> = persistentMapOf(),
+    /** Profiles that already store a backend key. The key itself never leaves AppSettings. */
+    val agentProfilesWithBackendSecret: ImmutableSet<String> = persistentSetOf(),
+    /**
+     * The Hermes Pots itself started in the sandbox, as the backend sheet shows it: not installed,
+     * not running, or ready with the address to fill in. [SandboxHermesState.Unavailable] on a
+     * platform that has no sandbox at all — the sheet then shows no sandbox card.
+     */
+    val sandboxHermes: SandboxHermesState = SandboxHermesState.Unavailable,
     val activeProfileSkillIds: ImmutableSet<String> = persistentSetOf(),
     val activeProfileSkillSelectionConfigured: Boolean = false,
     val agentTuning: AgentTuning = AgentTuning.Default,

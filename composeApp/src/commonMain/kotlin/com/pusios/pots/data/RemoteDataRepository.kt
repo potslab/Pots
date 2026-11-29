@@ -2,8 +2,9 @@
 
 package com.pusios.pots.data
 
-import com.pusios.pots.SandboxController
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.sendCompanionTool
+import com.pusios.pots.SandboxController
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.compressImageBytes
 import com.pusios.pots.currentPlatform
@@ -15,6 +16,7 @@ import com.pusios.pots.email.EmailPoller
 import com.pusios.pots.formatFileSize
 import com.pusios.pots.getAvailableTools
 import com.pusios.pots.getPlatformToolDefinitions
+import com.pusios.pots.httpClient
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
@@ -85,6 +87,8 @@ import io.github.vinceglb.filekit.mimeType
 import io.github.vinceglb.filekit.name
 import io.github.vinceglb.filekit.readBytes
 import io.github.vinceglb.filekit.size
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.sse.SSE
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
@@ -217,6 +221,27 @@ class RemoteDataRepository(
     override val activeAgentProfileId: StateFlow<String> = appSettings.activeAgentProfileIdFlow
 
     private val prettyJson = Json { prettyPrint = true }
+
+    /**
+     * One client for backend adapters. Deliberately not the request client: that one installs the
+     * Logging plugin, and a backend turn carries the api_server key in its Authorization header.
+     *
+     * The SSE plugin is required, not a nicety: a plain `client.post` in this Ktor version returns
+     * only after the whole response body has ended, so the chat would never stream. Reconnection is
+     * pinned to zero — a reconnect would replay the turn into the engine's session.
+     */
+    private val backendClient by lazy {
+        httpClient {
+            install(HttpTimeout) { connectTimeoutMillis = 10_000 }
+            install(SSE) { maxReconnectionAttempts = 0 }
+        }
+    }
+
+    /** A tool approval a backend is waiting on; the chat screen renders it and answers it. */
+    private val pendingBackendApprovalState = MutableStateFlow<BackendApprovalRequest?>(null)
+
+    /** The backend of the turn in flight, so the approval answer reaches the run that asked. */
+    private var activeBackend: AgentChatBackend? = null
 
     /**
      * Returns the tools exposed to the on-device (LiteRT) model. Filtered by name against
@@ -1077,6 +1102,53 @@ class RemoteDataRepository(
         val messages = chatHistory.value
         val systemPrompt = getActiveSystemPrompt()
 
+        // One entry point for every engine: the screen calls ask() and never learns which engine
+        // answered. The native Pots engine keeps writing its own rows (it does not stream, and its
+        // tool loop owns the TOOL rows); the Hermes adapter streams events and this runner writes
+        // the same rows from them.
+        val profile = getActiveAgentProfile()
+        if (profile.backend == AgentBackend.HERMES && profile.backend.isSupported) {
+            // Hermes keeps the conversation on its side, so `regenerate()` — which only trims our
+            // local rows — arrives here with no question: resend the last user turn's text instead
+            // of posting an empty message. Nothing to resend means nothing to send.
+            val message = hermesTurnMessage(question, messages) ?: return
+            runHermesTurn(profile, message, attachments)
+            return
+        }
+
+        val reply = nativeTurn(messages, systemPrompt)
+        chatHistory.update {
+            it.toMutableList().apply {
+                add(
+                    History(
+                        role = History.Role.ASSISTANT,
+                        content = reply.content,
+                        reasoningContent = reply.reasoningContent,
+                        fallbackServiceName = reply.fallbackServiceName,
+                        localFallbackNote = reply.notice,
+                        turnMetrics = reply.metrics,
+                    ),
+                )
+            }
+        }
+        saveCurrentConversation()
+    }
+
+    /** What one native turn produced, before its chat row is written. */
+    private data class NativeReply(
+        val content: String,
+        val reasoningContent: String?,
+        val metrics: TurnMetrics,
+        val fallbackServiceName: String?,
+        val notice: String?,
+    )
+
+    /**
+     * The native engine's one turn: the provider fallback loop, with the tool loop inside
+     * [askWithService]. Unchanged by 3.22.0 — the Hermes adapter does not come through here, and
+     * the row bookkeeping above is the only part that moved.
+     */
+    private suspend fun nativeTurn(messages: List<History>, systemPrompt: String?): NativeReply {
         val fallbackEntries = getOrderedFallbackEntries().filter { hasValidInstanceApiKey(it.instanceId, it.service) }
 
         // Nothing to route to (no services, or none with a valid key). Say exactly
@@ -1156,22 +1228,13 @@ class RemoteDataRepository(
                     completionTokens = completionTokens,
                     totalTokens = promptTokens + completionTokens,
                 )
-                chatHistory.update {
-                    it.toMutableList().apply {
-                        add(
-                            History(
-                                role = History.Role.ASSISTANT,
-                                content = turn.content,
-                                reasoningContent = turn.reasoningContent,
-                                fallbackServiceName = fallbackServiceName,
-                                localFallbackNote = turn.notice,
-                                turnMetrics = turnMetrics,
-                            ),
-                        )
-                    }
-                }
-                saveCurrentConversation()
-                return
+                return NativeReply(
+                    content = turn.content,
+                    reasoningContent = turn.reasoningContent,
+                    metrics = turnMetrics,
+                    fallbackServiceName = fallbackServiceName,
+                    notice = turn.notice,
+                )
             }
 
             throw if (fallbackEntries.size > 1 && lastException != null) {
@@ -1181,6 +1244,37 @@ class RemoteDataRepository(
             }
         } finally {
             _fallbackStatus.value = null
+        }
+    }
+
+    /**
+     * One Hermes turn: validate what the endpoint accepts, build the backend for this profile and
+     * hand the turn to [HermesTurnRunner], which owns the chat rows. The backend is the only object
+     * that knows about HTTP.
+     */
+    private suspend fun runHermesTurn(profile: AgentProfile, message: String, attachments: List<Attachment>) {
+        // api_server takes text and image data URLs; a PDF or a text file would be a silent drop,
+        // so the turn fails with a message the UI can phrase instead.
+        if (attachments.any { !it.mimeType.startsWith("image/") }) throw BackendChatException(BackendError.UNSUPPORTED_ATTACHMENT)
+        val connection = profile.connection ?: throw BackendChatException(BackendError.MISSING_CONNECTION)
+        val backend = HermesApiServerBackend(
+            connection = connection,
+            secret = getAgentBackendSecret(profile.id),
+            sessionId = profile.hermesSessionId,
+            onSessionId = { appSettings.setAgentProfileHermesSession(profile.id, it) },
+            client = backendClient,
+        )
+        activeBackend = backend
+        try {
+            HermesTurnRunner(
+                backend = backend,
+                rows = chatHistory,
+                pendingApproval = pendingBackendApprovalState,
+                saveConversation = ::saveCurrentConversation,
+            ).run(message, attachments.map { "data:${it.mimeType};base64,${it.data}" })
+        } finally {
+            // The approval answer reaches the run through this field, so it lives as long as the turn.
+            activeBackend = null
         }
     }
 
@@ -2072,6 +2166,28 @@ class RemoteDataRepository(
         appSettings.setAgentProfileSkillIds(id, ids)
     }
 
+    override fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean = appSettings.setAgentProfileBackend(id, backend, connection)
+
+    override fun getAgentBackendSecret(id: String): String = appSettings.getAgentBackendSecret(id)
+
+    override fun setAgentBackendSecret(id: String, secret: String) {
+        appSettings.setAgentBackendSecret(id, secret)
+    }
+
+    override fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        appSettings.setAgentProfileHermesSession(id, sessionId)
+    }
+
+    override fun observeBackendApproval(): Flow<BackendApprovalRequest?> = pendingBackendApprovalState
+
+    override suspend fun respondBackendApproval(requestId: String, choice: String): Boolean {
+        val backend = activeBackend ?: return false
+        // The dialog goes away the moment the owner taps, even if the POST then fails: a request
+        // that is no longer pending must not stay on screen blocking the chat.
+        if (pendingBackendApprovalState.value?.requestId == requestId) pendingBackendApprovalState.value = null
+        return backend.approve(requestId, choice)
+    }
+
     // Skills
     override fun getInstalledSkills(): List<SkillManifest> = skillManager.getInstalled()
 
@@ -2409,6 +2525,14 @@ class RemoteDataRepository(
     override fun setWebPanelPreferences(panelId: String, prefs: WebPanelPreferences) {
         appSettings.setWebPanelPreferences(panelId, prefs)
     }
+
+    override fun getSandboxHermesApi(): SandboxHermesApi? = appSettings.getSandboxHermesApi()
+
+    override fun setSandboxHermesApi(api: SandboxHermesApi) {
+        appSettings.setSandboxHermesApi(api)
+    }
+
+    override fun ensureSandboxHermesApi(port: Int?): SandboxHermesApi = appSettings.ensureSandboxHermesApi(port)
 
     override fun getHeartbeatConfig(): HeartbeatConfig = heartbeatManager.getConfig()
 

@@ -2,6 +2,7 @@ package com.pusios.pots.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.ScheduledTask
@@ -12,6 +13,7 @@ import com.pusios.pots.data.TaskStore
 import com.pusios.pots.data.TaskTrigger
 import com.pusios.pots.data.UiSubmission
 import com.pusios.pots.data.getAvailableServiceEntries
+import com.pusios.pots.data.isSupported
 import com.pusios.pots.data.miniAppTaskPrefix
 import com.pusios.pots.data.miniapp.MiniAppDraft
 import com.pusios.pots.data.miniapp.MiniAppRepository
@@ -123,6 +125,7 @@ class ChatViewModel(
         startNewChat = { startNewChat() },
         regenerate = ::regenerate,
         cancel = ::cancel,
+        respondBackendApproval = ::respondBackendApproval,
         selectService = ::selectService,
         activateAgentProfile = ::activateAgentProfile,
         loadConversation = ::loadConversation,
@@ -215,6 +218,13 @@ class ChatViewModel(
         viewModelScope.launch {
             dataRepository.fallbackStatus.collect { status ->
                 _state.update { it.copy(fallbackStatus = status) }
+            }
+        }
+        // A tool approval is a live request, not saved state: follow it so the dialog appears the
+        // moment the backend asks and disappears when the turn ends.
+        viewModelScope.launch {
+            dataRepository.observeBackendApproval().collect { request ->
+                _state.update { it.copy(pendingBackendApproval = request) }
             }
         }
         // The character's look can change from the settings while the chat is
@@ -383,8 +393,12 @@ class ChatViewModel(
             try {
                 dataRepository.ask(strippedQuestion, files, uiSubmission, activeSkillId)
 
-                // Auto-retry in interactive mode if the response has no valid pots-ui
-                if (_state.value.isInteractiveMode) {
+                // Auto-retry in interactive mode if the response has no valid pots-ui — but only
+                // when the native Pots engine answered. A non-native engine keeps the history on
+                // its side, so every retry would post an extra [SYSTEM] turn into that engine's
+                // session; no background retry may duplicate a message there.
+                val backend = dataRepository.getActiveAgentProfile().backend
+                if (_state.value.isInteractiveMode && (backend == AgentBackend.POTS || !backend.isSupported)) {
                     retryIfNoValidPotsUi()
                 }
 
@@ -759,6 +773,18 @@ class ChatViewModel(
         currentJob = null
         _state.update {
             it.copy(isLoading = false)
+        }
+    }
+
+    /**
+     * The owner's answer to a backend approval. The dialog closes immediately (a request that is
+     * answered must not linger), and the POST runs on the background dispatcher because the chat's
+     * own job is busy collecting the stream.
+     */
+    private fun respondBackendApproval(requestId: String, choice: String) {
+        _state.update { it.copy(pendingBackendApproval = null) }
+        viewModelScope.launch(backgroundDispatcher) {
+            dataRepository.respondBackendApproval(requestId, choice)
         }
     }
 

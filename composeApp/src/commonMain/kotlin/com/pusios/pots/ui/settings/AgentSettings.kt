@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -73,6 +74,7 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.default_soul
 import pots.composeapp.generated.resources.settings_agent_auto_compact
 import pots.composeapp.generated.resources.settings_agent_auto_compact_description
+import pots.composeapp.generated.resources.settings_agent_backend
 import pots.composeapp.generated.resources.settings_agent_compact_target
 import pots.composeapp.generated.resources.settings_agent_compact_target_description
 import pots.composeapp.generated.resources.settings_agent_compact_threshold
@@ -244,6 +246,9 @@ internal fun AgentContent(uiState: SettingsUiState, actions: SettingsActions) {
     }
 }
 
+/** Room for the avatar, the name, the 48 dp backend badge and the 32 dp icon row. */
+private val PROFILE_CARD_HEIGHT = 200.dp
+
 @Composable
 private fun AgentProfilesSection(uiState: SettingsUiState, actions: SettingsActions) {
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -252,6 +257,7 @@ private fun AgentProfilesSection(uiState: SettingsUiState, actions: SettingsActi
     var renameDraft by remember { mutableStateOf("") }
     var profileToDelete by remember { mutableStateOf<com.pusios.pots.data.AgentProfile?>(null) }
     var profileForSkills by remember { mutableStateOf<com.pusios.pots.data.AgentProfile?>(null) }
+    var profileForBackend by remember { mutableStateOf<com.pusios.pots.data.AgentProfile?>(null) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -290,6 +296,7 @@ private fun AgentProfilesSection(uiState: SettingsUiState, actions: SettingsActi
                                     renameDraft = profile.name
                                 },
                                 onSkills = { profileForSkills = profile },
+                                onBackend = { profileForBackend = profile },
                                 onDelete = { profileToDelete = profile },
                                 canDelete = profile.id != "default" && uiState.agentProfiles.size > 1,
                             )
@@ -404,6 +411,20 @@ private fun AgentProfilesSection(uiState: SettingsUiState, actions: SettingsActi
             },
         )
     }
+
+    profileForBackend?.let { profile ->
+        AgentBackendSheet(
+            profile = profile,
+            hasStoredSecret = profile.id in uiState.agentProfilesWithBackendSecret,
+            sandbox = uiState.sandboxHermes,
+            probe = uiState.agentBackendProbes[profile.id] ?: AgentBackendProbeUiState(),
+            onSave = actions.onSaveAgentBackend,
+            onCheck = actions.onCheckAgentBackend,
+            onDismiss = { profileForBackend = null },
+            onInstallSandboxHermes = actions.onInstallSandboxHermes,
+            onStartSandboxHermes = actions.onStartSandboxHermes,
+        )
+    }
 }
 
 @Composable
@@ -414,12 +435,13 @@ private fun ProfileCard(
     onActivate: () -> Unit,
     onRename: () -> Unit,
     onSkills: () -> Unit,
+    onBackend: () -> Unit,
     onDelete: () -> Unit,
     canDelete: Boolean,
 ) {
     Surface(
         onClick = onActivate,
-        modifier = Modifier.fillMaxWidth().height(156.dp).handCursor(),
+        modifier = Modifier.fillMaxWidth().height(PROFILE_CARD_HEIGHT).handCursor(),
         color = if (isActive) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
         } else {
@@ -436,7 +458,7 @@ private fun ProfileCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top,
         ) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
             Box(contentAlignment = Alignment.Center) {
                 com.pusios.pots.ui.potsik.PotsikAvatar(
                     look = profile.potsikLook,
@@ -454,6 +476,8 @@ private fun ProfileCard(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(4.dp))
+            BackendBadge(backend = profile.backend, onClick = onBackend)
             Spacer(Modifier.weight(1f))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -476,11 +500,47 @@ private fun ProfileCard(
     }
 }
 
+/**
+ * The card's way into the backend sheet, and the profile's answer to "who answers my chat" at a
+ * glance. 48 dp tall because it is the only tap target in the card that is not a 32 dp icon.
+ */
+@Composable
+private fun BackendBadge(backend: com.pusios.pots.data.AgentBackend, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).handCursor(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Dns,
+                contentDescription = stringResource(Res.string.settings_agent_backend),
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = backendLabel(backend),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun AddProfileCard(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(156.dp).handCursor(),
+        modifier = Modifier.fillMaxWidth().height(PROFILE_CARD_HEIGHT).handCursor(),
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f),
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),

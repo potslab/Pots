@@ -43,6 +43,11 @@ class AndroidPotsBuildController : PotsBuildController {
             // provider itself — nothing about them lives in the sandbox.
             built.webPanelPreferences = { panelId -> dataRepository.getWebPanelPreferences(panelId) }
             built.saveWebPanelPreferences = { panelId, prefs -> dataRepository.setWebPanelPreferences(panelId, prefs) }
+            // The sandbox's own Hermes api_server: one endpoint for the whole app, with the key
+            // generated on first need. `ensure` rather than `get` because the agent start that
+            // writes the config is exactly where the key must exist.
+            built.sandboxHermesApi = { dataRepository.ensureSandboxHermesApi() }
+            built.saveSandboxHermesApi = { api -> dataRepository.setSandboxHermesApi(api) }
             // Both directions are checked at fire time, not wired once: the chat
             // sandbox can be pointed at this install and away from it while the
             // app runs.

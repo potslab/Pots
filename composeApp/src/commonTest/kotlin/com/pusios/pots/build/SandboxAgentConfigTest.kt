@@ -289,6 +289,104 @@ class SandboxAgentConfigTest {
         assertTrue(config.contains("    key_env: HERMES_CUSTOM_OPENAI_COMPATIBLE_API_KEY"), config)
     }
 
+    // --- Hermes api_server ------------------------------------------------
+
+    private val api = SandboxHermesApi(port = 8642, key = "0123456789abcdef0123456789abcdef")
+
+    private fun hermesFiles(api: SandboxHermesApi?) =
+        SandboxAgentConfig.filesFor(BuildAgents.HERMES, credentials, hermesApi = api)
+
+    private fun hermesConfig(api: SandboxHermesApi?) =
+        hermesFiles(api).single { it.path == ".hermes/config.yaml" }.content
+
+    @Test
+    fun `the api_server block is written with the picked port`() {
+        val config = hermesConfig(api)
+
+        assertTrue(
+            config.contains(
+                "gateway:\n  api_server:\n    enabled: true\n    host: 127.0.0.1\n    port: 8642",
+            ),
+            config,
+        )
+    }
+
+    @Test
+    fun `the api_server key goes to the env file and never into the yaml`() {
+        val config = hermesConfig(api)
+        val env = hermesFiles(api).single { it.path == ".hermes/.env" }.content
+
+        assertFalse(config.contains(api.key), "the api_server key leaked into config.yaml")
+        assertTrue(env.contains("API_SERVER_KEY=${api.key}"), env)
+    }
+
+    @Test
+    fun `without a sandbox endpoint no api_server block is written`() {
+        assertFalse(hermesConfig(null).contains("api_server"))
+        assertFalse(hermesFiles(null).single { it.path == ".hermes/.env" }.content.contains("API_SERVER_KEY"))
+    }
+
+    @Test
+    fun `rewriting the api port keeps every other line of the yaml`() {
+        val yaml = """
+            model:
+              default: 'm'
+            gateway:
+              host: 0.0.0.0
+              api_server:
+                enabled: true
+                host: 127.0.0.1
+                port: 8642
+              platforms:
+                - web
+            plugins:
+              disabled:
+                - basic
+        """.trimIndent() + "\n"
+
+        val rewritten = SandboxAgentConfig.withApiServerPort(yaml, 8643)
+
+        assertEquals(
+            """
+                model:
+                  default: 'm'
+                gateway:
+                  api_server:
+                    enabled: true
+                    host: 127.0.0.1
+                    port: 8643
+                  host: 0.0.0.0
+                  platforms:
+                    - web
+                plugins:
+                  disabled:
+                    - basic
+            """.trimIndent() + "\n",
+            rewritten,
+        )
+        // Running it twice must not pile up a second block.
+        assertEquals(rewritten, SandboxAgentConfig.withApiServerPort(rewritten, 8643))
+    }
+
+    @Test
+    fun `a config with no gateway block gets one appended`() {
+        val rewritten = SandboxAgentConfig.withApiServerPort("model:\n  default: 'm'\n", 8642)
+
+        assertEquals(
+            "model:\n  default: 'm'\ngateway:\n  api_server:\n    enabled: true\n    host: 127.0.0.1\n    port: 8642\n",
+            rewritten,
+        )
+    }
+
+    @Test
+    fun `the api_server key line is replaced rather than duplicated`() {
+        val env = "HERMES_CUSTOM_PLUSVIBE_API_KEY=k\nAPI_SERVER_KEY=stale\n"
+
+        val rewritten = SandboxAgentConfig.withApiServerKey(env, "fresh")
+
+        assertEquals("HERMES_CUSTOM_PLUSVIBE_API_KEY=k\nAPI_SERVER_KEY=fresh\n", rewritten)
+    }
+
     @Test
     fun `the key variable is named after the provider`() {
         assertEquals("HERMES_CUSTOM_PLUSVIBE_API_KEY", SandboxAgentConfig.apiKeyEnv("plusvibe"))

@@ -167,6 +167,7 @@ private fun noopChatActions() = ChatActions(
     startNewChat = {},
     regenerate = {},
     cancel = {},
+    respondBackendApproval = { _, _ -> },
     selectService = {},
     activateAgentProfile = {},
     loadConversation = {},

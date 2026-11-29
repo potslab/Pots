@@ -1,6 +1,9 @@
 package com.pusios.pots.ui.chat
 
 import app.cash.turbine.test
+import com.pusios.pots.data.AgentBackend
+import com.pusios.pots.data.AgentProfile
+import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.Service
 import com.pusios.pots.data.ServiceEntry
 import com.pusios.pots.data.TaskScheduler
@@ -228,6 +231,59 @@ class ChatViewModelExtendedTest {
             assertEquals(1, fakeRepository.regenerateCalls)
             // ask was invoked again with a null question (retry semantics)
             assertTrue(fakeRepository.askCalls.any { it.first == null })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // ---- interactive-mode auto-retry ----
+
+    @Test
+    fun `interactive mode does not auto-retry behind a Hermes profile`() = runTest {
+        fakeRepository.agentProfiles.value = listOf(
+            AgentProfile(
+                id = "default",
+                name = "Потсик",
+                backend = AgentBackend.HERMES,
+                connection = BackendConnection(baseUrl = "http://127.0.0.1:8642"),
+            ),
+        )
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            var state = awaitItem()
+            state.actions.enterInteractiveMode()
+            testDispatcher.scheduler.advanceUntilIdle()
+            do {
+                state = awaitItem()
+            } while (!state.isInteractiveMode)
+
+            state.actions.ask("привет")
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            // The fake answers with plain text, so the native path would follow it with two
+            // [SYSTEM] retries — each one an extra turn written into the Hermes session.
+            assertEquals(1, fakeRepository.askCalls.size)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `interactive mode still retries behind the native engine`() = runTest {
+        val viewModel = createViewModel()
+
+        viewModel.state.test {
+            var state = awaitItem()
+            state.actions.enterInteractiveMode()
+            testDispatcher.scheduler.advanceUntilIdle()
+            do {
+                state = awaitItem()
+            } while (!state.isInteractiveMode)
+
+            state.actions.ask("привет")
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            // One turn plus the two [SYSTEM] retries the native path has always done.
+            assertEquals(3, fakeRepository.askCalls.size)
             cancelAndIgnoreRemainingEvents()
         }
     }

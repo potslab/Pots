@@ -16,6 +16,8 @@ data class ChatActions(
     val startNewChat: () -> Unit,
     val regenerate: () -> Unit,
     val cancel: () -> Unit,
+    /** Answers a backend's tool approval; the dialog closes as soon as this is called. */
+    val respondBackendApproval: (requestId: String, choice: String) -> Unit,
     val selectService: (String) -> Unit,
     val activateAgentProfile: (String) -> Unit,
     val loadConversation: (String) -> Unit,

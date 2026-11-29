@@ -1,5 +1,7 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.build.SandboxHermes
+import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.defaultUiScale
 import com.pusios.pots.deleteAppStorageFolder
@@ -277,6 +279,9 @@ class AppSettings(internal val settings: Settings) {
             name = cleanName,
             enabledMcpServerIds = source.enabledMcpServerIds ?: readLegacyEnabledMcpIds(),
         )
+        // A cloned profile is a copy of its source, key included: a Hermes profile without its
+        // secret is a profile that answers 401 on the first message.
+        getAgentBackendSecret(source.id).takeIf { it.isNotBlank() }?.let { setAgentBackendSecret(id, it) }
         saveAgentProfiles(_agentProfilesFlow.value + profile)
         return profile
     }
@@ -312,7 +317,72 @@ class AppSettings(internal val settings: Settings) {
         }
         saveAgentProfiles(remaining)
         deleteAgentProfileFiles(id)
+        settings.remove(backendSecretKey(id))
         return true
+    }
+
+    /** One place for the storage key: three call sites must never drift apart. */
+    private fun backendSecretKey(profileId: String): String = "backend_secret_$profileId"
+
+    /**
+     * Backend key/password of [profileId]. It is stored here, not in [AgentProfile], so that no
+     * `profile.json`, `profile.md` or settings export can carry it — the UI only learns whether one
+     * is set, never the value.
+     */
+    fun getAgentBackendSecret(profileId: String): String = settings.getString(backendSecretKey(profileId), "")
+
+    /** Blank clears the stored secret instead of storing an empty one. */
+    fun setAgentBackendSecret(profileId: String, secret: String) {
+        if (secret.isBlank()) {
+            settings.remove(backendSecretKey(profileId))
+        } else {
+            settings.putString(backendSecretKey(profileId), secret)
+        }
+    }
+
+    /** Backend choice plus connection for one profile; the secret stays in [setAgentBackendSecret]. */
+    fun setAgentProfileBackend(id: String, backend: AgentBackend, connection: BackendConnection?): Boolean {
+        val current = _agentProfilesFlow.value
+        val existing = current.firstOrNull { it.id == id } ?: return false
+        // Switching engines must not look like a lost conversation: the profile keeps its
+        // hermesSessionId and the local chat history is stored elsewhere, untouched.
+        // The stored key is kept on purpose when the profile goes back to Pots: it is the owner's
+        // credential for a Hermes they configured earlier, and dropping it would silently make a
+        // switch back ask for the key again. Deleting the profile is what removes it.
+        //
+        // The session id is the one thing that must NOT survive an address change: a session lives
+        // on one Hermes, and the old id would make the new server answer 409/404 forever. Going
+        // back to Pots clears the connection, so the next switch to Hermes is an address change
+        // too and starts a fresh server session — the local chat history is what carries the
+        // conversation across, and it is stored elsewhere, untouched.
+        val addressChanged = connection != null &&
+            existing.connection?.baseUrl?.trim() != connection.baseUrl.trim()
+        val sessionSurvives = !addressChanged
+        saveAgentProfiles(
+            current.map {
+                if (it.id == id) {
+                    it.copy(
+                        backend = backend,
+                        connection = connection,
+                        hermesSessionId = if (sessionSurvives) it.hermesSessionId else null,
+                    )
+                } else {
+                    it
+                }
+            },
+        )
+        return true
+    }
+
+    /**
+     * The Hermes session this profile continues. Not a secret, and deliberately stored with the
+     * profile: continuing the conversation is the whole point of the id, and a profile without one
+     * starts a new server-side session on its next turn.
+     */
+    fun setAgentProfileHermesSession(id: String, sessionId: String) {
+        val current = _agentProfilesFlow.value
+        if (current.none { it.id == id }) return
+        saveAgentProfiles(current.map { if (it.id == id) it.copy(hermesSessionId = sessionId) else it })
     }
 
     fun setProfileEnabledMcpServerIds(ids: Set<String>) {
@@ -1009,6 +1079,44 @@ class AppSettings(internal val settings: Settings) {
         settings.putBoolean(KEY_WEB_PANEL_AUTOSTART + panelId, prefs.autostart)
     }
 
+    /**
+     * The sandbox's own `api_server` — where it listens and the bearer key its `.env` carries —
+     * or null before Pots has ever had to generate one.
+     *
+     * One endpoint for the whole app, not one per profile: there is one Hermes gateway in the
+     * sandbox, and two profiles pointing at it differ in their own address field, not in the
+     * server. The key lives here rather than in an [AgentProfile] for the same reason every other
+     * backend secret does: profiles are mirrored to `profile.json|md` and to a settings export.
+     */
+    fun getSandboxHermesApi(): SandboxHermesApi? {
+        val key = settings.getStringOrNull(KEY_SANDBOX_HERMES_API_KEY)?.takeIf { it.isNotEmpty() } ?: return null
+        val port = settings.getInt(KEY_SANDBOX_HERMES_API_PORT, SandboxHermes.PREFERRED_API_PORT)
+        return SandboxHermesApi(port, key)
+    }
+
+    fun setSandboxHermesApi(api: SandboxHermesApi) {
+        settings.putInt(KEY_SANDBOX_HERMES_API_PORT, api.port)
+        settings.putString(KEY_SANDBOX_HERMES_API_KEY, api.key)
+    }
+
+    /**
+     * The sandbox's `api_server`, generating the key on first need and moving the port when
+     * [port] names a free one.
+     *
+     * The key is generated once and never rotated on its own: the gateway reads it at start and
+     * every profile that dials the sandbox stores a copy, so a new key per call would lock them
+     * all out. The port moves because the preferred one can be taken — the caller passes the free
+     * port it picked, and the address the sheet shows follows it.
+     */
+    fun ensureSandboxHermesApi(port: Int? = null): SandboxHermesApi {
+        val stored = getSandboxHermesApi()
+        val resolvedPort = port ?: stored?.port ?: SandboxHermes.PREFERRED_API_PORT
+        val key = stored?.key ?: SandboxHermes.generateKey()
+        val api = SandboxHermesApi(resolvedPort, key)
+        if (api != stored) setSandboxHermesApi(api)
+        return api
+    }
+
     fun getScheduledTasksJson(): String = settings.getString(KEY_SCHEDULED_TASKS, "[]")
 
     fun setScheduledTasksJson(json: String) {
@@ -1394,6 +1502,10 @@ class AppSettings(internal val settings: Settings) {
         const val KEY_POTS_BUILD_LAUNCH_AGENT = "pots_build_launch_agent"
         const val KEY_WEB_PANEL_PASSWORD = "web_panel_password_"
         const val KEY_WEB_PANEL_AUTOSTART = "web_panel_autostart_"
+
+        /** The sandbox's `api_server` endpoint and key — see [SandboxHermesApi]. */
+        const val KEY_SANDBOX_HERMES_API_PORT = "sandbox_hermes_api_port"
+        const val KEY_SANDBOX_HERMES_API_KEY = "sandbox_hermes_api_key"
 
         // Basic memory guidance shared by every chat variant. The advanced `## Structured
         // Learning` block lives in `ChatSystemPromptBuilder.DEFAULT_STRUCTURED_LEARNING_SECTION`
