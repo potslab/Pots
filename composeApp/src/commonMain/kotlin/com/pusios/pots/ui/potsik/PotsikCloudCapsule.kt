@@ -255,11 +255,9 @@ fun PotsikCloudCapsule(
                     } else {
                         PotsikCloudPill(
                             state = state,
-                            shot = shot,
                             onPillTap = onPillTap,
                             onCancel = onCancel,
                             onRetry = onRetry,
-                            onRemoveShot = onRemoveShot,
                             onOpenSettings = onOpenSettings,
                         )
                     }

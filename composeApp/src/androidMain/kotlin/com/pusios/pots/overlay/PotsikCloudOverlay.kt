@@ -1147,7 +1147,9 @@ internal class PotsikCloudOverlay(
                 handsFree.finishListening()
                 // The field is where the text goes. The loop already let go of
                 // the microphone, so opening it cannot collide with a session.
-                setState(question.textInputState())
+                // «Экран» sends the frame at once — there is no pending shot to
+                // keep attached, so the field opens plain.
+                setState(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
             }
 
             is PotsikVoiceOutcome.Cancel -> {
