@@ -1,6 +1,6 @@
 // The junk gate: what the recognizer produced goes through here before it is
-// written into a session. The rules come from the live measurements in
-// `docs/features/pin-session.md` §5 — most of the junk a continuous session sees
+// written into a session. The rules are the ones `docs/features/pin-session.md`
+// argues for under «The junk filter» — most of the junk a continuous session sees
 // is *empty*, so the gate is mostly a text and duration filter, and confidence
 // is only a tie-breaker (Vosk quantises it to 1.000).
 
@@ -81,6 +81,9 @@ data class SegmentGateRules(
  * a stored session is resumed.
  */
 class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
+
+    /** A pause longer than this ends a sentence, so a resumed session leaves one. */
+    val mergeGapMs: Long get() = rules.mergeGapMs
 
     private class Kept(val endMs: Long, val normalized: String)
 

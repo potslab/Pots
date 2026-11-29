@@ -30,6 +30,18 @@ Closing the capsule, hiding the character, the app coming back or the screen
 going off all mean the same thing as «завершить»: the transcript is analysed and
 the card lands in the chat.
 
+Pause is not finish. A pause closes the microphone and keeps the session; the
+bubble then offers «продолжить», which reopens the recognizer and continues the
+same transcript with the same numbering. Only «завершить» (or one of the closes
+above) starts the analysis.
+
+A finish waits a moment for the recognizer's last fragment — the words the user
+was saying when they tapped — and gives up after three seconds if the engine
+never answers: a recognizer that was cancelled underneath the session (the
+system took the microphone away) answers nothing at all, and a session that
+waited for it would never produce a card and would block «Пин» until the process
+restarts.
+
 ### The junk filter
 
 Continuous recognition hears a lot of nothing. Every fragment is judged before it
@@ -117,8 +129,12 @@ second tap creates nothing. «Пропустить» creates nothing and is reme
   dies.
 - **The screen off, a missing microphone permission and a turn in progress** are
   refused the same way the voice button refuses them: the pill says why.
-- **A phone call** stops the recognizer the way it stops any recording; the
-  session is kept and can be resumed from the bubble.
+- **A phone call** takes the microphone away, and the app does not ask for audio
+  focus yet: the recognizer fails, the session goes to «пауза» with the error on
+  the bubble, and «продолжить» restarts it after the call. Nothing is analysed
+  until the user ends the session, so a call in the middle costs nothing. A
+  session that had not kept a single fragment by then is not worth keeping: it
+  ends, and the chat says it heard nothing.
 - **The session is not in the logs.** No fragment, no transcript, no session id is
   written to a log line: a transcript is somebody's conversation.
 
@@ -166,7 +182,7 @@ second tap creates nothing. «Пропустить» creates nothing and is reme
 | `pin_session_added`, `pin_session_skipped`, `pin_session_added_count` | what a tap did |
 | `pin_session_transcript`, `pin_session_delete`, `pin_session_deleted` | the transcript and the way out |
 | `pin_session_failed`, `pin_session_empty`, `pin_session_partial` | what the analysis managed |
-| `pin_session_no_access`, `pin_session_missing` | the two refusals of the card |
+| `pin_session_missing` | the card's refusal when the session is gone |
 | `pin_session_edit_title`, `pin_session_edit_when`, `pin_session_save`, `pin_session_cancel` | the edit row |
 
 ## Key Files

@@ -76,6 +76,9 @@ class PinSessionController(
         speechToText = speechToText,
         clock = now,
         onKept = ::keep,
+        // The stop guard runs here: the scope outlives the overlay window, so a
+        // session closed by the window still gets its card.
+        scope = scope,
     )
 
     private val _state = MutableStateFlow(PinRunState())
@@ -92,7 +95,13 @@ class PinSessionController(
                 _state.value = current.copy(
                     phase = when (recorded.phase) {
                         PinRecorderPhase.Listening -> PinRunPhase.Listening
-                        PinRecorderPhase.Paused -> PinRunPhase.Paused
+                        // A stop closes the microphone through the same call as a
+                        // pause and waits for the engine's tail; that wait is the
+                        // beginning of the analysis, not a session the user can
+                        // resume, so the bubble must not offer «продолжить» there.
+                        PinRecorderPhase.Paused ->
+                            if (recorder.isFinishing) PinRunPhase.Analysing else PinRunPhase.Paused
+
                         PinRecorderPhase.Finished -> PinRunPhase.Analysing
                         // The recorder going idle is either a cancel or the end of an
                         // analysis; the analysis keeps its own phase until it lands.

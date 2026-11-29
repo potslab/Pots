@@ -479,6 +479,15 @@ internal class PotsikCloudOverlay(
 
     /** Takes the window down now — no fade: the caller is a rotation, the app coming back or screen off. */
     fun close() {
+        // «Пин» first, and before the recognizer is touched: its recorder ends the
+        // session by asking the engine for the last fragment, and the engine here is
+        // the one the dialogue shares. handsFree.stop() cancels it, a cancelled
+        // recognizer answers nothing, and a finish issued after it would wait for a
+        // tail that never comes — no card, and «Пин» refusing to start again. The
+        // window going away is «завершить», so this happens even when there is no
+        // view left to remove.
+        if (pinRun.value.isLive) pin?.finish()
+        pinRun.value = PinRunState()
         // The window is going away, so no question of it is «on its way out» any
         // more: a flag left up here would be inherited by the next opening of the
         // cloud, whose window is the same object.
@@ -511,12 +520,6 @@ internal class PotsikCloudOverlay(
             PotsikCloudDraft.set(joinDictation(PotsikCloudDraft.text.value, said))
         }
         handsFree.stop()
-        // A session that is still open when the window goes is not thrown away
-        // with it: «завершить» is what the close means for «Пин», and the card
-        // lands in the chat. The analysis runs in this scope, which outlives the
-        // window — the store is what the card is drawn from, not the bubble.
-        if (pinRun.value.isLive) pin?.finish()
-        pinRun.value = PinRunState()
         PotsikCloudVoice.setActive(false)
         asker.reset()
         // A question nobody will answer now must not leave a marker behind that
@@ -585,11 +588,10 @@ internal class PotsikCloudOverlay(
      * failed and waits for its retry. Both are the plate with its four actions,
      * so both take the bubble's own size and its placement order.
      */
-    private fun isVoiceBubble(state: PotsikCloudState): Boolean =
-        potsikCloudShowsVoiceBubble(state, handsFree.recording.value != null) ||
-            // The session bubble is as wide as the voice one and never fits beside
-            // him either, so it takes the same order — above, then below.
-            state.phase == PotsikCloudPhase.PinRecording
+    private fun isVoiceBubble(state: PotsikCloudState): Boolean = potsikCloudShowsVoiceBubble(state, handsFree.recording.value != null) ||
+        // The session bubble is as wide as the voice one and never fits beside
+        // him either, so it takes the same order — above, then below.
+        state.phase == PotsikCloudPhase.PinRecording
 
     private fun place(params: WindowManager.LayoutParams, pet: WindowManager.LayoutParams) {
         val metrics = context.resources.displayMetrics

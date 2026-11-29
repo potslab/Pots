@@ -5,6 +5,7 @@ package com.pusios.pots.pinsession
 
 import com.pusios.pots.handsfree.RecognitionProfile
 import com.pusios.pots.handsfree.SpeechToText
+import com.pusios.pots.handsfree.SpeechToTextError
 import com.pusios.pots.handsfree.SpeechToTextListener
 
 /** The store's files, in memory: a test asserts what was written without a disk. */
@@ -53,7 +54,14 @@ class FakePinSpeechToText : SpeechToText {
 
     override val isAvailable: Boolean = true
 
-    private var listener: SpeechToTextListener? = null
+    /**
+     * Every listener the recorder has given us, in order. A resume is a new run, so
+     * a test can answer the *old* one to prove its finalisation is ignored.
+     */
+    val listeners = mutableListOf<SpeechToTextListener>()
+
+    /** False when the engine does not answer a stop: a cancelled recognizer says nothing. */
+    var answersStop = true
 
     var starts = 0
         private set
@@ -62,21 +70,28 @@ class FakePinSpeechToText : SpeechToText {
         private set
 
     override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
-        this.listener = listener
+        listeners += listener
         starts++
         lastProfile = profile
     }
 
     /** The engine finalises asynchronously and then reports the session over. */
     override fun stop() {
-        listener?.onResult("")
+        if (answersStop) listeners.lastOrNull()?.onResult("")
     }
 
-    override fun cancel() {
-        listener = null
-    }
+    override fun cancel() = Unit
 
     fun say(text: String, startMs: Long, endMs: Long) {
-        listener?.onSegment(text, startMs, endMs)
+        listeners.lastOrNull()?.onSegment(text, startMs, endMs)
+    }
+
+    /** Answers one run — the last by default — the way a finished engine does. */
+    fun emitResult(text: String = "", run: Int = listeners.lastIndex) {
+        listeners.getOrNull(run)?.onResult(text)
+    }
+
+    fun emitError(error: SpeechToTextError, run: Int = listeners.lastIndex) {
+        listeners.getOrNull(run)?.onError(error)
     }
 }

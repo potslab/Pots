@@ -1215,10 +1215,6 @@
     <string name="pin_session_priority_high">высокий</string>
     <string name="pin_session_due">до %1$s</string>
     <string name="pin_session_sources">из %1$d фрагм.</string>
-    <string name="pin_session_no_access">Нет доступа к календарю</string>
-    <string name="pin_session_mic_busy">Сначала остановите непрерывную запись</string>
-    <string name="pin_session_start_failed">Не удалось начать сессию</string>
-    <string name="pin_session_analysing_progress">Разбираю %1$d из %2$d</string>
     <string name="vault_title">Менеджер паролей</string>
     <string name="vault_unavailable">Менеджер паролей недоступен на этой платформе</string>
     <string name="vault_setup_title">Создайте хранилище</string>

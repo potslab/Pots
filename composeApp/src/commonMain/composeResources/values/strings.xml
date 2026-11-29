@@ -1214,10 +1214,6 @@
     <string name="pin_session_priority_high">high</string>
     <string name="pin_session_due">by %1$s</string>
     <string name="pin_session_sources">from %1$d fragments</string>
-    <string name="pin_session_no_access">No calendar access</string>
-    <string name="pin_session_mic_busy">Stop the continuous session first</string>
-    <string name="pin_session_start_failed">Couldn\'t start the session</string>
-    <string name="pin_session_analysing_progress">Analysing %1$d of %2$d</string>
     <string name="vault_title">Password manager</string>
     <string name="vault_unavailable">The password manager is not available on this platform</string>
     <string name="vault_setup_title">Create your vault</string>

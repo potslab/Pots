@@ -64,32 +64,40 @@ object PinDateField {
     fun parse(text: String, referenceMs: Long, zone: TimeZone): Long? {
         val trimmed = text.trim().replace(',', ' ')
         val parts = trimmed.split(WHITESPACE).filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return null
+        if (parts.isEmpty() || parts.size > 2) return null
         val reference = Instant.fromEpochMilliseconds(referenceMs).toLocalDateTime(zone)
-        val time = parts.getOrNull(1)?.let(::parseTime)
-        if (parts.size > 2) return null
+        // Two tokens are a date and a time; one token is either. A second token that
+        // is not a time is a typo, and «04.12 25:00» must not quietly become 09:00.
+        val time = if (parts.size == 2) parseTime(parts[1]) ?: return null else parseTime(parts[0])
         if (time != null && parts.size == 1) {
             // Only a time: today, in the reference zone.
-            return LocalDateTime(reference.year, reference.monthNumber, reference.dayOfMonth, time.first, time.second)
-                .toInstant(zone)
-                .toEpochMilliseconds()
+            return at(reference.year, reference.monthNumber, reference.dayOfMonth, time.first, time.second, zone)
         }
         val date = parseDate(parts[0]) ?: return null
         val year = date.third ?: reference.year
         val hour = time?.first ?: 9
         val minute = time?.second ?: 0
         // parseDate answers (day, month, year); LocalDateTime wants (year, month, day).
-        var millis = LocalDateTime(year, date.second, date.first, hour, minute)
-            .toInstant(zone)
-            .toEpochMilliseconds()
+        val millis = at(year, date.second, date.first, hour, minute, zone) ?: return null
         if (date.third == null && millis < referenceMs - HALF_YEAR_MS) {
             // A day without a year that already passed: it is the next one.
-            millis = LocalDateTime(year + 1, date.second, date.first, hour, minute)
-                .toInstant(zone)
-                .toEpochMilliseconds()
+            return at(year + 1, date.second, date.first, hour, minute, zone)
         }
         return millis
     }
+
+    /**
+     * A typed date that does not exist is refused here and not thrown at the card.
+     *
+     * «31.02» passes the shape check of [parseDate] — it has a day and a month in
+     * range — but there is no 31 February, and `LocalDateTime` answers with an
+     * `IllegalArgumentException` that would take the whole app down from the card's
+     * coroutine. The field is typed by a human, so a typo is the expected input.
+     */
+    private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: TimeZone): Long? =
+        runCatching {
+            LocalDateTime(year, month, day, hour, minute).toInstant(zone).toEpochMilliseconds()
+        }.getOrNull()
 
     /** «18:00» → (18, 0). */
     private fun parseTime(text: String): Pair<Int, Int>? {

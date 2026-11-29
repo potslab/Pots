@@ -98,6 +98,41 @@ class PinSessionControllerTest {
     }
 
     @Test
+    fun `pausing a session does not analyse it`() = runTest {
+        val store = store()
+        val stt = FakePinSpeechToText()
+        val posted = mutableListOf<String>()
+        val controller = PinSessionController(
+            store = store,
+            speechToText = stt,
+            model = quietModel,
+            scope = scopeForController(),
+            now = { now },
+            postMessage = { posted += it },
+        )
+
+        controller.start()
+        advanceUntilIdle()
+        stt.say("позвони маме завтра утром", 0, 2_000)
+        controller.pause()
+        advanceUntilIdle()
+
+        assertEquals(PinRunPhase.Paused, controller.state.value.phase)
+        assertTrue(posted.isEmpty(), "a pause is not a finish: no card, no analysis")
+        assertEquals(PinSessionState.Recording, store.load("pin-$now")!!.state)
+
+        controller.resume()
+        advanceUntilIdle()
+        assertEquals(PinRunPhase.Listening, controller.state.value.phase)
+        assertEquals(2, stt.starts, "«продолжить» reopens the recognizer")
+
+        controller.finish()
+        advanceUntilIdle()
+        assertEquals(1, posted.size)
+        assertEquals(PinSessionState.Ready, store.load("pin-$now")!!.state)
+    }
+
+    @Test
     fun `a session that heard nothing says so and leaves no file`() = runTest {
         val store = store()
         val posted = mutableListOf<String>()

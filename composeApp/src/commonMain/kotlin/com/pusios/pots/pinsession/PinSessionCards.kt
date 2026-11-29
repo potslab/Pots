@@ -103,13 +103,17 @@ object PinSessionCards {
         val actions = actions ?: return
         val store = store ?: return
         scope.launch {
-            val message = actions.edit(
-                sessionId = sessionId,
-                itemId = itemId,
-                title = title,
-                whenText = whenText,
-                referenceMs = Clock.System.now().toEpochMilliseconds(),
-            )
+            // A tap is not allowed to take the process down: this coroutine has no
+            // supervisor to catch it, and the card would simply vanish.
+            val message = runCatching {
+                actions.edit(
+                    sessionId = sessionId,
+                    itemId = itemId,
+                    title = title,
+                    whenText = whenText,
+                    referenceMs = Clock.System.now().toEpochMilliseconds(),
+                )
+            }.getOrElse { "не удалось сохранить" }
             withContext(Dispatchers.Default) { store.load(sessionId) }?.let(::publish)
             setMessage(sessionId, message)
         }

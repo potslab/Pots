@@ -5,9 +5,10 @@
 // being decoded, and the result and the user's decisions are saved next to it, so
 // the card in the chat survives a restart.
 //
-// No audio is stored — the measurements in `docs/features/pin-session.md` §8 put
-// Opus at 7 MB/h and raw PCM at 115 MB/h, and the analysis needs the text, not the
-// sound. Nothing here is logged: a transcript is somebody's conversation.
+// No audio is stored — the measurements behind the feature put Opus at 7 MB/h and
+// raw PCM at 115 MB/h (`docs/features/pin-session.md`, «Storage and privacy»), and
+// the analysis needs the text, not the sound. Nothing here is logged: a transcript
+// is somebody's conversation.
 
 package com.pusios.pots.pinsession
 
