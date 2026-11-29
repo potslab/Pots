@@ -454,7 +454,7 @@ private fun TaskDetailsSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 TaskStatePill(state = row.state)
-                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).handCursor()) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp).handCursor()) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = stringResource(Res.string.settings_task_close),
@@ -678,7 +678,7 @@ private fun TaskEditorSheet(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).handCursor()) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp).handCursor()) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = stringResource(Res.string.settings_task_close),
