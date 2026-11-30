@@ -5,6 +5,7 @@ import android.util.Log
 import com.pusios.pots.companion.CopotsApprovalRelay
 import com.pusios.pots.companion.CopotsConfirmFrames
 import com.pusios.pots.companion.CopotsConfirmRelay
+import com.pusios.pots.companion.CopotsLook
 import com.pusios.pots.companion.CopotsSpeechFeed
 import com.pusios.pots.companion.CopotsSttRoute
 import com.pusios.pots.companion.CopotsTurnGate
@@ -21,10 +22,13 @@ import com.pusios.pots.speech.sherpa.SherpaSttModels
 import com.pusios.pots.speech.vosk.VoskModels
 import com.pusios.pots.ui.chat.History
 import com.pusios.pots.ui.chat.lastRenderedAssistant
+import com.pusios.pots.ui.potsik.PotsikLook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,6 +87,12 @@ internal class CoPhoneDialog(
     // approval nobody sees never produces a reply at all.
     private val approvals = CopotsApprovalRelay()
     private var approvalJob: Job? = null
+
+    /** The look last sent to the cube, so an unchanged one is not sent twice. */
+    private var lastLookSent: PotsikLook? = null
+
+    /** Follows the active agent's look while the link is up. */
+    private var lookJob: Job? = null
 
     init {
         live = this
@@ -150,18 +160,27 @@ internal class CoPhoneDialog(
             }
         }
         startConfirmRelay()
+        watchLook()
     }
 
     fun sendLook() {
+        if (peerMac == null) return
         val look = repository.potsikLookFlow.value
-        val outfits = listOf("NONE", "TANOOKI", "UNICORN", "TINFOIL", "SHADOW", "PLUMBER", "TALLBRO", "SPACE", "BLUEBLUR", "CAPTAIN", "WOLFPELT", "CHROMEWING", "VOIDEYE", "PARKA", "SHARK", "YZZERD", "OVER9000", "SHAMBLER", "TH3_0N3", "STRIPES")
-        sendText(
-            JSONObject().put("type", "look")
-                .put("outfit", outfits.indexOf(look.outfit.name).coerceAtLeast(0))
-                .put("shirt", look.shirtColor.index).put("shorts", look.shortsColor.index)
-                .put("shoes", look.shoesColor.index).put("shade", look.shadeTint.ordinal)
-                .put("glasses", if (look.glassesOn) 1 else 0).put("lashes", if (look.lashesOn) 1 else 0).toString(),
-        )
+        if (look == lastLookSent) return  // the same look twice changes nothing on the cube
+        lastLookSent = look
+        for (frame in CopotsLook.frames(look)) sendText(frame)
+        Log.i(TAG, "look: outfit ${look.outfit.name}")
+    }
+
+    /**
+     * The active agent's look can be edited in the app while the cube is on:
+     * the character follows the setting instead of waiting for a reconnect.
+     */
+    private fun watchLook() {
+        lookJob?.cancel()
+        lookJob = scope.launch {
+            repository.potsikLookFlow.drop(1).collect { sendLook() }
+        }
     }
 
     fun onDisconnected(mac: String) {
@@ -169,6 +188,9 @@ internal class CoPhoneDialog(
             peerMac = null
             resetAudioState()
             stopConfirmRelay()
+            lookJob?.cancel()
+            lookJob = null
+            lastLookSent = null  // a new link starts from the current look, not the old one
             Log.i(TAG, "dialog: disconnected $mac")
         }
     }
@@ -189,8 +211,10 @@ internal class CoPhoneDialog(
                     sendLook()
                     // The device and phone share the currently open conversation.
                     sendHistory()
-                    // ...and the agents it may switch to (its VOL- menu).
+                    // ...and the agents it may switch to (its VOL- menu), and the
+                    // chats it may return to (its session list).
                     sendProfiles()
+                    sendSessions()
                     startDialog()
                 }
 
@@ -270,6 +294,11 @@ internal class CoPhoneDialog(
     private fun newSession() {
         if (turnRunning) return
         runCatching { repository.startNewChat() }
+        // The cube's chat list follows the fresh chat: without the snapshot its
+        // picker would keep pointing at the chat that is no longer open. No
+        // history here — the firmware already cleared the screen for the new
+        // chat, and a transcript card would land on top of that.
+        sendSessions()
         Log.i(TAG, "dialog: fresh chat for the voice session")
     }
 
@@ -835,18 +864,53 @@ internal class CoPhoneDialog(
     private fun selectAgent(id: String) {
         if (id.isBlank()) return
         scope.launch {
-            val ok = try {
-                repository.activateAgentProfile(id)
-            } catch (t: Throwable) {
-                Log.w(TAG, "profile.select: switch failed", t)
-                false
+            val known = runCatching { repository.getAgentProfiles().any { it.id == id } }.getOrDefault(false)
+            if (!known) {
+                sendProfileReply(id, error = "unknown")
+                Log.i(TAG, "profile.select $id -> unknown")
+                return@launch
             }
-            val reply = JSONObject().put("type", "profile")
-            if (ok) reply.put("profile", id) else reply.put("error", "unknown")
-            sendText(reply.toString())
-            Log.i(TAG, "profile.select $id -> $ok")
-            if (ok) sendProfiles()
+            // The cube drops the link when a switch goes unanswered for 15 s
+            // (kProfileReplyMs), and activating a profile can spend that long
+            // reconnecting MCP servers and opening the new chat. The active
+            // profile is persisted first, so the answer goes out the moment the
+            // app really answers as that agent, and the rest finishes behind it.
+            val activation = launch { runCatching { repository.activateAgentProfile(id) } }
+            if (!awaitActive(id, activation)) {
+                sendProfileReply(id, error = "busy")
+                Log.w(TAG, "profile.select $id -> not active in time")
+                return@launch
+            }
+            sendProfileReply(id, error = null)
+            sendLook()  // the new agent's character, before the slower refresh below
+            activation.join()
+            // The new agent answers in its own chat: the cube's transcript, its
+            // chat list and its grid all follow, or they would keep showing the
+            // agent that just stepped aside.
+            sendProfiles()
+            sendSessions()
+            sendHistory()
+            Log.i(TAG, "profile.select $id -> switched")
         }
+    }
+
+    private fun sendProfileReply(id: String, error: String?) {
+        val reply = JSONObject().put("type", "profile")
+        if (error == null) reply.put("profile", id) else reply.put("error", error)
+        sendText(reply.toString())
+    }
+
+    /** True once the app really answers as [id]; the wait is bounded by the cube's own deadline. */
+    private suspend fun awaitActive(id: String, activation: Job): Boolean {
+        val deadline = System.currentTimeMillis() + PROFILE_ACK_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (repository.getActiveAgentProfile().id == id) return true
+            // The activation finished without switching (a refusal): no point in
+            // sitting out the rest of the deadline.
+            if (activation.isCompleted) break
+            delay(50)
+        }
+        return repository.getActiveAgentProfile().id == id
     }
 
     /** The heartbeat chat's token in the current snapshot, publishing one if needed. */
@@ -861,9 +925,23 @@ internal class CoPhoneDialog(
     private fun switchSession(shortId: String) {
         val idx = shortId.toIntOrNull() ?: return
         val real = sessionIds.getOrNull(idx) ?: return
+        if (turnRunning) {
+            // The answer in flight belongs to the chat that is open; switching
+            // under it would drop the reply into the wrong chat. Nothing is sent
+            // to confirm the pick either — `h_history` would flash "switched" on
+            // a switch that did not happen — so the cube's own 10 s wait ends
+            // with "no confirmation" while the status line says why.
+            sendStatus("Идёт ответ, переключусь после.")
+            return
+        }
         try {
+            if (speechStarted) abortSpeech()  // the old chat's voice stops with the old chat
             repository.loadConversation(real)
             sendHistory()
+            // The active row in the cube's list follows the switch. History goes
+            // first: it is what confirms the pick on the device, and only then
+            // does the fresh snapshot apply.
+            sendSessions()
         } catch (t: Throwable) {
             Log.w(TAG, "switch session failed", t)
         }
@@ -1115,6 +1193,13 @@ internal class CoPhoneDialog(
         private const val SPEECH_END = "\u0000"
         private const val HEARTBEAT_TITLE = "Пульс"
         private const val NOTIFY_MAX_CHARS = 400
+
+        /**
+         * How long the answer to `profile.select` may wait for the app to
+         * really answer as the new agent. The cube closes the link after 15 s
+         * without an answer (`kProfileReplyMs`), so this stays inside it.
+         */
+        private const val PROFILE_ACK_MS = 12_000L
 
         /**
          * The bridge that is currently wired to a cube, if any. Background runs
