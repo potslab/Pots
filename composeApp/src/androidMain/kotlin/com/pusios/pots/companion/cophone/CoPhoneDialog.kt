@@ -844,7 +844,13 @@ internal class CoPhoneDialog(
      * The agents this app offers, for the cube's grid (its VOL- menu): one cell
      * per agent plus the device's own Settings cell, exactly as the HerPots
      * plugin's bot picker worked. `active` marks the one answering now.
+     *
+     * Public because the link calls it as soon as it is authenticated: the grid
+     * has to be warm before the owner presses for it, or the first press is a
+     * round trip to a menu that is not there yet.
      */
+    fun sendRoster() = sendProfiles()
+
     private fun sendProfiles() {
         val profiles = repository.getAgentProfiles()
         val items = org.json.JSONArray()

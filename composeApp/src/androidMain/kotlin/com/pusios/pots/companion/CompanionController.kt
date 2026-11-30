@@ -172,6 +172,10 @@ class CompanionControllerImpl(
                     prefs.connectedAtMs = System.currentTimeMillis()
                     _status.value = CompanionStatus.Available
                     dialog?.sendLook()
+                    // The agent grid is one press away from the Ready screen: the
+                    // roster goes out now, not on the first press, so the menu is
+                    // warm before the owner reaches for it.
+                    dialog?.sendRoster()
                 }
             }
         }
