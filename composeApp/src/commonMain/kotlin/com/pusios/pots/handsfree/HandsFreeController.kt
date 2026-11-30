@@ -47,6 +47,14 @@ enum class HandsFreeStatus {
  * has to say whether speech is being heard and whether the engine is finalising.
  */
 enum class RecordingPhase {
+    /**
+     * The engine is measuring the room — about half a second at the start of a
+     * session. Speech cannot be told from background before that, so the
+     * indicator says what it is doing instead of showing a live wave that means
+     * nothing yet.
+     */
+    Calibrating,
+
     /** The microphone is open, nothing above the speech threshold yet. */
     Listening,
 
@@ -79,6 +87,11 @@ data class HandsFreeRecording(
     val level: Float,
     val startedAt: TimeMark,
     val error: SpeechToTextError? = null,
+    /**
+     * The measured background of the room, `0..1`, or null before the engine
+     * has finished measuring it. Drives the wave's scale and the «шумно» hint.
+     */
+    val noiseFloor: Float? = null,
 )
 
 /**
@@ -461,12 +474,19 @@ class HandsFreeController(
                 override fun onLevel(level: Float) {
                     if (id != sessionId) return
                     val clamped = level.coerceIn(0f, 1f)
+                    // Engines that measure the room send the level relative to
+                    // it, so this threshold means "this far above the
+                    // background", not an absolute loudness.
                     val speaking = clamped >= SPEECH_LEVEL_THRESHOLD
                     if (speaking) noteActivity()
                     updateRecording { current ->
                         current.copy(
                             level = clamped,
-                            phase = if (speaking) RecordingPhase.SpeechDetected else current.phase,
+                            phase = if (speaking && current.phase != RecordingPhase.Calibrating) {
+                                RecordingPhase.SpeechDetected
+                            } else {
+                                current.phase
+                            },
                         )
                     }
                 }
@@ -475,6 +495,30 @@ class HandsFreeController(
                     if (id != sessionId) return
                     noteActivity()
                     updateRecording { it.copy(phase = RecordingPhase.SpeechDetected) }
+                }
+
+                override fun onSpeechEnd() {
+                    if (id != sessionId) return
+                    noteActivity()
+                    updateRecording {
+                        // The phrase is still being recorded; the wave simply
+                        // drops back to the room. Only the phase moves.
+                        if (it.phase == RecordingPhase.SpeechDetected) {
+                            it.copy(phase = RecordingPhase.Listening)
+                        } else {
+                            it
+                        }
+                    }
+                }
+
+                override fun onCalibrating() {
+                    if (id != sessionId) return
+                    updateRecording { it.copy(phase = RecordingPhase.Calibrating, level = 0f) }
+                }
+
+                override fun onNoiseFloor(level: Float) {
+                    if (id != sessionId) return
+                    updateRecording { it.copy(noiseFloor = level.coerceIn(0f, 1f)) }
                 }
 
                 override fun onFinalising() {

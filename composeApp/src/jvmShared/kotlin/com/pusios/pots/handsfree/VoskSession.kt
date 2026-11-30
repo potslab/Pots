@@ -63,6 +63,12 @@ internal class VoskSession(
 
     fun postSpeechStart() = deliver { listener.onSpeechStart() }
 
+    fun postSpeechEnd() = deliver { listener.onSpeechEnd() }
+
+    fun postCalibrating() = deliver { listener.onCalibrating() }
+
+    fun postNoiseFloor(level: Float) = deliver { listener.onNoiseFloor(level) }
+
     fun postPartial(text: String) = deliver { listener.onPartial(text) }
 
     fun postSegment(text: String, startMs: Long, endMs: Long) = deliver { listener.onSegment(text, startMs, endMs) }

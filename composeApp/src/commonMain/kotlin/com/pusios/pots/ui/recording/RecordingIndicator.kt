@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pusios.pots.handsfree.AdaptiveSpeechGate
 import com.pusios.pots.handsfree.HandsFreeRecording
 import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.SpeechToTextError
@@ -54,6 +55,8 @@ import pots.composeapp.generated.resources.handsfree_error_mic
 import pots.composeapp.generated.resources.handsfree_error_no_service
 import pots.composeapp.generated.resources.handsfree_error_no_speech
 import pots.composeapp.generated.resources.handsfree_error_service_unavailable
+import pots.composeapp.generated.resources.handsfree_hint_noisy
+import pots.composeapp.generated.resources.handsfree_state_calibrating
 import pots.composeapp.generated.resources.handsfree_state_error
 import pots.composeapp.generated.resources.handsfree_state_finalising
 import pots.composeapp.generated.resources.handsfree_state_listening
@@ -108,6 +111,7 @@ internal fun RecordingPlate(
     val elapsedMs = rememberRecordingElapsed(recording)
     val phase = recording.phase
     val stateText = when (phase) {
+        RecordingPhase.Calibrating -> stringResource(Res.string.handsfree_state_calibrating)
         RecordingPhase.Listening -> stringResource(Res.string.handsfree_state_listening)
         RecordingPhase.SpeechDetected -> stringResource(Res.string.handsfree_state_speech)
         RecordingPhase.Finalising -> stringResource(Res.string.handsfree_state_finalising)
@@ -125,6 +129,17 @@ internal fun RecordingPlate(
         }
     }
     val timerText = formatElapsed(elapsedMs)
+    // A room the engine itself calls loud is the one failure the user can fix
+    // on the spot: the hint takes the transcript's line until there is text.
+    val noisyHint = if (
+        recording.noiseFloor != null &&
+        recording.noiseFloor >= AdaptiveSpeechGate.NOISY_FLOOR &&
+        (phase == RecordingPhase.Calibrating || phase == RecordingPhase.Listening)
+    ) {
+        stringResource(Res.string.handsfree_hint_noisy)
+    } else {
+        null
+    }
     // The screen-reader text changes every five seconds, not on every tick: a
     // per-quarter-second announcement would flood the reader.
     val announcedMs = (elapsedMs / 1_000 / 5) * 5 * 1_000
@@ -181,13 +196,15 @@ internal fun RecordingPlate(
                     // stealing focus from the composer.
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                val line = errorText ?: transcript
+                val line = errorText ?: transcript.ifEmpty { noisyHint ?: "" }
                 if (line.isNotEmpty()) {
                     Text(
                         text = line,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (errorText != null) {
                             MaterialTheme.colorScheme.error
+                        } else if (noisyHint != null && transcript.isEmpty()) {
+                            MaterialTheme.colorScheme.tertiary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -279,7 +296,8 @@ internal fun RecordingAction(
  */
 @Composable
 private fun rememberRecordingElapsed(recording: HandsFreeRecording): Long {
-    val running = recording.phase == RecordingPhase.Listening ||
+    val running = recording.phase == RecordingPhase.Calibrating ||
+        recording.phase == RecordingPhase.Listening ||
         recording.phase == RecordingPhase.SpeechDetected
     var elapsed by remember(recording.startedAt) { mutableStateOf(0L) }
     LaunchedEffect(recording.startedAt, running) {

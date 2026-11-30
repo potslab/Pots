@@ -21,10 +21,12 @@
     <string name="settings_custom_model_hint">Enter a model id supported by your server, even if it is not listed above.</string>
     <string name="toggle_speech_output_content_description">Toggle speech output</string>
     <string name="handsfree_content_description">Hands-free voice mode</string>
+    <string name="handsfree_state_calibrating">Checking the room…</string>
     <string name="handsfree_state_listening">Listening…</string>
     <string name="handsfree_state_speech">Recording…</string>
     <string name="handsfree_state_finalising">Finishing…</string>
     <string name="handsfree_state_sending">Sending — tap to cancel</string>
+    <string name="handsfree_hint_noisy">Noisy here — speak closer to the mic</string>
     <string name="handsfree_state_error">Recording error</string>
     <string name="handsfree_error_no_speech">Nothing was heard</string>
     <string name="handsfree_error_mic">No microphone access</string>

@@ -39,6 +39,7 @@ data class PotsikVoiceButtons(
  * retry: there is nothing to send, and the loop is paused.
  */
 fun potsikVoiceButtons(phase: RecordingPhase): PotsikVoiceButtons = when (phase) {
+    RecordingPhase.Calibrating,
     RecordingPhase.Listening,
     RecordingPhase.SpeechDetected,
     -> PotsikVoiceButtons(

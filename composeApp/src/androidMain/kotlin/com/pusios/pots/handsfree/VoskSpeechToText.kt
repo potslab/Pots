@@ -116,6 +116,12 @@ class VoskSpeechToText(
             var sessionBytes = 0L
             var silentBytes = 0L
             var speechStarted = false
+            // The room is measured, not assumed: a street and a bedroom do not
+            // share a silence level (see [AdaptiveSpeechGate]).
+            val gate = AdaptiveSpeechGate()
+            var wasSpeaking = false
+            var floorReported = false
+            session.postCalibrating()
             // Where the fragment being decoded began, in bytes since the start of
             // the session. Only meaningful when the profile reports fragments.
             var segmentStartBytes = 0L
@@ -129,18 +135,33 @@ class VoskSpeechToText(
                 if (n == 0) continue
                 sessionBytes += n
 
-                val level = audioLevelOf(buffer, n)
+                val rawLevel = audioLevelOf(buffer, n)
+                val speaking = gate.observe(rawLevel)
                 // The wave is drawn from these values, so they go out as often as
                 // audio arrives (once per read, ≈ 64 ms) instead of on a timer.
-                session.postLevel(level)
-                if (level >= SPEECH_LEVEL_THRESHOLD) {
-                    silentBytes = 0
-                    if (!speechStarted) {
+                // The level is relative to the measured room: an absolute one is
+                // pinned near the top on a street and says nothing.
+                session.postLevel(gate.displayLevel(rawLevel))
+                if (!gate.isCalibrating && !floorReported) {
+                    floorReported = true
+                    session.postNoiseFloor(gate.noiseFloor)
+                }
+                if (speaking != wasSpeaking) {
+                    wasSpeaking = speaking
+                    if (speaking) session.postSpeechStart() else session.postSpeechEnd()
+                }
+                // The calibration window is neither speech nor silence: the
+                // user is being told to wait, so counting it as silence would
+                // spend the initial-silence budget before anyone spoke. The
+                // audio still goes to the recognizer — the first words may
+                // already be in it.
+                if (!gate.isCalibrating) {
+                    if (speaking) {
+                        silentBytes = 0
                         speechStarted = true
-                        session.postSpeechStart()
+                    } else {
+                        silentBytes += n
                     }
-                } else {
-                    silentBytes += n
                 }
 
                 if (recognizer.acceptWaveForm(buffer, n)) {
