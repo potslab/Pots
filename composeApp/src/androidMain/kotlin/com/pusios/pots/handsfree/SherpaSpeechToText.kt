@@ -133,6 +133,12 @@ class SherpaSpeechToText(
             var sessionBytes = 0L
             var silentBytes = 0L
             var speechStarted = false
+            // Same measured room as Vosk: a street and a bedroom do not share a
+            // silence level (see [AdaptiveSpeechGate]).
+            val gate = AdaptiveSpeechGate()
+            var wasSpeaking = false
+            var floorReported = false
+            post { listener.onCalibrating() }
             val buffer = ByteArray(READ_BUFFER_BYTES)
             while (!stopRequested && !cancelRequested) {
                 val n = recorder.read(buffer, 0, buffer.size)
@@ -144,18 +150,33 @@ class SherpaSpeechToText(
                 sessionBytes += n
                 phrase.write(buffer, 0, n)
 
-                val level = audioLevelOf(buffer, n)
+                val rawLevel = audioLevelOf(buffer, n)
+                val speaking = gate.observe(rawLevel)
                 // The wave is drawn from these values, so they go out as often as
                 // audio arrives (once per read, ≈ 64 ms) instead of on a timer.
-                post { listener.onLevel(level) }
-                if (level >= SPEECH_LEVEL_THRESHOLD) {
-                    silentBytes = 0
-                    if (!speechStarted) {
+                // The level is relative to the measured room: an absolute one is
+                // pinned near the top on a street and says nothing.
+                val display = gate.displayLevel(rawLevel)
+                post { listener.onLevel(display) }
+                if (!gate.isCalibrating && !floorReported) {
+                    floorReported = true
+                    val floor = gate.noiseFloor
+                    post { listener.onNoiseFloor(floor) }
+                }
+                if (speaking != wasSpeaking) {
+                    wasSpeaking = speaking
+                    if (speaking) post { listener.onSpeechStart() } else post { listener.onSpeechEnd() }
+                }
+                // The calibration window is neither speech nor silence, and the
+                // audio still goes into the phrase buffer: the first words may
+                // already be in it.
+                if (!gate.isCalibrating) {
+                    if (speaking) {
+                        silentBytes = 0
                         speechStarted = true
-                        post { listener.onSpeechStart() }
+                    } else {
+                        silentBytes += n
                     }
-                } else {
-                    silentBytes += n
                 }
 
                 val endOfSpeech = speechStarted && silentBytes >= END_OF_SPEECH_SILENCE_MS * BYTES_PER_MS

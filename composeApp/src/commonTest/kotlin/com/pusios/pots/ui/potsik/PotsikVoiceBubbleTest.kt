@@ -83,7 +83,9 @@ class PotsikVoiceBubbleTest {
 
     @Test
     fun `listening takes all four actions`() {
-        for (phase in listOf(RecordingPhase.Listening, RecordingPhase.SpeechDetected)) {
+        // Calibration is part of listening as far as the user is concerned: the
+        // microphone is open and every action must work from the first frame.
+        for (phase in listOf(RecordingPhase.Calibrating, RecordingPhase.Listening, RecordingPhase.SpeechDetected)) {
             val buttons = potsikVoiceButtons(phase)
             assertTrue(buttons.visible, "$phase")
             assertTrue(buttons.restart && buttons.keepText && buttons.cancel && buttons.send, "$phase")

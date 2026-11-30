@@ -321,7 +321,9 @@ internal class PotsikCloudOverlay(
      */
     val isRecording: Boolean
         get() = when (handsFree.recording.value?.phase) {
-            RecordingPhase.Listening, RecordingPhase.SpeechDetected, RecordingPhase.Finalising -> true
+            RecordingPhase.Calibrating, RecordingPhase.Listening,
+            RecordingPhase.SpeechDetected, RecordingPhase.Finalising,
+            -> true
             else -> false
         } || pinRun.value.isLive
 

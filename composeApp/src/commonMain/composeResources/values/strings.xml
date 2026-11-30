@@ -25,6 +25,7 @@
     <string name="handsfree_state_speech">Recording…</string>
     <string name="handsfree_state_finalising">Finishing…</string>
     <string name="handsfree_state_sending">Sending — tap to cancel</string>
+    <string name="handsfree_hint_noisy">Noisy here — speak closer to the mic</string>
     <string name="handsfree_state_error">Recording error</string>
     <string name="handsfree_error_no_speech">Nothing was heard</string>
     <string name="handsfree_error_mic">No microphone access</string>

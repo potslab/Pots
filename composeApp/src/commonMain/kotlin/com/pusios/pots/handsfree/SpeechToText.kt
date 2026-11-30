@@ -34,6 +34,32 @@ interface SpeechToTextListener {
     fun onSpeechStart() = Unit
 
     /**
+     * The engine heard speech end — the user stopped talking, not the session.
+     *
+     * Only engines that measure the room themselves report this
+     * ([com.pusios.pots.handsfree.AdaptiveSpeechGate]); the system recognizer
+     * has no such notion and leaves the phase alone.
+     */
+    fun onSpeechEnd() = Unit
+
+    /**
+     * The engine is measuring the room before it can tell speech from noise.
+     *
+     * Posted once, when the microphone opens. The indicator says so, because a
+     * hands-free mode that is silently listening to nothing looks broken.
+     */
+    fun onCalibrating() = Unit
+
+    /**
+     * The measured background level, `0..1` on the same scale as [onLevel].
+     *
+     * Posted once after calibration. A high value means the room itself is the
+     * problem — wind, traffic, a crowd — and the user should speak closer to
+     * the microphone; the indicator says that too.
+     */
+    fun onNoiseFloor(level: Float) = Unit
+
+    /**
      * The engine decided the utterance is over and is finalising it; the result
      * follows in a moment. Lets the indicator freeze its timer instead of
      * looking like it is still listening.
@@ -134,9 +160,12 @@ interface SpeechToText {
 /**
  * Microphone level (0..1) above which a frame counts as speech.
  *
- * Shared by the engines and the controller on purpose: an engine decides when
- * to finalise an utterance and the controller decides when a session is idle,
- * and both have to agree on what "the user is talking" means.
+ * The engines that measure the room ([AdaptiveSpeechGate]) send levels relative
+ * to the measured background, so for them this means "a fifth of the wave's
+ * span above the room" — the same number indoors and on a street. The system
+ * recognizer has no such notion and sends an absolute level; the number still
+ * separates talking from a quiet phone, and its own engine does the real
+ * endpointing anyway.
  */
 internal const val SPEECH_LEVEL_THRESHOLD = 0.25f
 

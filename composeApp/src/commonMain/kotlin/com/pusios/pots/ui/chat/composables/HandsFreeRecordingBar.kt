@@ -51,7 +51,9 @@ internal fun HandsFreeRecordingBar(
     modifier: Modifier = Modifier,
 ) {
     val phase = recording.phase
-    val live = phase == RecordingPhase.Listening || phase == RecordingPhase.SpeechDetected
+    val live = phase == RecordingPhase.Calibrating ||
+        phase == RecordingPhase.Listening ||
+        phase == RecordingPhase.SpeechDetected
     RecordingPlate(
         recording = recording,
         transcript = transcript,
