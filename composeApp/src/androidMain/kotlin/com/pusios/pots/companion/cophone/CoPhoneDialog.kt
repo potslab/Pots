@@ -30,6 +30,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
@@ -883,9 +884,18 @@ internal class CoPhoneDialog(
             // app really answers as that agent, and the rest finishes behind it.
             val activation = launch { runCatching { repository.activateAgentProfile(id) } }
             if (!awaitActive(id, activation)) {
-                sendProfileReply(id, error = "busy")
-                Log.w(TAG, "profile.select $id -> not active in time")
-                return@launch
+                // The cube stopped waiting — but the switch itself may still land.
+                // Answering "busy" and then quietly answering as another agent would
+                // leave the device showing the agent that stepped aside, so the
+                // outcome is checked once more and told late when it did happen.
+                withTimeoutOrNull(PROFILE_LATE_MS) { activation.join() }
+                val active = runCatching { repository.getActiveAgentProfile()?.id }.getOrNull()
+                if (active != id) {
+                    sendProfileReply(id, error = "busy")
+                    Log.w(TAG, "profile.select $id -> not active in time")
+                    return@launch
+                }
+                Log.i(TAG, "profile.select $id -> switched after the cube's deadline")
             }
             sendProfileReply(id, error = null)
             sendLook()  // the new agent's character, before the slower refresh below
@@ -1206,6 +1216,8 @@ internal class CoPhoneDialog(
          * without an answer (`kProfileReplyMs`), so this stays inside it.
          */
         private const val PROFILE_ACK_MS = 12_000L
+        /** How long a switch that missed the cube's deadline may still be waited for. */
+        private const val PROFILE_LATE_MS = 30_000L
 
         /**
          * The bridge that is currently wired to a cube, if any. Background runs
