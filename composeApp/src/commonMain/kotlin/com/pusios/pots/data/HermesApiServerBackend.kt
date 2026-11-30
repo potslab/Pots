@@ -54,8 +54,8 @@ import kotlinx.serialization.json.jsonObject
  *
  * [sessionId] is the profile's remembered session, so the conversation continues where it stopped;
  * a null/blank value opens a new one and reports it through [onSessionId] (the profile persists it,
- * this object holds no storage). [readIdleTimeoutMs] is the whole liveness rule for the stream:
- * Hermes writes `: keepalive` every 10 s, so 30 s of silence means the connection is gone.
+ * this object holds no storage). [readIdleTimeoutMs] is the whole liveness rule for the stream: it
+ * is a dead-socket backstop, not a limit on the engine's thinking time — see its default.
  */
 class HermesApiServerBackend(
     private val connection: BackendConnection,
@@ -369,9 +369,19 @@ class HermesApiServerBackend(
         else -> BackendError.SERVER
     }
 
-    private companion object {
-        /** Three Hermes keepalive intervals (10 s each): silence past that is a dead stream. */
-        const val READ_IDLE_TIMEOUT_MS = 30_000L
+    internal companion object {
+        /**
+         * How long a silent stream may stay silent. It is a backstop for a socket that died without
+         * an error — not a limit on how long the engine may think.
+         *
+         * Measured against the live api_server (a three-command turn): the first frame arrived
+         * 32 s after the request, and a tool-heavy turn ran 96 s over six API calls, while the
+         * server sent **no** `: keepalive` comments in that stream at all. Ktor's SSE plugin does
+         * not hand comments to the reader, so silence between frames is normal and the old 30 s
+         * rule killed live turns mid-answer. Three minutes is still a real liveness check: a
+         * dropped connection raises an error on the socket long before it, and Stop is instant.
+         */
+        internal const val READ_IDLE_TIMEOUT_MS = 180_000L
         const val SESSION_TIMEOUT_MS = 10_000L
         const val APPROVAL_TIMEOUT_MS = 10_000L
         const val STOP_TIMEOUT_MS = 5_000L

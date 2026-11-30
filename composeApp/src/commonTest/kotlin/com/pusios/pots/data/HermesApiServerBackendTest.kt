@@ -238,6 +238,14 @@ class HermesApiServerBackendTest {
     }
 
     @Test
+    fun `a silent turn is given minutes, not the old thirty seconds`() {
+        // Measured against the live api_server: the first frame of an ordinary three-command turn
+        // arrived 32 s after the request and no `: keepalive` comment ever reached the reader, so
+        // the previous 30 s rule turned a working engine into a timeout mid-answer.
+        assertTrue(HermesApiServerBackend.READ_IDLE_TIMEOUT_MS >= 120_000L)
+    }
+
+    @Test
     fun `a cancelled turn stops the run on the server`() = streamingTest {
         val stream = ByteChannel(autoFlush = true)
         stream.writeStringUtf8(frame("assistant.delta", """{"run_id":"run_9","message_id":"msg_1","delta":"При"}"""))
