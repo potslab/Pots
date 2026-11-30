@@ -301,7 +301,12 @@ class HermesApiServerBackend(
         } catch (e: Exception) {
             throw BackendChatException(BackendError.SERVER)
         }
-        val id = parseObject(body)?.text("id")
+        val root = parseObject(body) ?: throw BackendChatException(BackendError.SERVER)
+        // Hermes 201s the session wrapped in an envelope — `{"object": "hermes.session",
+        // "session": {"id": …}}` — while the shape this adapter was first written against put `id`
+        // at the top level. Both are read: the chat cannot start without an id, and a probe that
+        // passed must not be followed by a chat that dies on a one-level difference.
+        val id = root.text("id") ?: (root["session"] as? JsonObject)?.text("id")
         if (id.isNullOrBlank()) throw BackendChatException(BackendError.SERVER)
         sessionId = id
         onSessionId(id)

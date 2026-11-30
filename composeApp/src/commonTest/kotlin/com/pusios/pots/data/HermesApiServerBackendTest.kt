@@ -48,6 +48,33 @@ import kotlin.test.assertTrue
 class HermesApiServerBackendTest {
 
     @Test
+    fun `a session wrapped in the hermes.session envelope still starts the chat`() = streamingTest {
+        // The shape the live api_server answers with: 201 and the session one level down. Reading
+        // only the top level left the id empty, so the turn died before the first frame — while
+        // «Проверить подключение» (a plain /v1/capabilities GET) kept saying everything was fine.
+        val server = FakeHermes { request ->
+            when (request.path) {
+                "/api/sessions" -> Reply(
+                    status = HttpStatusCode.Created,
+                    body = """{"object":"hermes.session","session":{"id":"api_env","object":"hermes.session"}}""",
+                )
+                "/api/sessions/api_env/chat/stream" -> Reply(
+                    stream = sse(frame("assistant.delta", """{"message_id":"msg_1","delta":"ок"}"""), frame("done", "{}")),
+                )
+                else -> Reply(status = HttpStatusCode.NotFound)
+            }
+        }
+        var openedSession = ""
+        val backend = backend(server, sessionId = null, onSessionId = { openedSession = it })
+
+        val events = backend.send("привет").toList()
+
+        assertEquals("api_env", openedSession)
+        assertEquals(listOf("/api/sessions", "/api/sessions/api_env/chat/stream"), server.requests.map { it.path })
+        assertEquals(BackendEvent.Text("ок", "msg_1"), events.first())
+    }
+
+    @Test
     fun `a turn streams reasoning, tool calls and text, and finishes with the final answer`() = streamingTest {
         val stream = sse(
             ": keepalive\n\n",
