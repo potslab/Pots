@@ -25,6 +25,11 @@ import kotlin.math.min
  *   fast and rises slowly, so a passing bus raises the threshold for a moment
  *   rather than for the rest of the session. It never follows during speech,
  *   or the threshold would creep up into the user's own voice.
+ * * **A steady drone is not a phrase.** Wind, a fan, an engine or a badly
+ *   gained microphone can sit above the onset and never come down — the same
+ *   hang the fixed threshold caused, reached another way. A voice modulates
+ *   from frame to frame; a drone does not. A level that barely moves for
+ *   [STEADY_FRAMES] is re-learned as background and the phrase ends by itself.
  *
  * A floor set too high is the safe direction (the session ends as «ничего не
  * расслышал» instead of hanging), and it heals by itself: if calibration caught
@@ -42,6 +47,16 @@ internal class AdaptiveSpeechGate(
     private var floor = 0f
     private var speaking = false
     private var quietFrames = 0
+
+    /**
+     * How long the level has been nearly constant while "speaking".
+     *
+     * Speech swings by several tenths of the scale within a word; a drone holds
+     * its level. That difference is what separates «человек говорит» from «ветер
+     * в микрофон» when both are above the floor.
+     */
+    private var steadyFrames = 0
+    private var previousLevel = 0f
 
     /** True until the room has been measured; the caller should say so on screen. */
     val isCalibrating: Boolean get() = calibrated < calibrationFrames
@@ -76,13 +91,16 @@ internal class AdaptiveSpeechGate(
                 }
             } else {
                 quietFrames = 0
+                trackSteadiness(level)
             }
         } else if (level >= floor + startMargin) {
             speaking = true
             quietFrames = 0
+            steadyFrames = 0
         } else {
             follow(level)
         }
+        previousLevel = level
         return speaking
     }
 
@@ -104,6 +122,29 @@ internal class AdaptiveSpeechGate(
     private fun follow(level: Float) {
         val rate = if (level < floor) FLOOR_FALL else FLOOR_RISE
         floor = (floor + (level - floor) * rate).coerceIn(0f, maxFloor)
+    }
+
+    /**
+     * Counts the frames of a "speech" that never moves, and turns a drone back
+     * into background once it has held its level long enough.
+     *
+     * The floor is moved up to the drone's own level, so the very next frame is
+     * already below the onset and the phrase ends. A voice is not affected: it
+     * swings far more than [STEADY_DELTA] between frames, which resets the count
+     * on every syllable.
+     */
+    private fun trackSteadiness(level: Float) {
+        if (level - previousLevel in -STEADY_DELTA..STEADY_DELTA) {
+            steadyFrames++
+        } else {
+            steadyFrames = 0
+        }
+        if (steadyFrames >= STEADY_FRAMES) {
+            floor = level.coerceIn(0f, maxFloor)
+            speaking = false
+            steadyFrames = 0
+            quietFrames = SILENCE_FRAMES
+        }
     }
 
     private fun percentile(values: FloatArray, fraction: Float): Float {
@@ -131,6 +172,18 @@ internal class AdaptiveSpeechGate(
 
         /** ≈256 ms of quiet before speech is declared over. */
         const val SILENCE_FRAMES = 4
+
+        /**
+         * A frame-to-frame change smaller than this is "the level did not move".
+         * Speech swings by tenths of the scale between syllables; wind holds.
+         */
+        const val STEADY_DELTA = 0.02f
+
+        /**
+         * ≈10 s of a motionless level: long past any single syllable, short
+         * enough that a drone does not hold the microphone for the whole cap.
+         */
+        const val STEADY_FRAMES = 160
 
         /** A floor below this is normal; above it the room itself is the problem. */
         const val NOISY_FLOOR = 0.62f

@@ -94,6 +94,34 @@ class AdaptiveSpeechGateTest {
     }
 
     @Test
+    fun aSteadyDroneDoesNotHoldThePhraseForever() {
+        // Wind in the microphone: above the onset and never coming down. The
+        // fixed threshold used to hang here; the gate must end the phrase.
+        val gate = calibratedGate(floor = 0.10f)
+        assertTrue(gate.observe(0.70f), "the drone is above the onset at first")
+
+        var speaking = true
+        repeat(AdaptiveSpeechGate.STEADY_FRAMES + 4) {
+            speaking = gate.observe(0.70f)
+        }
+        assertFalse(speaking, "a motionless level is background, not a phrase")
+        assertTrue(gate.noiseFloor >= 0.6f, "the drone became the new floor")
+    }
+
+    @Test
+    fun aModulatedVoiceIsNotMistakenForADrone() {
+        val gate = calibratedGate(floor = 0.10f)
+        val voice = floatArrayOf(0.80f, 0.55f, 0.85f, 0.60f, 0.75f, 0.50f)
+
+        var speaking = false
+        // Ten seconds of speech, swinging the way syllables do.
+        repeat(AdaptiveSpeechGate.STEADY_FRAMES + 40) { index ->
+            speaking = gate.observe(voice[index % voice.size])
+        }
+        assertTrue(speaking, "a voice that keeps moving is still speech")
+    }
+
+    @Test
     fun theWaveIsRelativeToTheRoom() {
         val gate = calibratedGate(floor = 0.45f)
 
