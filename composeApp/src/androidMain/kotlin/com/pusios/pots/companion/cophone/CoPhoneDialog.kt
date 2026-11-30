@@ -2,8 +2,10 @@ package com.pusios.pots.companion.cophone
 
 import android.content.Context
 import android.util.Log
+import com.pusios.pots.companion.CopotsApprovalRelay
 import com.pusios.pots.companion.CopotsConfirmFrames
 import com.pusios.pots.companion.CopotsConfirmRelay
+import com.pusios.pots.companion.CopotsSpeechFeed
 import com.pusios.pots.companion.CopotsSttRoute
 import com.pusios.pots.companion.CopotsTurnGate
 import com.pusios.pots.companion.CopotsTurnOutcome
@@ -12,6 +14,7 @@ import com.pusios.pots.companion.unavailableReason
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.SttEngine
+import com.pusios.pots.data.TtsEngine
 import com.pusios.pots.handsfree.SttFallback
 import com.pusios.pots.handsfree.sttRuntimeFacts
 import com.pusios.pots.speech.sherpa.SherpaSttModels
@@ -74,6 +77,12 @@ internal class CoPhoneDialog(
     // answered once, and only for the request the gate bound to this turn.
     private val confirms = CopotsConfirmRelay()
     private var confirmJob: Job? = null
+
+    // The remote backend's approval for the running turn, shown on the same
+    // prompt screen. Hermes holds the run until it is answered, so a turn whose
+    // approval nobody sees never produces a reply at all.
+    private val approvals = CopotsApprovalRelay()
+    private var approvalJob: Job? = null
 
     init {
         live = this
@@ -215,12 +224,22 @@ internal class CoPhoneDialog(
                     }
                 }
 
-                // The cube's two buttons on an MCP confirmation. The id is the
-                // one this turn's request carried; the relay refuses a repeat
-                // and the gate refuses anything that is no longer pending, so a
-                // double press or a late answer changes nothing.
+                // The cube's two buttons. Two questions can ride this frame: a
+                // remote backend's approval for the running turn (Hermes stops
+                // the run until the owner answers) and an MCP confirmation. The
+                // approval is asked first — the run is blocked on it — and both
+                // relays refuse a repeat, so a double press or a late answer
+                // changes nothing.
                 "prompt.reply" -> {
                     val reply = CopotsConfirmFrames.parseReply(text) ?: return
+                    val answer = approvals.onReply(reply)
+                    if (answer != null) {
+                        Log.i(TAG, "approval: ${answer.choice} ${answer.id}")
+                        scope.launch {
+                            runCatching { repository.respondBackendApproval(answer.id, answer.choice) }
+                        }
+                        return
+                    }
                     val id = confirms.onReply(reply)
                     if (id != null) {
                         Log.i(TAG, "mcp: ${if (reply.allowed) "allow" else "deny"} $id")
@@ -446,12 +465,40 @@ internal class CoPhoneDialog(
         turnRunning = true
         sendFiller("Думаю…")
         turnJob = scope.launch {
+            // Speech starts on the first finished sentence and keeps up with the
+            // rest of the answer. A remote backend (Hermes) streams one reply
+            // over a minute and more: speaking only after the turn ended left the
+            // cube silent for the whole wait, which is heard as a broken answer.
+            val feed = CopotsSpeechFeed()
+            var speaking = false
             try {
                 // The reply that answers THIS request: the id of the last reply
                 // already on screen is remembered, so an older answer is not read
                 // out as this turn's (plan D4: no global "last assistant").
                 val before = repository.chatHistory.value.lastRenderedAssistant()?.id
-                repository.ask(turn.text, emptyList())
+                if (prefs.ttsReplies) {
+                    startSpeech()
+                    speaking = true
+                }
+                val feeder = if (speaking) {
+                    scope.launch {
+                        repository.chatHistory.collect { rows ->
+                            val row = rows.lastOrNull {
+                                it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty()
+                            } ?: return@collect
+                            for (s in feed.update(row.content)) {
+                                runCatching { speechQ.put(s) }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                try {
+                    repository.ask(turn.text, emptyList())
+                } finally {
+                    feeder?.cancel()
+                }
                 if (abortAudio) return@launch
                 // The turn belongs to the chat it was spoken in: if the chat was
                 // switched while the agent worked, its reply is not spoken here.
@@ -462,11 +509,22 @@ internal class CoPhoneDialog(
                 val reply = repository.chatHistory.value.lastRenderedAssistant()
                     ?.takeIf { it.id != before }
                     ?.content
-                if (reply.isNullOrBlank()) {
+                if (reply.isNullOrBlank() && !feed.started) {
                     reArm(turn.generation)
                     return@launch
                 }
-                speak(cleanReply(reply))
+                if (speaking) {
+                    for (s in feed.finish(reply ?: "")) {
+                        runCatching { speechQ.put(s) }
+                    }
+                    finishSpeech()
+                    speaking = false
+                    // Nothing synthesized (engine missing, no voice): the cube
+                    // still gets the answer as text instead of a stuck spinner.
+                    if (!speechStarted) speakTranscript(reply ?: "")
+                } else {
+                    speak(cleanReply(reply ?: ""))
+                }
                 reArm(turn.generation)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
@@ -474,6 +532,7 @@ internal class CoPhoneDialog(
                 sendTextReply("Ошибка: " + (t.message ?: "неизвестная").take(160))
                 reArm(turn.generation)
             } finally {
+                if (speaking) runCatching { finishSpeech() }
                 turnRunning = false
             }
         }
@@ -494,11 +553,7 @@ internal class CoPhoneDialog(
         val sentences = sentences(reply)
         if (sentences.isEmpty()) return
         if (!prefs.ttsReplies) {
-            // Voice replies switched off on the cube: the transcript still
-            // streams sentence by sentence.
-            sendTtsStart()
-            for (s in sentences) sendSentenceBubble(s)
-            sendTtsStop()
+            speakTranscript(reply)
             return
         }
         startSpeech()
@@ -507,6 +562,20 @@ internal class CoPhoneDialog(
         } catch (_: InterruptedException) {
         }
         finishSpeech()
+    }
+
+    /**
+     * The answer as text only: the cube shows it in bubbles and reads nothing.
+     * Used when voice replies are switched off on the cube, and as a fallback
+     * when the chosen engine produced no audio at all — a silent synth must not
+     * leave the cube on a spinner until its own timeout.
+     */
+    private fun speakTranscript(reply: String) {
+        val sentences = sentences(cleanReply(reply))
+        if (sentences.isEmpty()) return
+        sendTtsStart()
+        for (s in sentences) sendSentenceBubble(s)
+        sendTtsStop()
     }
 
     private fun startSpeech() {
@@ -633,7 +702,7 @@ internal class CoPhoneDialog(
      */
     private fun synthSentence(sentence: String): List<ByteArray> {
         val say = deviceText(sentence).take(400)
-        val cloudFirst = prefs.ttsEngine == CoPhonePrefs.TTS_CLOUD
+        val cloudFirst = repository.getTtsEngine() == TtsEngine.Cloud
         var packets: List<ByteArray>? = null
         if (!cloudFirst) {
             packets = tts.synthesize(say, repository.getTtsSystemVoice(), repository.getTtsRate(), repository.getTtsPitch())
@@ -875,13 +944,25 @@ internal class CoPhoneDialog(
      * and is applied through the gate's own id.
      */
     private fun startConfirmRelay() {
-        if (confirmJob != null) return
-        confirmJob = scope.launch {
-            repository.observeMcpConfirmation().collect { request ->
-                val frame = confirms.onPending(request, turnRunning)
-                if (frame != null) {
-                    sendText(frame)
-                    Log.i(TAG, "mcp: " + if (request == null) "closed" else "asked ${request.tool}")
+        if (confirmJob == null) {
+            confirmJob = scope.launch {
+                repository.observeMcpConfirmation().collect { request ->
+                    val frame = confirms.onPending(request, turnRunning)
+                    if (frame != null) {
+                        sendText(frame)
+                        Log.i(TAG, "mcp: " + if (request == null) "closed" else "asked ${request.tool}")
+                    }
+                }
+            }
+        }
+        if (approvalJob == null) {
+            approvalJob = scope.launch {
+                repository.observeBackendApproval().collect { request ->
+                    val frame = approvals.onPending(request, turnRunning)
+                    if (frame != null) {
+                        sendText(frame)
+                        Log.i(TAG, "approval: " + if (request == null) "closed" else "asked ${request.command.take(60)}")
+                    }
                 }
             }
         }
@@ -891,6 +972,9 @@ internal class CoPhoneDialog(
         confirmJob?.cancel()
         confirmJob = null
         confirms.reset()
+        approvalJob?.cancel()
+        approvalJob = null
+        approvals.reset()
     }
 
     private fun sendTtsStart() {
@@ -940,10 +1024,23 @@ internal class CoPhoneDialog(
         sendTtsStop()
     }
 
+    /**
+     * One TEXT frame to the cube. A dropped frame is retried once: during a long
+     * remote turn the link is busy with the cube's own keepalives, and losing a
+     * `tts start` there would leave the cube waiting for audio that never comes.
+     */
     private fun sendText(json: String) {
         val mac = peerMac ?: return
-        val ok = gatt.notify(mac, CoPhoneUuids.TEXT, json.toByteArray(Charsets.UTF_8))
-        if (!ok) Log.w(TAG, "text notify failed: ${json.take(40)}")
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        if (gatt.notify(mac, CoPhoneUuids.TEXT, bytes)) return
+        try {
+            Thread.sleep(30)
+        } catch (_: InterruptedException) {
+            return
+        }
+        if (!gatt.notify(mac, CoPhoneUuids.TEXT, bytes)) {
+            Log.w(TAG, "text notify failed: ${json.take(40)}")
+        }
     }
 
     private fun sendAudioDown(opusPacket: ByteArray) {

@@ -99,12 +99,12 @@ class CoPhonePrefs(context: Context) {
     // place to choose, one place to read, no second switch that can disagree.
 
     /**
-     * Text-to-speech engine for the cube dialog: "system" (the phone's TTS,
-     * default) or "cloud" (the endpoint's `/audio/speech`).
+     * Text-to-speech is NOT a companion setting either. The cube's answer is
+     * voiced by the engine chosen in the app's own settings
+     * (`DataRepository.getTtsEngine`: Piper / Native / Cloud, with the voice,
+     * rate and pitch from the same place), so the phone chat and the cube speak
+     * with one voice. A second switch here could only disagree with it.
      */
-    var ttsEngine: String
-        get() = (prefs.all[KEY_TTS] as? String) ?: TTS_SYSTEM
-        set(v) = prefs.edit().putString(KEY_TTS, if (v == TTS_CLOUD) TTS_CLOUD else TTS_SYSTEM).apply()
 
     /** System TTS voice name ("" = engine default for ru-RU). */
     var ttsVoice: String
@@ -151,13 +151,13 @@ class CoPhonePrefs(context: Context) {
         private const val KEY_SAS = "sas"
         private const val KEY_AWAIT_CODE = "await_code"
         private const val KEY_PAIRV = "pair_v"
-        private const val KEY_TTS = "tts_engine"
         private const val KEY_TTS_REPLIES = "tts_replies"
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_TTS_RATE = "tts_rate"
 
-        const val TTS_SYSTEM = "system"
-        const val TTS_CLOUD = "cloud"
+        // `tts_engine` / `system` / `cloud` lived here as a second engine switch;
+        // the cube now follows the app's own TTS engine, so the key is gone and
+        // an old value in the file is simply ignored.
 
         private fun normalizeHex(v: String, len: Int): String {
             val t = v.trim().lowercase().filter { it in "0123456789abcdef" }
