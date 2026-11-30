@@ -48,7 +48,7 @@ import kotlin.test.assertTrue
 class HermesApiServerBackendTest {
 
     @Test
-    fun `a session wrapped in the hermes.session envelope still starts the chat`() = streamingTest {
+    fun `a session wrapped in the hermes session envelope still starts the chat`() = streamingTest {
         // The shape the live api_server answers with: 201 and the session one level down. Reading
         // only the top level left the id empty, so the turn died before the first frame — while
         // «Проверить подключение» (a plain /v1/capabilities GET) kept saying everything was fine.
