@@ -797,4 +797,69 @@ class HandsFreeControllerTest {
         runCurrent()
         assertEquals(listOf("Привет!"), tts.said, "one answer — one reading")
     }
+
+    @Test
+    fun theCalibrationWindowIsShownAsSuch() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onCalibrating()
+        runCurrent()
+        assertEquals(RecordingPhase.Calibrating, controller.recording.value?.phase)
+
+        // A loud frame during calibration does not pretend to be speech.
+        stt.lastListener?.onLevel(0.9f)
+        runCurrent()
+        assertEquals(RecordingPhase.Calibrating, controller.recording.value?.phase)
+
+        stt.lastListener?.onNoiseFloor(0.45f)
+        stt.lastListener?.onSpeechStart()
+        runCurrent()
+        assertEquals(RecordingPhase.SpeechDetected, controller.recording.value?.phase)
+        assertEquals(0.45f, controller.recording.value?.noiseFloor)
+    }
+
+    @Test
+    fun thePhraseContinuesAfterTheVoiceStops() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onCalibrating()
+        stt.lastListener?.onSpeechStart()
+        runCurrent()
+        assertEquals(RecordingPhase.SpeechDetected, controller.recording.value?.phase)
+
+        // The user paused. The session is still open and still listening: the
+        // end-of-speech silence is the engine's business, not the indicator's.
+        stt.lastListener?.onSpeechEnd()
+        runCurrent()
+        assertEquals(RecordingPhase.Listening, controller.recording.value?.phase)
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+    }
+
+    @Test
+    fun anEngineThatMeasuresTheRoomDecidesWhatSpeechIs() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+
+        // Calibration reported: from now on a level above the absolute
+        // threshold is not by itself "speech" — on a street it is the street.
+        stt.lastListener?.onCalibrating()
+        stt.lastListener?.onNoiseFloor(0.62f)
+        runCurrent()
+        stt.lastListener?.onLevel(0.9f)
+        runCurrent()
+
+        assertEquals(
+            RecordingPhase.Calibrating,
+            controller.recording.value?.phase,
+            "the level alone does not claim speech once the engine owns the decision",
+        )
+    }
 }

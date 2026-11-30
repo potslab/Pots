@@ -60,8 +60,9 @@ class AdaptiveSpeechGateTest {
         val gate = calibratedGate(floor = 0.10f)
         val before = gate.noiseFloor
 
-        // A bus passes: the room gets louder while nobody is speaking.
-        repeat(60) { gate.observe(0.40f) }
+        // The room gets louder while nobody is speaking — below the onset
+        // margin, which is what "nobody is speaking" means here.
+        repeat(120) { gate.observe(0.22f) }
         assertTrue(gate.noiseFloor > before, "the floor follows a louder room")
 
         // Then the user talks. The floor must not creep into the voice.
