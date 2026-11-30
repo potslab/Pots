@@ -143,7 +143,6 @@ internal class AdaptiveSpeechGate(
             floor = level.coerceIn(0f, maxFloor)
             speaking = false
             steadyFrames = 0
-            quietFrames = SILENCE_FRAMES
         }
     }
 
