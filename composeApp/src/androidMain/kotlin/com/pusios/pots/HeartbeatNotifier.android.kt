@@ -76,9 +76,9 @@ private fun ensureChannel(manager: NotificationManager) {
  * bridge is a singleton of the live companion link: a heartbeat or a scheduled
  * task knows nothing about BLE, it only knows the message.
  */
-actual fun sendCompanionMessage(title: String, text: String) {
+actual fun sendCompanionMessage(title: String, text: String, cue: String) {
     try {
-        com.pusios.pots.companion.cophone.CoPhoneDialog.live?.pushMessage(title, text)
+        com.pusios.pots.companion.cophone.CoPhoneDialog.live?.pushMessage(title, text, cue)
     } catch (t: Throwable) {
         // The device is an extra surface, never the only one: a dead link must
         // not take the heartbeat down with it.

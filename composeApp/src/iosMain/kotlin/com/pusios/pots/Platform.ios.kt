@@ -336,7 +336,7 @@ actual suspend fun compressImageToJpeg(bytes: ByteArray, maxDim: Int, quality: I
 actual val isImageCompressionSupported: Boolean = true
 
 // No companion link on iOS: the message stays in the app.
-actual fun sendCompanionMessage(title: String, text: String) = Unit
+actual fun sendCompanionMessage(title: String, text: String, cue: String) = Unit
 
 // No companion bridge on iOS: nothing to tell.
 actual fun sendCompanionTool(name: String) = Unit

@@ -28,19 +28,21 @@ internal object CopotsTextFrames {
      * `{"type":"notify",…}`. [text] is trimmed on code-point boundaries until the whole
      * frame fits; [title] only names the sender on the cube's status line, so it is kept
      * short on its own. What did not fit is still worth hearing, so the caller gets the
-     * trimmed text back to speak the whole report.
+     * trimmed text back to speak the whole report. [cue] is the sound the cube plays first,
+     * a [CopotsCues] name; it rides inside the same budget.
      */
-    fun notify(chat: String, title: String, text: String): NotifyFrame {
+    fun notify(chat: String, title: String, text: String, cue: String = CopotsCues.MESSAGE): NotifyFrame {
         val sender = oneLine(title).take(MAX_TITLE_CHARS)
-        val shown = textThatFits(MAX_FRAME_BYTES, text) { frameOf(chat, sender, it).encodeToByteArray().size }
-        return NotifyFrame(frameOf(chat, sender, shown), shown)
+        val shown = textThatFits(MAX_FRAME_BYTES, text) { frameOf(chat, sender, it, cue).encodeToByteArray().size }
+        return NotifyFrame(frameOf(chat, sender, shown, cue), shown)
     }
 
-    private fun frameOf(chat: String, sender: String, text: String): String = buildJsonObject {
+    private fun frameOf(chat: String, sender: String, text: String, cue: String): String = buildJsonObject {
         put("type", "notify")
         put("chat", chat)
         put("title", sender)
         put("text", text)
+        put("cue", cue)
     }.toString()
 
     /** Enough for «Новое сообщение от …» on the status line, not enough to roll it. */

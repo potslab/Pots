@@ -10,6 +10,7 @@ import com.pusios.pots.network.OpenAICompatibleConnectionException
 import com.pusios.pots.network.ProviderFailureReason
 import com.pusios.pots.network.isRetryableProviderFailure
 import com.pusios.pots.network.providerFailureReason
+import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.sendCompanionMessage
 import com.pusios.pots.sendHeartbeatNotification
 import com.pusios.pots.sms.SmsPoller
@@ -193,7 +194,7 @@ class TaskScheduler(
             dataRepository.addAssistantMessage("**$header**\n\n$response")
             // The scheduled result is a message like any other: the cube shows
             // it and answers into this chat.
-            sendCompanionMessage(title = header, text = response)
+            sendCompanionMessage(title = header, text = response, cue = CopotsCues.HEADS_UP)
         }
         handleTaskCompletion(task, run.note)
     }
@@ -407,7 +408,7 @@ class TaskScheduler(
                 // The cube is the always-on surface: a report that lands while
                 // nobody is looking at the phone wakes the device and can be
                 // answered there, into this very chat.
-                sendCompanionMessage(title = "Пульс", text = response)
+                sendCompanionMessage(title = "Пульс", text = response, cue = CopotsCues.MESSAGE)
                 // Push-notify only when the user won't see the in-app banner.
                 // Tapping the notification deep-links into the heartbeat
                 // conversation via `EXTRA_OPEN_HEARTBEAT` (Android actual).

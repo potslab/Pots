@@ -134,7 +134,8 @@ expect fun sendCompanionTool(name: String)
 /**
  * Sends a message that arrived on its own — a heartbeat run or a scheduled
  * task's result — to the paired cube, so the device wakes, shows it and can be
- * answered into the chat it came from. A no-op wherever there is no companion
+ * answered into the chat it came from. [cue] names the sound the cube plays first, a
+ * [com.pusios.pots.companion.CopotsCues] name. A no-op wherever there is no companion
  * bridge (iOS, desktop, web) or no cube is connected.
  */
-expect fun sendCompanionMessage(title: String, text: String)
+expect fun sendCompanionMessage(title: String, text: String, cue: String)

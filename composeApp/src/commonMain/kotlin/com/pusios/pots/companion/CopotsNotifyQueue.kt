@@ -1,7 +1,20 @@
 package com.pusios.pots.companion
 
+/**
+ * The cube's sound for a report, named the way PotsWatch names its cues: the firmware plays
+ * the same recipe, so the cube and the watch speak one sound language. A name the cube does
+ * not know is heard as [MESSAGE], so a new name is safe to send before the firmware has it.
+ */
+internal object CopotsCues {
+    /** A squad message landed: the phone's tri-tone, sung. The Pulse report. */
+    const val MESSAGE = "message"
+
+    /** One Bigfoot whoop, a squadmate's serious catch: a scheduled task came back with one. */
+    const val HEADS_UP = "heads_up"
+}
+
 /** An unsolicited message for the cube: a heartbeat report, a scheduled task's result. */
-internal data class CopotsNotify(val title: String, val text: String)
+internal data class CopotsNotify(val title: String, val text: String, val cue: String = CopotsCues.MESSAGE)
 
 /**
  * The notifications that arrived while the cube could not take them.
@@ -23,10 +36,10 @@ internal class CopotsNotifyQueue {
     @Volatile
     private var draining = false
 
-    fun add(title: String, text: String) {
+    fun add(title: String, text: String, cue: String = CopotsCues.MESSAGE) {
         synchronized(pending) {
             if (pending.size >= MAX_PENDING) pending.removeAt(0)
-            pending += CopotsNotify(title, text)
+            pending += CopotsNotify(title, text, cue)
         }
     }
 

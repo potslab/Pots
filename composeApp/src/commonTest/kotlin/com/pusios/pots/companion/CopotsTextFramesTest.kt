@@ -145,4 +145,15 @@ class CopotsTextFramesTest {
         }
         assertEquals(history, kept)
     }
+
+    @Test
+    fun `a report names its cue, and a report without one is a message`() {
+        val task = CopotsTextFrames.notify("3", "Тест сети", "Всё доступно.", CopotsCues.HEADS_UP)
+        assertEquals("heads_up", json(task.frame).str("cue"))
+        assertEquals("message", json(CopotsTextFrames.notify("3", "Пульс", "Тихо.").frame).str("cue"))
+        // The cue is part of the frame, so the text gives way to it, never the buffer.
+        val long = CopotsTextFrames.notify("0", "Пульс", "Спокойно. ".repeat(80), CopotsCues.HEADS_UP)
+        assertTrue(bytes(long.frame) <= cap, "frame is ${bytes(long.frame)} bytes")
+        assertEquals("heads_up", json(long.frame).str("cue"))
+    }
 }

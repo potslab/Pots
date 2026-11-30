@@ -10,6 +10,7 @@ import com.pusios.pots.companion.CopotsHistoryLine
 import com.pusios.pots.companion.CopotsListFrames
 import com.pusios.pots.companion.CopotsLook
 import com.pusios.pots.companion.CopotsNotify
+import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.companion.CopotsNotifyQueue
 import com.pusios.pots.companion.CopotsSessionRow
 import com.pusios.pots.companion.CopotsSpeechFeed
@@ -961,12 +962,12 @@ internal class CoPhoneDialog(
      * which is minutes for a long report, and the caller is the scheduler's
      * coroutine.
      */
-    fun pushMessage(title: String, text: String) {
+    fun pushMessage(title: String, text: String, cue: String = CopotsCues.MESSAGE) {
         if (peerMac == null || !prefs.enabled) return
         // Screen-only blocks (code, pots-ui) are dropped exactly as a dialog reply drops them.
         val body = deviceText(cleanReply(text)).take(NOTIFY_MAX_CHARS)
         if (body.isBlank()) return
-        notifies.add(title.ifBlank { HEARTBEAT_TITLE }, body)
+        notifies.add(title.ifBlank { HEARTBEAT_TITLE }, body, cue)
         flushNotifies()
     }
 
@@ -995,7 +996,7 @@ internal class CoPhoneDialog(
             // renumber the tokens and send the answer into another chat.
             val shown = synchronized(sessionIds) {
                 val chat = heartbeatShortId()
-                if (chat == null) null else CopotsTextFrames.notify(chat, n.title, n.text)
+                if (chat == null) null else CopotsTextFrames.notify(chat, n.title, n.text, n.cue)
             }
             if (shown == null) {
                 Log.w(TAG, "notify: the Pulse chat is not in the cube's list, report dropped")
