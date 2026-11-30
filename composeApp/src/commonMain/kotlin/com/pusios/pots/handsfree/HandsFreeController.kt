@@ -157,6 +157,18 @@ class HandsFreeController(
     private var sessionId = 0
 
     /**
+     * True once this session's engine has reported speech activity of its own
+     * ([SpeechToTextListener.onSpeechStart], [SpeechToTextListener.onSpeechEnd],
+     * [SpeechToTextListener.onCalibrating]).
+     *
+     * From then on the engine owns the decision and the controller stops
+     * inferring it from the level. The two disagree by construction: the
+     * engine's level is relative to the measured room, and the controller's
+     * threshold is the absolute one the system recognizer reports.
+     */
+    private var gateOwned = false
+
+    /**
      * Counter of "the session is alive" reports (partials, speech onsets, loud
      * audio frames). The watchdog compares it across ticks instead of reading a
      * clock, so it works under virtual time in tests.
@@ -438,6 +450,10 @@ class HandsFreeController(
         val recognizer = speechToText ?: return
         // A new id invalidates the callbacks of the session that is being replaced.
         val id = ++sessionId
+        // Whether this session's engine measures the room itself and reports
+        // speech starts and ends. Set by the engine's first report, so a
+        // session that never gets one keeps the level-based fallback.
+        gateOwned = false
         // Best-effort: `cancel()` is asynchronous and does not guarantee the
         // service has stopped by the time `start()` is called. The Android
         // recognizer therefore creates a fresh instance per session instead of
@@ -474,15 +490,21 @@ class HandsFreeController(
                 override fun onLevel(level: Float) {
                     if (id != sessionId) return
                     val clamped = level.coerceIn(0f, 1f)
-                    // Engines that measure the room send the level relative to
-                    // it, so this threshold means "this far above the
-                    // background", not an absolute loudness.
-                    val speaking = clamped >= SPEECH_LEVEL_THRESHOLD
-                    if (speaking) noteActivity()
+                    // Engines that measure the room decide what speech is and
+                    // say so through onSpeechStart/onSpeechEnd; a second guess
+                    // from the level would disagree with them (their level is
+                    // relative to the room, so the old absolute number sits
+                    // below the gate's own onset). The system recognizer has no
+                    // such reports, and there the level is the only signal.
+                    // A frame this far above the room keeps the watchdog alive
+                    // whichever engine is running: the user is talking, and a
+                    // long phrase must never be cut.
+                    val loud = clamped >= SPEECH_LEVEL_THRESHOLD
+                    if (loud) noteActivity()
                     updateRecording { current ->
                         current.copy(
                             level = clamped,
-                            phase = if (speaking && current.phase != RecordingPhase.Calibrating) {
+                            phase = if (!gateOwned && loud && current.phase != RecordingPhase.Calibrating) {
                                 RecordingPhase.SpeechDetected
                             } else {
                                 current.phase
@@ -493,12 +515,14 @@ class HandsFreeController(
 
                 override fun onSpeechStart() {
                     if (id != sessionId) return
+                    gateOwned = true
                     noteActivity()
                     updateRecording { it.copy(phase = RecordingPhase.SpeechDetected) }
                 }
 
                 override fun onSpeechEnd() {
                     if (id != sessionId) return
+                    gateOwned = true
                     noteActivity()
                     updateRecording {
                         // The phrase is still being recorded; the wave simply
@@ -513,6 +537,7 @@ class HandsFreeController(
 
                 override fun onCalibrating() {
                     if (id != sessionId) return
+                    gateOwned = true
                     updateRecording { it.copy(phase = RecordingPhase.Calibrating, level = 0f) }
                 }
 
