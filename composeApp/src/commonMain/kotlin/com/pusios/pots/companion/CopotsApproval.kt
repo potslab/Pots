@@ -52,13 +52,9 @@ internal object CopotsApprovalFrames {
             else -> head + "\n" + tail
         }
         if (text.isEmpty()) text = "Действие ждёт подтверждения"
-        var frame = frameOf(id, text)
-        // Trim on code-point boundaries until the whole frame fits the cube.
-        while (frame.encodeToByteArray().size > MAX_FRAME_BYTES && text.isNotEmpty()) {
-            text = dropLastCodePoint(text).trimEnd()
-            frame = frameOf(id, text)
-        }
-        return frame
+        // Trimmed on code-point boundaries until the whole frame fits the cube.
+        val fitted = textThatFits(MAX_FRAME_BYTES, text) { frameOf(id, it).encodeToByteArray().size }
+        return frameOf(id, fitted)
     }
 
     private fun frameOf(id: String, text: String): String = buildJsonObject {
@@ -73,13 +69,6 @@ internal object CopotsApprovalFrames {
     fun parseReply(json: String): CopotsConfirmReply? = CopotsConfirmFrames.parseReply(json)
 
     private fun oneLine(s: String): String = s.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("  +"), " ").trim()
-
-    private fun dropLastCodePoint(s: String): String {
-        if (s.isEmpty()) return s
-        val last = s[s.length - 1]
-        val pair = last.isLowSurrogate() && s.length >= 2 && s[s.length - 2].isHighSurrogate()
-        return s.dropLast(if (pair) 2 else 1)
-    }
 
     /** Only here so the id round-trip is asserted in one place. */
     internal fun idOf(json: String): String? {

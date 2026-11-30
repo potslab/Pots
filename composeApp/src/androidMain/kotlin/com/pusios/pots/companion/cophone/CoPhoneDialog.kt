@@ -5,9 +5,16 @@ import android.util.Log
 import com.pusios.pots.companion.CopotsApprovalRelay
 import com.pusios.pots.companion.CopotsConfirmFrames
 import com.pusios.pots.companion.CopotsConfirmRelay
+import com.pusios.pots.companion.CopotsDrain
+import com.pusios.pots.companion.CopotsHistoryLine
+import com.pusios.pots.companion.CopotsListFrames
 import com.pusios.pots.companion.CopotsLook
+import com.pusios.pots.companion.CopotsNotify
+import com.pusios.pots.companion.CopotsNotifyQueue
+import com.pusios.pots.companion.CopotsSessionRow
 import com.pusios.pots.companion.CopotsSpeechFeed
 import com.pusios.pots.companion.CopotsSttRoute
+import com.pusios.pots.companion.CopotsTextFrames
 import com.pusios.pots.companion.CopotsTurnGate
 import com.pusios.pots.companion.CopotsTurnOutcome
 import com.pusios.pots.companion.copotsSttRoute
@@ -50,7 +57,8 @@ import java.util.concurrent.LinkedBlockingQueue
  * Loop (the cube runs its own VAD and streams the mic while the dialog is
  * open):
  *   cube "dialog" / LISTEN_START -> [startDialog] (open capture window, new
- *                                   turn generation bound to the open chat)
+ *                                   turn generation bound to the open chat; a
+ *                                   voice still playing ends there, cutVoice)
  *   cube AUDIO_UP frames          -> [onAudioUp] (collect raw Opus)
  *   cube LISTEN_STOP              -> [stopDialog] -> decode -> the engine the
  *                                   app's settings name -> one turn
@@ -111,8 +119,36 @@ internal class CoPhoneDialog(
     @Volatile
     private var abortAudio = false
 
+    /** Set while the agent is answering; the voice that plays afterwards is only [draining]. */
     @Volatile
     private var turnRunning = false
+
+    /**
+     * The agent is done and the reply's voice is still being played. The cube
+     * takes a new question meanwhile — it cuts the voice, as any interrupt does,
+     * so a long answer never holds the device — but not a report: speech over
+     * speech is heard as a broken answer.
+     */
+    @Volatile
+    private var draining = false
+
+    /** The turn whose voice is playing; only that turn may end the draining. */
+    @Volatile
+    private var drainOwner = 0
+
+    /** Bumped by every [cutVoice]: a turn whose voice was cut ends without another word. */
+    @Volatile
+    private var cutSeq = 0
+    @Volatile
+    private var turnSeq = 0
+
+    /**
+     * The cube is recording: from its LISTEN_START to its LISTEN_STOP. Reports
+     * wait it out. One sent now is dropped by the cube, and its speech would
+     * talk over the owner's question.
+     */
+    @Volatile
+    private var capturing = false
 
     /** The agent turn in flight; ABORT cancels it. */
     @Volatile
@@ -137,8 +173,16 @@ internal class CoPhoneDialog(
     private class SpeechChunk(val text: String, val packets: List<ByteArray>)
 
     private val playEnd = Any()
+    @Volatile
     private var synthThread: Thread? = null
+    @Volatile
     private var paceThread: Thread? = null
+
+    /** The end of a turn waits for the pacer by this: as long as it keeps emitting. */
+    private val drain = CopotsDrain()
+
+    /** Reports that came in while the cube was answering; handed over once it is free. */
+    private val notifies = CopotsNotifyQueue()
 
     // The cube's session list holds 9-char ids at most, while Pots
     // conversations are UUIDs: the wire gets short indices, mapped here.
@@ -235,6 +279,14 @@ internal class CoPhoneDialog(
 
                 "session" -> switchSession(o.optString("id"))
 
+                // The cube cancelled the turn: a long hold on its Cancel, or
+                // leaving the bot with an answer on its way. It stopped the
+                // speaker itself, so the voice ends without a stop (cutVoice).
+                "cancel" -> {
+                    cutVoice(close = false)
+                    abortSpeech()
+                }
+
                 "set" -> {
                     prefs.ttsReplies = o.optInt("tts", 1) != 0
                     if (!prefs.ttsReplies) abortSpeech()
@@ -308,13 +360,21 @@ internal class CoPhoneDialog(
             Log.w(TAG, "dialog: listen with no peer")
             return
         }
-        if (turnRunning && !abortAudio) {
+        if (turnRunning && !abortAudio && !speechStarted) {
             // The cube streams on its own VAD; while a turn is being answered
             // just drop the capture window instead of buffering a reply-to-be.
             return
         }
+        // A voice still playing ends here: the cube stopped its speaker itself
+        // before it opened the mic, and the question being asked takes the
+        // answer's place. Silently, see [cutVoice]. While the agent is still
+        // producing that answer the turn goes with the voice: its owner talked
+        // over it, and the rest is not what they want to hear.
+        cutVoice(close = false)
+        if (turnRunning && !abortAudio) abortSpeech()
         abortAudio = false
         dialogOpen = true
+        capturing = true
         speechQ.clear()
         playQ.clear()
         synchronized(opus) { opus.clear() }
@@ -330,6 +390,7 @@ internal class CoPhoneDialog(
     private fun stopDialog() {
         if (!dialogOpen) return
         dialogOpen = false
+        capturing = false
         val frames: List<ByteArray> = synchronized(opus) {
             val c = opus.toList()
             opus.clear()
@@ -375,6 +436,7 @@ internal class CoPhoneDialog(
         abortAudio = true
         turnRunning = false
         dialogOpen = false
+        capturing = false
         turns.invalidate()  // a transcription still in flight starts no turn
         audioGen++
         runCatching { turnJob?.cancel() }
@@ -387,6 +449,41 @@ internal class CoPhoneDialog(
         runCatching { playQ.clear() }
         reapAudioThreads()
         Log.i(TAG, "dialog: aborted")
+    }
+
+    /**
+     * Ends the voice that is playing now, at once — the two loops are
+     * interrupted, not left to notice the generation: asked politely, a pacer
+     * goes on sending the sentence's bubbles for seconds, and the cube shows
+     * each as the reply coming back.
+     *
+     * With [close] the cube's stream is ended with a stop — for a cut the cube
+     * has not seen (a question typed on the phone, a chat switched under the
+     * voice, a report starting). Without it the cube cut the voice itself and
+     * went on to listen: it talked over the answer, and a stop arriving there
+     * reads as the old reply ending and puts that reply back on the screen
+     * over the question being asked.
+     */
+    private fun cutVoice(close: Boolean) {
+        val st = synthThread
+        val pt = paceThread
+        synthThread = null
+        paceThread = null
+        val started = speechStarted
+        speechStarted = false
+        drainOwner = 0
+        draining = false
+        if (st == null && pt == null) return
+        audioGen++
+        cutSeq++
+        st?.interrupt()
+        pt?.interrupt()
+        if (!close) return
+        try {
+            pt?.join(500)
+        } catch (_: InterruptedException) {
+        }
+        if (started) sendTtsStop()
     }
 
     /** Re-open the capture window after an utterance produced no speech. */
@@ -402,6 +499,8 @@ internal class CoPhoneDialog(
         // The cube streams the mic on its own VAD, so "listen again" is only a
         // status line, not a mic re-arm.
         sendText(JSONObject().put("type", "state").put("state", "listen").toString())
+        // An utterance that produced no turn frees the cube just the same.
+        flushNotifies()
     }
 
     /** What one recorded utterance became on the recognition side. */
@@ -493,6 +592,7 @@ internal class CoPhoneDialog(
             return
         }
         turnRunning = true
+        val myTurn = ++turnSeq
         sendFiller("Думаю…")
         turnJob = scope.launch {
             // Speech starts on the first finished sentence and keeps up with the
@@ -506,8 +606,11 @@ internal class CoPhoneDialog(
                 // already on screen is remembered, so an older answer is not read
                 // out as this turn's (plan D4: no global "last assistant").
                 val before = repository.chatHistory.value.lastRenderedAssistant()?.id
+                // The cut count this voice is born under; checked once it has played.
+                var voice = -1
                 if (prefs.ttsReplies) {
                     startSpeech()
+                    voice = cutSeq  // startSpeech may have cut the previous voice
                     speaking = true
                 }
                 val feeder = if (speaking) {
@@ -547,8 +650,24 @@ internal class CoPhoneDialog(
                     for (s in feed.finish(reply ?: "")) {
                         runCatching { speechQ.put(s) }
                     }
-                    finishSpeech()
+                    // The agent is done: the turn is over, only the voice remains.
+                    // From here the cube takes a new question, which cuts the
+                    // voice as any interrupt does — a long answer no longer holds
+                    // the device until it has been played to the end.
+                    if (turnSeq == myTurn) turnRunning = false
+                    drainOwner = myTurn
+                    draining = true
+                    try {
+                        finishSpeech()
+                    } finally {
+                        if (drainOwner == myTurn) draining = false
+                    }
                     speaking = false
+                    // The voice was cut from outside: the cube took a new question,
+                    // the chat was switched under the answer, the turn was cancelled.
+                    // Nothing more of this turn goes to the cube — a transcript would
+                    // land on the screen over the question being asked.
+                    if (cutSeq != voice) return@launch
                     // Nothing synthesized (engine missing, no voice): the cube
                     // still gets the answer as text instead of a stuck spinner.
                     if (!speechStarted) speakTranscript(reply ?: "")
@@ -563,7 +682,13 @@ internal class CoPhoneDialog(
                 reArm(turn.generation)
             } finally {
                 if (speaking) runCatching { finishSpeech() }
-                turnRunning = false
+                // Only the turn that still owns the flag clears it: a question asked
+                // while this answer was playing has started a turn of its own.
+                if (turnSeq == myTurn) turnRunning = false
+                if (drainOwner == myTurn) draining = false
+                // A report that queued up under this turn goes out now the cube is free.
+                // Not after an abort: the owner just asked for quiet.
+                if (!abortAudio) flushNotifies()
             }
         }
     }
@@ -609,11 +734,14 @@ internal class CoPhoneDialog(
     }
 
     private fun startSpeech() {
+        // Whatever was playing gives way: interrupted, not waited out.
+        cutVoice(close = true)
         abortAudio = false
         speechStarted = false
         realStarted = false
         speechQ.clear()
         playQ.clear()
+        drain.arm(android.os.SystemClock.elapsedRealtime())
         val g = ++audioGen
         val s = Thread { synthLoop(g) }
         s.isDaemon = true
@@ -625,24 +753,44 @@ internal class CoPhoneDialog(
         p.start()
     }
 
-    /** End the turn: drain both stages, then tell the cube to stop speaking. */
+    /**
+     * End the turn: drain both stages, then tell the cube to stop speaking.
+     *
+     * The pacer emits at the speed of speech, so when the agent's last word
+     * arrives a long answer still has minutes of audio queued here. The fixed
+     * 60 s wait that stood in its place ran out under any reply past a minute,
+     * and the stop sent next closed the cube's stream — the rest of the reply
+     * was discarded mid-sentence. Now the turn ends when the pacer does, and
+     * only a pacer that fell silent for [CopotsDrain.STALL_MS] is left behind.
+     */
     private fun finishSpeech() {
         try {
             speechQ.put(SPEECH_END)
         } catch (_: InterruptedException) {
         }
+        // The threads stay in the fields while this waits: cutVoice finds them
+        // there when the cube takes the voice away mid-drain.
         val st = synthThread
         val pt = paceThread
-        synthThread = null
-        paceThread = null
         try {
             st?.join(8000)
         } catch (_: InterruptedException) {
         }
-        try {
-            pt?.join(60000)
-        } catch (_: InterruptedException) {
+        if (pt != null && pt.isAlive) {
+            // Count silence from the turn's end, not from the last packet: the
+            // synthesizer may be slow on the sentences still in its hands.
+            drain.arm(android.os.SystemClock.elapsedRealtime())
+            try {
+                while (pt.isAlive && drain.waiting(true, android.os.SystemClock.elapsedRealtime())) {
+                    pt.join(250)
+                }
+            } catch (_: InterruptedException) {
+            }
         }
+        // Cleared only while they are still this turn's: a newer speech may have
+        // put its own there meanwhile.
+        if (synthThread === st) synthThread = null
+        if (paceThread === pt) paceThread = null
         if (speechStarted) sendTtsStop()
     }
 
@@ -696,6 +844,7 @@ internal class CoPhoneDialog(
                     sendTtsStart()
                 }
                 sendSentenceBubble(chunk.text)
+                drain.beat(android.os.SystemClock.elapsedRealtime())
                 if (chunk.packets.isNotEmpty()) realStarted = true
                 due = pacePackets(chunk.packets, due, prime, g)
             }
@@ -712,6 +861,7 @@ internal class CoPhoneDialog(
                 due = now + prime
             }
             sendAudioDown(p)
+            drain.beat(now)
             due += CoPhoneOpus.packetDurationMs(p)
             val wait = due - android.os.SystemClock.elapsedRealtime()
             if (wait > 0) {
@@ -757,77 +907,114 @@ internal class CoPhoneDialog(
     // ---- cube-side sessions and history --------------------------------------
 
     private fun sendSessions() {
-        try {
-            repository.loadConversations()
-            val active = repository.currentConversationId.value ?: ""
-            // The heartbeat chat ("Пульс") is a chat like any other here: the
-            // runs land in it, and answering one from the cube means switching
-            // to it. It used to be filtered out, so the device could never
-            // reply into the chat a heartbeat wrote to.
-            val chats = repository.savedConversations.value
-                .filter { it.type == Conversation.TYPE_CHAT || it.type == Conversation.TYPE_HEARTBEAT }
-                .sortedByDescending { it.updatedAt }
-                .take(8)
-            sessionIds.clear()
-            val items = JSONArray()
-            chats.forEachIndexed { i, c ->
-                sessionIds.add(c.id)
-                val title = if (c.type == Conversation.TYPE_HEARTBEAT) {
-                    HEARTBEAT_TITLE
-                } else {
-                    c.title.ifBlank {
-                        c.messages.firstOrNull { it.role == "user" }?.content?.take(32) ?: "Чат"
+        synchronized(sessionIds) {
+            try {
+                repository.loadConversations()
+                val active = repository.currentConversationId.value ?: ""
+                // The heartbeat chat ("Пульс") is a chat like any other here: the
+                // runs land in it, and answering one from the cube means switching
+                // to it. It used to be filtered out, so the device could never
+                // reply into the chat a heartbeat wrote to.
+                val rows = repository.savedConversations.value
+                    .filter { it.type == Conversation.TYPE_CHAT || it.type == Conversation.TYPE_HEARTBEAT }
+                    .sortedByDescending { it.updatedAt }
+                    .map { c ->
+                        val heartbeat = c.type == Conversation.TYPE_HEARTBEAT
+                        val title = if (heartbeat) {
+                            HEARTBEAT_TITLE
+                        } else {
+                            c.title.ifBlank {
+                                c.messages.firstOrNull { it.role == "user" }?.content?.take(32) ?: "Чат"
+                            }
+                        }
+                        CopotsSessionRow(c.id, title.take(36), c.messages.size, c.id == active, heartbeat)
                     }
-                }
-                items.put(
-                    JSONObject()
-                        .put("id", i.toString())
-                        .put("title", title.take(36))
-                        .put("n", c.messages.size),
-                )
+                // One TEXT frame, fitted to the cube's 512-byte buffer. Eight Cyrillic
+                // titles never fit it, and the cube drops an oversized frame whole — the
+                // list used to be published over and over and never arrive. The rows the
+                // frame kept are the rows the cube shows, so the short tokens line up.
+                val (sent, frame) = CopotsListFrames.sessions(rows)
+                sessionIds.clear()
+                sessionIds.addAll(sent.map { it.id })
+                sendText(frame)
+            } catch (t: Throwable) {
+                Log.w(TAG, "sessions failed", t)
             }
-            // The active id on the wire is the short index too.
-            val activeShort = sessionIds.indexOf(active).let { if (it >= 0) it.toString() else "" }
-            sendText(
-                JSONObject().put("type", "sessions").put("active", activeShort)
-                    .put("items", items).toString(),
-            )
-        } catch (t: Throwable) {
-            Log.w(TAG, "sessions failed", t)
         }
     }
 
     /**
      * An unsolicited message for the cube: a heartbeat run ("Пульс") or a
      * scheduled task's result landed in a chat while nobody was talking. The
-     * cube wakes, shows it, and answers into that chat — so the frame carries
-     * the chat's short token from a sessions snapshot published right before it,
-     * and the text is spoken the same way a dialog reply is.
+     * cube wakes, plays its message cue, shows the report, and answers into
+     * that chat — so the frame carries the chat's short token from a sessions
+     * snapshot published right before it, and the text is spoken the same way
+     * a dialog reply is.
      *
-     * Runs on its own thread: speaking paces the Opus at real time, which is
-     * minutes for a long answer, and the caller is the scheduler's coroutine.
+     * Never sent under a running dialog turn or while the cube records: the
+     * cube's notify handler steps aside for both, and the speech started for
+     * the report would cut the dialog's own answer off. Such a report waits in
+     * [CopotsNotifyQueue] and is handed over when the cube is free — it used
+     * to be dropped.
+     *
+     * Delivery runs on its own thread: speaking paces the Opus at real time,
+     * which is minutes for a long report, and the caller is the scheduler's
+     * coroutine.
      */
     fun pushMessage(title: String, text: String) {
         if (peerMac == null || !prefs.enabled) return
-        val body = deviceText(text).take(NOTIFY_MAX_CHARS)
+        // Screen-only blocks (code, pots-ui) are dropped exactly as a dialog reply drops them.
+        val body = deviceText(cleanReply(text)).take(NOTIFY_MAX_CHARS)
         if (body.isBlank()) return
-        Thread { pushMessageNow(title, body) }.apply { isDaemon = true }.start()
+        notifies.add(title.ifBlank { HEARTBEAT_TITLE }, body)
+        flushNotifies()
     }
 
-    private fun pushMessageNow(title: String, body: String) {
-        if (turnRunning) return  // the dialog's own answer is already on its way
-        val chat = heartbeatShortId()
-        if (chat == null) {
-            sendSessions()  // no snapshot yet: publish one, the next message carries a token
-            return
+    /** Starts the delivery of the next queued report, if the cube is free to take it. */
+    private fun flushNotifies() {
+        // The dialog's own answer has the cube — or its owner does: a report sent
+        // while the cube records is dropped there, and its speech would talk
+        // over the question. The queue keeps it until the cube is free.
+        if (turnRunning || draining || capturing || peerMac == null) return
+        val n = notifies.next() ?: return
+        Thread {
+            try {
+                deliverNotify(n)
+            } finally {
+                // Chained from the delivery itself: a report that queued up while this one
+                // was being spoken is not left waiting for the next turn to end.
+                notifies.delivered()
+                flushNotifies()
+            }
+        }.apply { isDaemon = true; name = "cophone-notify" }.start()
+    }
+
+    private fun deliverNotify(n: CopotsNotify) {
+        try {
+            // Looked up and sent under one hand: a list republished in between would
+            // renumber the tokens and send the answer into another chat.
+            val shown = synchronized(sessionIds) {
+                val chat = heartbeatShortId()
+                if (chat == null) null else CopotsTextFrames.notify(chat, n.title, n.text)
+            }
+            if (shown == null) {
+                Log.w(TAG, "notify: the Pulse chat is not in the cube's list, report dropped")
+                return
+            }
+            // One TEXT frame, fitted to the cube's 512-byte buffer: a longer one is
+            // dropped there whole, without a word back. The glass shows the head of the
+            // report; all of it is spoken.
+            sendText(shown.frame)
+            Log.i(TAG, "notify: ${n.text.length} chars from ${n.title}")
+            if (!prefs.ttsReplies) return
+            // The cube plays its message cue before the report; speech that outran the
+            // cue would talk over it.
+            Thread.sleep(NOTIFY_CUE_MS)
+            if (turnRunning || draining || capturing) return  // a dialog turn or a question took the cube back
+            speak(n.text)
+        } catch (t: Throwable) {
+            Log.w(TAG, "notify failed", t)
         }
-        val titleText = title.ifBlank { HEARTBEAT_TITLE }.take(36)
-        sendText(
-            JSONObject().put("type", "notify").put("chat", chat)
-                .put("title", titleText).put("text", body).toString(),
-        )
-        Log.i(TAG, "notify: ${body.length} chars from $titleText")
-        speak(body)
     }
 
     /**
@@ -854,13 +1041,26 @@ internal class CoPhoneDialog(
 
     private fun sendProfiles() {
         val profiles = repository.getAgentProfiles()
-        val items = org.json.JSONArray()
-        for (p in profiles) {
-            items.put(JSONObject().put("id", p.id).put("name", p.name))
-        }
         val active = repository.getActiveAgentProfile().id
-        sendText(JSONObject().put("type", "profiles").put("profiles", items).put("active", active).toString())
-        Log.i(TAG, "profiles: ${profiles.size} offered, active=$active")
+        // Fitted like every other list: the cube drops an oversized frame whole, and its
+        // agent grid would simply never open. Agents are given up from the end; the
+        // active one stays, or the cube could not tell which agent is answering.
+        var offered = profiles
+        while (true) {
+            val items = org.json.JSONArray()
+            for (p in offered) {
+                items.put(JSONObject().put("id", p.id).put("name", p.name))
+            }
+            val frame = JSONObject().put("type", "profiles").put("profiles", items).put("active", active).toString()
+            val fits = frame.toByteArray(Charsets.UTF_8).size <= CopotsTextFrames.MAX_FRAME_BYTES
+            val giveUp = offered.indexOfLast { it.id != active }
+            if (fits || giveUp < 0) {
+                sendText(frame)
+                Log.i(TAG, "profiles: ${offered.size} of ${profiles.size} offered, active=$active")
+                return
+            }
+            offered = offered.filterIndexed { i, _ -> i != giveUp }
+        }
     }
 
     /**
@@ -929,13 +1129,26 @@ internal class CoPhoneDialog(
         return repository.getActiveAgentProfile().id == id
     }
 
-    /** The heartbeat chat's token in the current snapshot, publishing one if needed. */
+    /**
+     * The heartbeat chat's token in the cube's list, republishing the list when the
+     * chat is not in it. It could always happen: the report itself creates the Pulse
+     * chat, or the chat falls off the list. The report used to be dropped then — the
+     * list was refreshed, and the message that asked for it never came again.
+     */
     private fun heartbeatShortId(): String? {
-        if (sessionIds.isEmpty()) sendSessions()
-        val id = repository.savedConversations.value
-            .find { it.type == Conversation.TYPE_HEARTBEAT }?.id ?: return null
-        val idx = sessionIds.indexOf(id)
-        return if (idx >= 0) idx.toString() else null
+        synchronized(sessionIds) {
+            // The Pulse chat is the one the report just wrote to: read the list again,
+            // or the chat this very report created is not in it yet.
+            runCatching { repository.loadConversations() }
+            val id = repository.savedConversations.value
+                .find { it.type == Conversation.TYPE_HEARTBEAT }?.id ?: return null
+            var idx = sessionIds.indexOf(id)
+            if (idx < 0) {
+                sendSessions()
+                idx = sessionIds.indexOf(id)
+            }
+            return if (idx >= 0) idx.toString() else null
+        }
     }
 
     private fun switchSession(shortId: String) {
@@ -966,19 +1179,17 @@ internal class CoPhoneDialog(
     /** Mirror the current chat into the cube's transcript window. */
     private fun sendHistory() {
         try {
-            val items = JSONArray()
-            for (h in repository.chatHistory.value.takeLast(12)) {
-                if (h.role != History.Role.USER && h.role != History.Role.ASSISTANT) continue
-                val t = deviceText(h.content).take(60)
-                if (t.isBlank()) continue
-                items.put(
-                    JSONObject()
-                        .put("r", if (h.role == History.Role.USER) 0 else 1)
-                        .put("t", t)
-                        .put("s", ""),
-                )
-            }
-            sendText(JSONObject().put("type", "history").put("items", items).toString())
+            val lines = repository.chatHistory.value
+                .filter { it.role == History.Role.USER || it.role == History.Role.ASSISTANT }
+                .mapNotNull { h ->
+                    // Screen-only blocks (code, pots-ui) stay out of the glass exactly as
+                    // a reply keeps them out of speech.
+                    deviceText(cleanReply(h.content)).ifBlank { null }
+                        ?.let { CopotsHistoryLine(h.role == History.Role.USER, it) }
+                }
+            // Fitted to the cube's 512-byte buffer: a dozen Cyrillic lines never fit it,
+            // and an oversized frame is dropped there whole, without a word back.
+            sendText(CopotsListFrames.history(lines))
         } catch (t: Throwable) {
             Log.w(TAG, "history failed", t)
         }
@@ -1165,6 +1376,7 @@ internal class CoPhoneDialog(
     private fun resetAudioState() {
         audioGen++
         dialogOpen = false
+        capturing = false
         abortAudio = false
         turnRunning = false
         turns.invalidate()  // a transcription still in flight starts no turn
@@ -1209,6 +1421,12 @@ internal class CoPhoneDialog(
         private const val SPEECH_END = "\u0000"
         private const val HEARTBEAT_TITLE = "Пульс"
         private const val NOTIFY_MAX_CHARS = 400
+
+        /**
+         * How long speech waits after a notify frame: the cube plays its message
+         * cue first, and a report that outran it would talk over it.
+         */
+        private const val NOTIFY_CUE_MS = 900L
 
         /**
          * How long the answer to `profile.select` may wait for the app to
