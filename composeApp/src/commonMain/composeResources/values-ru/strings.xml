@@ -16,7 +16,6 @@
     <string name="settings_custom_model_hint">Введите идентификатор модели, который поддерживает ваш сервер, даже если его нет в списке выше.</string>
     <string name="toggle_speech_output_content_description">Переключить голосовой вывод</string>
     <string name="handsfree_content_description">Голосовой режим без рук</string>
-    <string name="handsfree_state_calibrating">Слушаю комнату…</string>
     <string name="handsfree_state_listening">Слушаю…</string>
     <string name="handsfree_state_speech">Записываю…</string>
     <string name="handsfree_state_finalising">Распознаю…</string>

@@ -56,7 +56,6 @@ import pots.composeapp.generated.resources.handsfree_error_no_service
 import pots.composeapp.generated.resources.handsfree_error_no_speech
 import pots.composeapp.generated.resources.handsfree_error_service_unavailable
 import pots.composeapp.generated.resources.handsfree_hint_noisy
-import pots.composeapp.generated.resources.handsfree_state_calibrating
 import pots.composeapp.generated.resources.handsfree_state_error
 import pots.composeapp.generated.resources.handsfree_state_finalising
 import pots.composeapp.generated.resources.handsfree_state_listening
@@ -110,9 +109,13 @@ internal fun RecordingPlate(
     val colors = potsRecordingColors()
     val elapsedMs = rememberRecordingElapsed(recording)
     val phase = recording.phase
+    // Calibration is half a second and nothing is expected of the user during
+    // it, so it reads as «Слушаю…» rather than flickering its own caption (and
+    // its own screen-reader announcement) on every session start.
     val stateText = when (phase) {
-        RecordingPhase.Calibrating -> stringResource(Res.string.handsfree_state_calibrating)
-        RecordingPhase.Listening -> stringResource(Res.string.handsfree_state_listening)
+        RecordingPhase.Calibrating,
+        RecordingPhase.Listening,
+        -> stringResource(Res.string.handsfree_state_listening)
         RecordingPhase.SpeechDetected -> stringResource(Res.string.handsfree_state_speech)
         RecordingPhase.Finalising -> stringResource(Res.string.handsfree_state_finalising)
         RecordingPhase.Sending -> stringResource(Res.string.handsfree_state_sending)
@@ -168,7 +171,13 @@ internal fun RecordingPlate(
         Row(verticalAlignment = Alignment.CenterVertically) {
             RecordingWave(
                 level = recording.level,
-                active = phase == RecordingPhase.SpeechDetected,
+                // Live whenever the microphone is open, not only once the gate
+                // has called it speech: a quiet voice that has not crossed the
+                // onset yet still moves the wave, which is the feedback that
+                // tells the user the microphone hears them.
+                active = phase == RecordingPhase.Calibrating ||
+                    phase == RecordingPhase.Listening ||
+                    phase == RecordingPhase.SpeechDetected,
                 color = colors.wave,
                 idleColor = colors.waveIdle,
             )

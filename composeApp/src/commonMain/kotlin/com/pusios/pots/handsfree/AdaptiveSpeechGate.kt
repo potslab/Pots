@@ -94,7 +94,9 @@ internal class AdaptiveSpeechGate(
      * nothing. This one is flat while the room is flat and rises with the voice.
      */
     fun displayLevel(level: Float): Float {
-        if (isCalibrating) return level
+        // Nothing to show yet: the first frames are the measurement itself, and
+        // drawing them would paint the street as if it were the user's voice.
+        if (isCalibrating) return 0f
         return ((level - floor) / WAVE_SPAN).coerceIn(0f, 1f)
     }
 
