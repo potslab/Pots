@@ -156,4 +156,15 @@ class CopotsTextFramesTest {
         assertTrue(bytes(long.frame) <= cap, "frame is ${bytes(long.frame)} bytes")
         assertEquals("heads_up", json(long.frame).str("cue"))
     }
+
+    @Test
+    fun `speech waits out the cue the cube plays, and longer for the longer one`() {
+        // 150 ms for the amplifier, then the cue: message is 856 ms, heads_up 1730.
+        assertTrue(CopotsCues.millis(CopotsCues.MESSAGE) >= 150 + 856)
+        assertTrue(CopotsCues.millis(CopotsCues.HEADS_UP) >= 150 + 1730)
+        assertTrue(CopotsCues.millis(CopotsCues.HEADS_UP) > CopotsCues.millis(CopotsCues.MESSAGE))
+        // A name the cube does not know is played as message, so it waits just as long.
+        assertEquals(CopotsCues.millis(CopotsCues.MESSAGE), CopotsCues.millis("no_such_cue"))
+        assertEquals(CopotsCues.millis(CopotsCues.MESSAGE), CopotsCues.millis(""))
+    }
 }

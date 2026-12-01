@@ -11,6 +11,16 @@ internal object CopotsCues {
 
     /** One Bigfoot whoop, a squadmate's serious catch: a scheduled task came back with one. */
     const val HEADS_UP = "heads_up"
+
+    /**
+     * How long the cube takes with a cue, the 150 ms its amplifier needs to come up included.
+     * The durations are the firmware's own (`hg_render_cue list`); a name it does not know is
+     * played as `message`, so it waits just as long.
+     */
+    fun millis(name: String): Long = when (name) {
+        HEADS_UP -> 2_000L
+        else -> 1_100L
+    }
 }
 
 /** An unsolicited message for the cube: a heartbeat report, a scheduled task's result. */

@@ -1,17 +1,11 @@
 package com.pusios.pots.tools
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.pusios.pots.shared.R
-import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.getString
-import pots.composeapp.generated.resources.Res
-import pots.composeapp.generated.resources.notification_channel_description
-import pots.composeapp.generated.resources.notification_channel_name
 import java.util.concurrent.atomic.AtomicInteger
 
 class NotificationHelper(
@@ -21,25 +15,8 @@ class NotificationHelper(
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val notificationIdCounter = AtomicInteger(0)
 
-    companion object {
-        private const val CHANNEL_ID = "pots_ai_notifications"
-    }
-
     init {
-        createNotificationChannel()
-    }
-
-    private fun createNotificationChannel() {
-        val channelName = runBlocking { getString(Res.string.notification_channel_name) }
-        val channelDescription = runBlocking { getString(Res.string.notification_channel_description) }
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            channelName,
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = channelDescription
-        }
-        notificationManager.createNotificationChannel(channel)
+        PotsNotificationChannel.ensure(context)
     }
 
     suspend fun sendNotification(
@@ -67,7 +44,7 @@ class NotificationHelper(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val notification = NotificationCompat.Builder(context, PotsNotificationChannel.ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(message)

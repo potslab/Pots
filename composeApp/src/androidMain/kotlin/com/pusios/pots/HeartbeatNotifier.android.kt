@@ -1,18 +1,13 @@
 package com.pusios.pots
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.pusios.pots.shared.R
-import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.getString
+import com.pusios.pots.tools.PotsNotificationChannel
 import org.koin.java.KoinJavaComponent.inject
-import pots.composeapp.generated.resources.Res
-import pots.composeapp.generated.resources.notification_channel_description
-import pots.composeapp.generated.resources.notification_channel_name
 
 /**
  * Intent extra read by MainActivity when the user taps a heartbeat notification. The
@@ -20,9 +15,6 @@ import pots.composeapp.generated.resources.notification_channel_name
  * ChatViewModel observer can load the heartbeat conversation.
  */
 const val EXTRA_OPEN_HEARTBEAT = "com.pusios.pots.OPEN_HEARTBEAT"
-
-/** Shared with the AI `send_notification` tool — ensures the channel is created once. */
-private const val CHANNEL_ID = "pots_ai_notifications"
 
 /**
  * Fixed ID so a new heartbeat report replaces any earlier unread one in the tray
@@ -34,7 +26,7 @@ actual fun sendHeartbeatNotification(title: String, body: String) {
     val context: Context by inject(Context::class.java)
     val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    ensureChannel(notificationManager)
+    PotsNotificationChannel.ensure(context)
 
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -47,7 +39,7 @@ actual fun sendHeartbeatNotification(title: String, body: String) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+    val notification = NotificationCompat.Builder(context, PotsNotificationChannel.ID)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(title)
         .setContentText(body)
@@ -58,17 +50,6 @@ actual fun sendHeartbeatNotification(title: String, body: String) {
         .build()
 
     notificationManager.notify(HEARTBEAT_NOTIFICATION_ID, notification)
-}
-
-private fun ensureChannel(manager: NotificationManager) {
-    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-    val name = runBlocking { getString(Res.string.notification_channel_name) }
-    val description = runBlocking { getString(Res.string.notification_channel_description) }
-    manager.createNotificationChannel(
-        NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_DEFAULT).apply {
-            this.description = description
-        },
-    )
 }
 
 /**

@@ -1010,7 +1010,7 @@ internal class CoPhoneDialog(
             if (!prefs.ttsReplies) return
             // The cube plays its message cue before the report; speech that outran the
             // cue would talk over it.
-            Thread.sleep(NOTIFY_CUE_MS)
+            Thread.sleep(CopotsCues.millis(n.cue))
             if (turnRunning || draining || capturing) return  // a dialog turn or a question took the cube back
             speak(n.text)
         } catch (t: Throwable) {
@@ -1422,12 +1422,6 @@ internal class CoPhoneDialog(
         private const val SPEECH_END = "\u0000"
         private const val HEARTBEAT_TITLE = "Пульс"
         private const val NOTIFY_MAX_CHARS = 400
-
-        /**
-         * How long speech waits after a notify frame: the cube plays its message
-         * cue first, and a report that outran it would talk over it.
-         */
-        private const val NOTIFY_CUE_MS = 900L
 
         /**
          * How long the answer to `profile.select` may wait for the app to
