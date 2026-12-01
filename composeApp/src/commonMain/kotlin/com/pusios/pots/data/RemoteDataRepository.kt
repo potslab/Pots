@@ -232,7 +232,19 @@ class RemoteDataRepository(
      */
     private val backendClient by lazy {
         httpClient {
-            install(HttpTimeout) { connectTimeoutMillis = 10_000 }
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000
+                // OkHttp — the engine on Android — keeps its own 10 s read timeout unless this
+                // value is set, and Ktor only writes `readTimeout` when `socketTimeoutMillis` is
+                // non-null (checked in ktor-client-okhttp 3.6.0). An SSE turn is silent while the
+                // engine thinks, so the socket died at ten seconds: the test connection stayed
+                // green (a fast `/v1/capabilities` GET) while every real turn ended as a broken
+                // stream with no text at all. Silence between frames is normal here — the
+                // liveness rule is READ_IDLE_TIMEOUT_MS in the adapter, which cancels the read
+                // itself — so the socket gets a ceiling far above any real turn instead of a
+                // shorter one of its own.
+                socketTimeoutMillis = 600_000
+            }
             install(SSE) { maxReconnectionAttempts = 0 }
         }
     }

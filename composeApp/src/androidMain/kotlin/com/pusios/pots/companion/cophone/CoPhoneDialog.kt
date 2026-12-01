@@ -2,6 +2,8 @@ package com.pusios.pots.companion.cophone
 
 import android.content.Context
 import android.util.Log
+import com.pusios.pots.data.BackendChatException
+import com.pusios.pots.data.BackendError
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.ui.chat.History
@@ -357,12 +359,32 @@ internal class CoPhoneDialog(
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 Log.w(TAG, "turn failed", t)
-                sendTextReply("Ошибка: " + (t.message ?: "неизвестная").take(160))
+                sendTextReply(spokenError(t))
                 reArm()
             } finally {
                 turnRunning = false
             }
         }
+    }
+
+    /**
+     * What the cube says when a turn dies. A backend engine fails with a closed-set code whose
+     * message is English and technical («backend error: STREAM_BROKEN»), and reading that out
+     * loud tells the owner nothing he can act on. Every engine — Pots, Hermes, Pi — reaches the
+     * cube through the same [DataRepository.ask], so the phrasing lives here rather than in one
+     * adapter.
+     */
+    private fun spokenError(t: Throwable): String = when ((t as? BackendChatException)?.error) {
+        BackendError.TIMEOUT -> "Сервер задумался и не ответил. Спроси ещё раз."
+        BackendError.UNREACHABLE -> "Нет связи с сервером агента. Проверь, что он включён."
+        BackendError.UNAUTHORIZED -> "Сервер не принял ключ. Проверь подключение в настройках."
+        BackendError.SESSION_OWNED -> "Этот разговор занят другим устройством. Закрой его там."
+        BackendError.TOO_MANY_RUNS -> "Слишком много запросов сразу. Подожди чуть-чуть."
+        BackendError.STREAM_BROKEN -> "Ответ оборвался. Спроси ещё раз."
+        BackendError.SERVER -> "Сервер агента ответил ошибкой. Спроси ещё раз."
+        BackendError.UNSUPPORTED_ATTACHMENT -> "Такое вложение сервер не принимает."
+        BackendError.MISSING_CONNECTION -> "Подключение к серверу агента не настроено."
+        null -> "Ошибка: " + (t.message ?: "неизвестная").take(160)
     }
 
     /** Strip UI-only markup the cube cannot render. */
