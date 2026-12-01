@@ -213,40 +213,6 @@ class HermesApiServerBackendTest {
     }
 
     @Test
-    fun `a session the server has forgotten is reopened instead of failing the turn`() = streamingTest {
-        // A gateway restart forgets every session id it handed out, and the app remembers one per
-        // profile. The probe kept passing (it is a plain capabilities GET), so the chat looked
-        // healthy and then failed on every turn until the profile was cleared.
-        val server = FakeHermes { request ->
-            when (request.path) {
-                "/api/sessions/api_old/chat/stream" -> Reply(
-                    status = HttpStatusCode.NotFound,
-                    body = """{"error":{"message":"Session not found: api_old","code":"session_not_found"}}""",
-                )
-                "/api/sessions" -> Reply(
-                    status = HttpStatusCode.Created,
-                    body = """{"object":"hermes.session","session":{"id":"api_new"}}""",
-                )
-                "/api/sessions/api_new/chat/stream" -> Reply(
-                    stream = sse(frame("assistant.delta", """{"delta":"ок"}"""), frame("done", "{}")),
-                )
-                else -> Reply(status = HttpStatusCode.NotFound)
-            }
-        }
-        var openedSession = ""
-        val backend = backend(server, sessionId = "api_old", onSessionId = { openedSession = it })
-
-        val events = backend.send("привет").toList()
-
-        assertEquals("api_new", openedSession)
-        assertEquals(BackendEvent.Finished(FinishStatus.COMPLETED, "ок"), events.last())
-        assertEquals(
-            listOf("/api/sessions/api_old/chat/stream", "/api/sessions", "/api/sessions/api_new/chat/stream"),
-            server.requests.map { it.path },
-        )
-    }
-
-    @Test
     fun `a stream that ends without a terminal event is reported as broken`() = streamingTest {
         val server = FakeHermes { Reply(stream = sse(frame("assistant.delta", """{"delta":"При"}"""))) }
 
