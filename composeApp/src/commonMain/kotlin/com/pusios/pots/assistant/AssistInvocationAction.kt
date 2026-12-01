@@ -51,5 +51,10 @@ internal fun assistInvocationAction(status: HandsFreeStatus): AssistInvocationAc
 
     HandsFreeStatus.Speaking -> AssistInvocationAction.InterruptAndListen
 
+    // A paused session is on screen with its text: attaching the window is what
+    // the user asked for, and opening the microphone would resume a recording
+    // they deliberately stopped.
+    HandsFreeStatus.Paused -> AssistInvocationAction.AttachOnly
+
     HandsFreeStatus.Idle, HandsFreeStatus.Error -> AssistInvocationAction.StartListening
 }

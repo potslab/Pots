@@ -59,6 +59,7 @@ import pots.composeapp.generated.resources.handsfree_hint_noisy
 import pots.composeapp.generated.resources.handsfree_state_error
 import pots.composeapp.generated.resources.handsfree_state_finalising
 import pots.composeapp.generated.resources.handsfree_state_listening
+import pots.composeapp.generated.resources.handsfree_state_paused
 import pots.composeapp.generated.resources.handsfree_state_sending
 import pots.composeapp.generated.resources.handsfree_state_speech
 import pots.composeapp.generated.resources.handsfree_timer_content_description
@@ -120,6 +121,7 @@ internal fun RecordingPlate(
         RecordingPhase.Finalising -> stringResource(Res.string.handsfree_state_finalising)
         RecordingPhase.Sending -> stringResource(Res.string.handsfree_state_sending)
         RecordingPhase.Error -> stringResource(Res.string.handsfree_state_error)
+        RecordingPhase.Paused -> stringResource(Res.string.handsfree_state_paused)
     }
     val errorText = recording.error?.let { reason ->
         when (reason) {
@@ -174,10 +176,10 @@ internal fun RecordingPlate(
                 // Live whenever the microphone is open, not only once the gate
                 // has called it speech: a quiet voice that has not crossed the
                 // onset yet still moves the wave, which is the feedback that
-                // tells the user the microphone hears them.
-                active = phase == RecordingPhase.Calibrating ||
-                    phase == RecordingPhase.Listening ||
-                    phase == RecordingPhase.SpeechDetected,
+                // tells the user the microphone hears them. A paused session is
+                // the one time the wave must lie still — it is the visible proof
+                // that nothing is being recorded.
+                active = phase.isLive,
                 color = colors.wave,
                 idleColor = colors.waveIdle,
             )
@@ -300,22 +302,30 @@ internal fun RecordingAction(
 
 /**
  * The session length, counted from the session start and frozen once the engine
- * stops listening: *Finalising*, *Error* and *Sending* must not keep counting,
- * or the number would claim the microphone was open when it was not.
+ * stops listening: *Finalising*, *Error*, *Sending* and *Paused* must not keep
+ * counting, or the number would claim the microphone was open when it was not.
+ * A paused recording shows exactly what it had listened to — the carry in
+ * [HandsFreeRecording.elapsedOffsetMs] — and a resumed session continues from
+ * it, so the clock neither restarts nor jumps over the pause.
  */
 @Composable
 private fun rememberRecordingElapsed(recording: HandsFreeRecording): Long {
-    val running = recording.phase == RecordingPhase.Calibrating ||
-        recording.phase == RecordingPhase.Listening ||
-        recording.phase == RecordingPhase.SpeechDetected
-    var elapsed by remember(recording.startedAt) { mutableStateOf(0L) }
-    LaunchedEffect(recording.startedAt, running) {
+    val running = recording.phase.isLive
+    val paused = recording.phase == RecordingPhase.Paused
+    var elapsed by remember(recording.startedAt, recording.elapsedOffsetMs) {
+        mutableStateOf(recording.elapsedOffsetMs)
+    }
+    LaunchedEffect(recording.startedAt, recording.elapsedOffsetMs, running, paused) {
+        if (paused) {
+            elapsed = recording.elapsedOffsetMs
+            return@LaunchedEffect
+        }
         if (!running) {
-            elapsed = recording.startedAt.elapsedNow().inWholeMilliseconds
+            elapsed = recording.elapsedOffsetMs + recording.startedAt.elapsedNow().inWholeMilliseconds
             return@LaunchedEffect
         }
         while (true) {
-            elapsed = recording.startedAt.elapsedNow().inWholeMilliseconds
+            elapsed = recording.elapsedOffsetMs + recording.startedAt.elapsedNow().inWholeMilliseconds
             delay(TIMER_TICK_MS)
         }
     }

@@ -862,4 +862,88 @@ class HandsFreeControllerTest {
             "the level alone does not claim speech once the engine owns the decision",
         )
     }
+
+    @Test
+    fun pauseClosesTheMicrophoneAndKeepsThePlate() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("купить хлеб")
+        runCurrent()
+        val cancelsBefore = stt.cancelCalls
+
+        controller.pauseListening()
+        runCurrent()
+
+        // The microphone is really closed — a pause that kept recording would be
+        // a lie the user cannot see — but the session stays on screen.
+        assertEquals(HandsFreeStatus.Paused, controller.status.value)
+        assertTrue(stt.cancelCalls > cancelsBefore, "the recognizer must be released")
+        assertEquals(RecordingPhase.Paused, controller.recording.value?.phase)
+        assertEquals("купить хлеб", controller.transcript.value, "what was said is kept")
+    }
+
+    @Test
+    fun resumingContinuesTheSameDictation() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+        val startsBefore = stt.startCalls
+        stt.lastListener?.onPartial("купить хлеб")
+        runCurrent()
+
+        controller.pauseListening()
+        runCurrent()
+        controller.resumeListening()
+        runCurrent()
+
+        // A new recognition session, the same dictation: the transcript starts
+        // empty because the composer already holds what was said, and the fresh
+        // partials are appended to it there.
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        assertEquals(startsBefore + 1, stt.startCalls)
+        assertEquals(RecordingPhase.Listening, controller.recording.value?.phase)
+        assertEquals("", controller.transcript.value)
+    }
+
+    @Test
+    fun stoppingFromAPauseEndsTheSessionAndKeepsTheText() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("позвонить маме")
+        runCurrent()
+
+        controller.pauseListening()
+        runCurrent()
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+        assertNull(controller.recording.value, "the plate goes away, the field stays")
+        assertEquals("позвонить маме", controller.transcript.value)
+    }
+
+    @Test
+    fun aPhraseWaitingToBeSentIsNotSentWhenTheUserPauses() = runTest(testDispatcher) {
+        val sent = mutableListOf<String>()
+        val stt = FakeStt()
+        val controller = controller(stt, onSubmit = { sent += it })
+        controller.start()
+        runCurrent()
+
+        // The engine produced the final phrase: it is held for a couple of
+        // seconds before it leaves, and the user pauses inside that window.
+        stt.lastListener?.onResult("привет")
+        runCurrent()
+        controller.pauseListening()
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 3)
+        runCurrent()
+
+        assertTrue(sent.isEmpty(), "a paused recording must not send anything: $sent")
+        assertEquals(HandsFreeStatus.Paused, controller.status.value)
+    }
 }

@@ -77,6 +77,18 @@ fun potsikVoiceButtons(phase: RecordingPhase): PotsikVoiceButtons = when (phase)
         send = false,
         retry = true,
     )
+
+    // Paused in the chat and then opened in the bubble: the plate is the same
+    // session, and the bubble has no pause of its own — its buttons keep working
+    // as they do while listening, and every one of them ends the pause.
+    RecordingPhase.Paused -> PotsikVoiceButtons(
+        visible = true,
+        restart = true,
+        keepText = true,
+        cancel = true,
+        send = true,
+        retry = false,
+    )
 }
 
 /** What one tap on the bubble does to the voice loop and to the cloud. */

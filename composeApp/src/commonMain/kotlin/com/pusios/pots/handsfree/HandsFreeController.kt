@@ -34,6 +34,14 @@ enum class HandsFreeStatus {
     Error,
 
     /**
+     * The microphone is closed on purpose and the session is still on screen.
+     *
+     * Distinct from [Error] because nothing failed — the plate keeps its text and
+     * its frozen clock, and the button offers to resume rather than to retry.
+     */
+    Paused,
+
+    /**
      * Nothing was recognised. Shown for a moment, then the loop listens again
      * on its own: a missed phrase is part of a dialogue, not a failure. A status
      * of its own rather than [Error], because the chat pauses the loop on Error.
@@ -73,6 +81,21 @@ enum class RecordingPhase {
 
     /** The session failed; [HandsFreeRecording.error] says why. */
     Error,
+
+    /**
+     * The microphone is closed but the session is still on screen.
+     *
+     * A pause is not the end: the text spoken so far is already in the composer,
+     * the plate stays where it is with its clock frozen, and the same button
+     * resumes into a new recognition session that appends to that text. Only
+     * Stop ends the session and hands the field over to the keyboard.
+     */
+    Paused,
+    ;
+
+    /** True while the microphone is open and the engine is listening to it. */
+    val isLive: Boolean
+        get() = this == Calibrating || this == Listening || this == SpeechDetected
 }
 
 /**
@@ -92,6 +115,16 @@ data class HandsFreeRecording(
      * has finished measuring it. Drives the wave's scale and the «шумно» hint.
      */
     val noiseFloor: Float? = null,
+    /**
+     * Time already listened before this stretch of the session, in milliseconds.
+     *
+     * Pausing and resuming starts a new recognition session, and the LED clock
+     * must not fall back to `0:00` when it does: the plate shows how long this
+     * dictation has been listened to, not how old the current socket is. The
+     * paused time itself is not counted — a frozen clock that jumps forward on
+     * resume would claim the microphone was open while it was not.
+     */
+    val elapsedOffsetMs: Long = 0L,
 )
 
 /**
@@ -253,6 +286,7 @@ class HandsFreeController(
         speakJob?.cancel()
         speakJob = null
         stopSession()
+        elapsedCarryMs = 0L
         // The transcript is deliberately kept: the recognised text is already in
         // the composer, and the next session resets the flow anyway.
         _error.value = null
@@ -265,14 +299,71 @@ class HandsFreeController(
      *
      * «Остановить и вставить текст в поле»: the transcript is already in the
      * composer, so the loop only has to let go of the microphone. Nothing is
-     * dropped and [onSubmit] is not called.
+     * dropped and [onSubmit] is not called. The plate disappears with it — the
+     * user is now editing the field, and a recording panel above it would claim
+     * the microphone is still open.
      */
     fun finishListening() {
         if (!isActive) return
         stopSession()
+        elapsedCarryMs = 0L
         _error.value = null
         _recording.value = null
         _status.value = HandsFreeStatus.Idle
+    }
+
+    /**
+     * Closes the microphone and keeps the session on screen.
+     *
+     * The point of a pause is that the room is not what the user wants recorded
+     * — someone walked in, a bus went past, the thought is not finished. So the
+     * recognizer is released exactly as it is on stop, but the plate stays with
+     * its text and a frozen clock, and the same button resumes. What was said so
+     * far is untouched: it is already in the composer, and resuming opens a new
+     * session that appends to it.
+     */
+    fun pauseListening() {
+        val current = _recording.value ?: return
+        if (_status.value == HandsFreeStatus.Paused) return
+        // Only a session that is doing something has something to pause: the
+        // microphone is open (live) or a finished phrase is waiting out its
+        // two-second window. Finalising and Error have neither.
+        if (!current.phase.isLive && current.phase != RecordingPhase.Sending) return
+        elapsedCarryMs = current.elapsedOffsetMs + current.startedAt.elapsedNow().inWholeMilliseconds
+        // A phrase waiting in the two-second window would be sent while the user
+        // believes they just stopped the microphone: take it back into the field,
+        // where it stays for editing like everything else that was said.
+        pendingSubmit?.cancel()
+        pendingSubmit = null
+        listenWatchdog?.cancel()
+        listenWatchdog = null
+        sessionId++
+        runCatching { speechToText?.cancel() }
+        _error.value = null
+        _status.value = HandsFreeStatus.Paused
+        // The start mark is kept, not replaced: it is the identity of this
+        // dictation for the composer (the field captures its draft when the mark
+        // changes), and a pause is not a new dictation.
+        _recording.value = current.copy(
+            phase = RecordingPhase.Paused,
+            level = 0f,
+            elapsedOffsetMs = elapsedCarryMs,
+        )
+    }
+
+    /**
+     * Reopens the microphone for a paused session.
+     *
+     * The transcript is cleared with the new session, so the composer keeps what
+     * was already written and the fresh partials are appended to it — the same
+     * rule every session follows, which is why a pause never eats a phrase.
+     */
+    fun resumeListening() {
+        if (_status.value != HandsFreeStatus.Paused) return
+        if (!isSupported) return
+        _error.value = null
+        _status.value = HandsFreeStatus.Listening
+        listen()
     }
 
     /**
@@ -284,6 +375,7 @@ class HandsFreeController(
     fun restartListening() {
         if (!isSupported) return
         stopSession()
+        elapsedCarryMs = 0L
         _error.value = null
         _status.value = HandsFreeStatus.Listening
         listen()
@@ -446,6 +538,13 @@ class HandsFreeController(
         }
     }
 
+    /**
+     * Time listened before a pause, waiting to be put back on the clock of the
+     * session that resumes. Consumed by [listen] and cleared everywhere else, so
+     * it can never leak into an unrelated session.
+     */
+    private var elapsedCarryMs: Long = 0L
+
     private fun listen() {
         val recognizer = speechToText ?: return
         // A new id invalidates the callbacks of the session that is being replaced.
@@ -466,7 +565,11 @@ class HandsFreeController(
             phase = RecordingPhase.Listening,
             level = 0f,
             startedAt = TimeSource.Monotonic.markNow(),
+            // A resume continues the same dictation, so the clock picks up where
+            // the pause froze it instead of restarting at zero.
+            elapsedOffsetMs = elapsedCarryMs,
         )
+        elapsedCarryMs = 0L
         startListenWatchdog(id)
         recognizer.start(
             object : SpeechToTextListener {

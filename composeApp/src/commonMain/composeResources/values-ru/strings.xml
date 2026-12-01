@@ -22,6 +22,7 @@
     <string name="handsfree_state_sending">Отправлю — тап отменит</string>
     <string name="handsfree_hint_noisy">Шумно — говорите ближе к микрофону</string>
     <string name="handsfree_state_error">Ошибка записи</string>
+    <string name="handsfree_state_paused">Пауза — текст сохранён</string>
     <string name="handsfree_error_no_speech">Ничего не расслышал</string>
     <string name="handsfree_error_mic">Нет доступа к микрофону</string>
     <string name="handsfree_error_engine">Распознавание не отвечает</string>
@@ -30,6 +31,8 @@
     <string name="handsfree_error_failed">Не удалось распознать речь</string>
     <string name="handsfree_action_restart">Отменить и начать заново</string>
     <string name="handsfree_action_keep_text">Остановить и вставить текст в поле</string>
+    <string name="handsfree_action_pause">Приостановить запись</string>
+    <string name="handsfree_action_resume">Продолжить запись</string>
     <string name="handsfree_action_send_now">Отправить сейчас</string>
     <string name="handsfree_action_retry">Повторить</string>
     <string name="handsfree_timer_content_description">Длительность записи %1$s</string>
