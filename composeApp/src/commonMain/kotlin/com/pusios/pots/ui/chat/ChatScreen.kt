@@ -1306,25 +1306,32 @@ private fun ChatModeScreen(
                             val componentScope = rememberCoroutineScope()
 
                             LaunchedEffect(uiState.history.size) {
-                                // Capture history at effect start to prevent race conditions
-                                val history = uiState.history
-                                if (history.isNotEmpty()) {
-                                    listState.requestScrollToItem(history.lastIndex)
-                                    val lastMessage = history.last()
-                                    if (uiState.isSpeechOutputEnabled && handsFreeStatus == HandsFreeStatus.Idle && lastMessage.role == History.Role.ASSISTANT) {
-                                        componentScope.launch(getBackgroundDispatcher()) {
-                                            textToSpeech?.stop()
-                                            uiState.actions.setIsSpeaking(true, lastMessage.id)
-                                            try {
-                                                textToSpeech?.sayChunked(lastMessage.content.toSpeakableText())
-                                            } catch (_: TextToSpeechSynthesisInterruptedError) {
-                                                // Speech was interrupted by user
-                                            } catch (_: Exception) {
-                                                // Handle TTS errors gracefully (service failure, audio issues, etc.)
-                                            } finally {
-                                                uiState.actions.setIsSpeaking(false, lastMessage.id)
-                                            }
-                                        }
+                                if (uiState.history.isNotEmpty()) {
+                                    listState.requestScrollToItem(uiState.history.lastIndex)
+                                }
+                            }
+
+                            // Read the answer aloud once the turn has settled. Keyed on the reply
+                            // itself, not on the row count: a streaming engine creates the
+                            // assistant row empty and grows it frame by frame, so a size-keyed
+                            // effect spoke the first fragment (or nothing) and never came back.
+                            val spokenReply = uiState.history.finalSpokenReply(turnFinished = !uiState.isLoading)
+                            LaunchedEffect(spokenReply?.id) {
+                                val message = spokenReply ?: return@LaunchedEffect
+                                if (!uiState.isSpeechOutputEnabled) return@LaunchedEffect
+                                if (handsFreeStatus != HandsFreeStatus.Idle) return@LaunchedEffect
+                                if (message.content.isBlank()) return@LaunchedEffect
+                                componentScope.launch(getBackgroundDispatcher()) {
+                                    textToSpeech?.stop()
+                                    uiState.actions.setIsSpeaking(true, message.id)
+                                    try {
+                                        textToSpeech?.sayChunked(message.content.toSpeakableText())
+                                    } catch (_: TextToSpeechSynthesisInterruptedError) {
+                                        // Speech was interrupted by user
+                                    } catch (_: Exception) {
+                                        // Handle TTS errors gracefully (service failure, audio issues, etc.)
+                                    } finally {
+                                        uiState.actions.setIsSpeaking(false, message.id)
                                     }
                                 }
                             }
@@ -1607,6 +1614,15 @@ private fun ChatModeScreen(
                             handsFree.restartListening()
                         },
                         onKeepText = { handsFree.finishListening() },
+                        onTogglePause = {
+                            // Pause closes the microphone and keeps the plate; the
+                            // same button resumes into the same dictation.
+                            if (handsFreeStatus == HandsFreeStatus.Paused) {
+                                handsFree.resumeListening()
+                            } else {
+                                handsFree.pauseListening()
+                            }
+                        },
                         onSendNow = {
                             val text = questionInputText.text
                             if (text.isNotBlank()) {

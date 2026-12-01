@@ -124,33 +124,72 @@ class HermesApiServerBackend(
 
     private fun turn(message: String, images: List<String>): Flow<BackendEvent> = channelFlow {
         activeRunId = null
-        val session = ensureSession()
         // The plugin owns the socket and pushes frames here; this coroutine is the only one that
         // emits, so the events stay in one flow and a stalled read can be timed out per frame.
         val frames = Channel<ServerSentEvent>(Channel.BUFFERED)
+        // A frame handed over already means the turn ran on the server: replaying it into a new
+        // session would post the same question twice, so the recovery below is one-shot and only
+        // before the first frame.
+        var streamed = false
         val reader = launch {
+            var retriedSession = false
             try {
-                client.sse(
-                    "$baseUrl/api/sessions/$session/chat/stream",
-                    {
-                        // The builder defaults to GET and would drop the message: the endpoint is
-                        // POST /api/sessions/{id}/chat/stream with the turn as its JSON body.
-                        method = HttpMethod.Post
-                        authorize()
-                        contentType(ContentType.Application.Json)
-                        setBody(chatBody(message, images))
-                    },
-                ) {
-                    incoming.collect { frames.send(it) }
+                while (true) {
+                    val session = try {
+                        ensureSession()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: BackendChatException) {
+                        frames.close(e)
+                        return@launch
+                    } catch (e: Exception) {
+                        frames.close(BackendChatException(transportError(e)))
+                        return@launch
+                    }
+                    try {
+                        client.sse(
+                            "$baseUrl/api/sessions/$session/chat/stream",
+                            {
+                                // The builder defaults to GET and would drop the message: the
+                                // endpoint is POST /api/sessions/{id}/chat/stream with the turn
+                                // as its JSON body.
+                                method = HttpMethod.Post
+                                authorize()
+                                contentType(ContentType.Application.Json)
+                                setBody(chatBody(message, images))
+                            },
+                        ) {
+                            incoming.collect {
+                                frames.send(it)
+                                streamed = true
+                            }
+                        }
+                        frames.close()
+                        return@launch
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: SSEClientException) {
+                        val status = e.response?.status
+                        // A remembered session dies with the server process — every restart of
+                        // the gateway forgets every id — and the api_server answers the stream
+                        // with 404 session_not_found. Without this the chat stayed broken until
+                        // the profile was cleared, even though the connection probe kept passing.
+                        // Nothing has run yet, so the same turn is replayed into a fresh session.
+                        if (status == HttpStatusCode.NotFound && !retriedSession && !streamed) {
+                            retriedSession = true
+                            sessionId = null
+                            continue
+                        }
+                        // A rejected or non-SSE answer: the status is the only part worth keeping.
+                        frames.close(BackendChatException(status?.toBackendError() ?: BackendError.SERVER))
+                        return@launch
+                    } catch (e: Exception) {
+                        frames.close(BackendChatException(transportError(e)))
+                        return@launch
+                    }
                 }
-                frames.close()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: SSEClientException) {
-                // A rejected or non-SSE answer: the status is the only part worth keeping.
-                frames.close(BackendChatException(e.response?.status?.toBackendError() ?: BackendError.SERVER))
-            } catch (e: Exception) {
-                frames.close(BackendChatException(transportError(e)))
             }
         }
         val content = StringBuilder()

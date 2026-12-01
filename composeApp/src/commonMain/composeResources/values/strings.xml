@@ -27,6 +27,7 @@
     <string name="handsfree_state_sending">Sending — tap to cancel</string>
     <string name="handsfree_hint_noisy">Noisy here — speak closer to the mic</string>
     <string name="handsfree_state_error">Recording error</string>
+    <string name="handsfree_state_paused">Paused — the text is kept</string>
     <string name="handsfree_error_no_speech">Nothing was heard</string>
     <string name="handsfree_error_mic">No microphone access</string>
     <string name="handsfree_error_engine">Speech recognition isn’t responding</string>
@@ -35,6 +36,8 @@
     <string name="handsfree_error_failed">Speech recognition failed</string>
     <string name="handsfree_action_restart">Cancel and start over</string>
     <string name="handsfree_action_keep_text">Stop and keep the text</string>
+    <string name="handsfree_action_pause">Pause recording</string>
+    <string name="handsfree_action_resume">Resume recording</string>
     <string name="handsfree_action_send_now">Send now</string>
     <string name="handsfree_action_retry">Retry</string>
     <string name="handsfree_timer_content_description">Recording length %1$s</string>

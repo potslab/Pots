@@ -754,6 +754,17 @@ internal class PotsikCloudOverlay(
                                 transcript = handsFree.transcript.value,
                             )
 
+                            // A paused session is the same plate with the
+                            // microphone closed: the text and the four actions
+                            // are still there, and every one of them ends the
+                            // session by acting on that text. It is drawn as a
+                            // listening bubble because that is what the user
+                            // sees — the wave is frozen, the clock stopped.
+                            HandsFreeStatus.Paused -> PotsikCloudState(
+                                phase = PotsikCloudPhase.Listening,
+                                transcript = handsFree.transcript.value,
+                            )
+
                             HandsFreeStatus.Thinking -> PotsikCloudState(
                                 phase = PotsikCloudPhase.Thinking,
                                 transcript = handsFree.transcript.value,

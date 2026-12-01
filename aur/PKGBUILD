@@ -2,7 +2,7 @@
 # https://github.com/pusi-os/pots
 
 pkgname=pots-bin
-pkgver=3.22.3
+pkgver=3.22.4
 pkgrel=1
 pkgdesc='Pots — AI assistant by Pusi with persistent memory and local models'
 arch=('x86_64')
@@ -13,8 +13,8 @@ provides=('pots')
 conflicts=('pots')
 options=('!strip')
 
-source=("Pots-3.22.3-linux-x86_64.tar.gz::https://pots.guru/apps/downloads/Pots-3.22.3-linux-x86_64.tar.gz")
-sha256sums=('f4a6da8faf2bb3c0ea27a92c764eeab86f89a1cf547bcf1fdb5add95551c6dc7')
+source=("Pots-3.22.4-linux-x86_64.tar.gz::https://pots.guru/apps/downloads/Pots-3.22.4-linux-x86_64.tar.gz")
+sha256sums=('f7bcae26c1310f2f7ca8797dcf5f1f5efd6a924fac0926dd3139e7f514ee2ffc')
 
 package() {
     # Install application files

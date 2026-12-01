@@ -115,6 +115,16 @@ class PotsikVoiceBubbleTest {
         assertFalse(buttons.send)
     }
 
+    @Test
+    fun `a paused session keeps its actions`() {
+        // Paused in the chat and then shown in the bubble: the plate is the same
+        // session, and every action there ends the pause by acting on the text.
+        val buttons = potsikVoiceButtons(RecordingPhase.Paused)
+        assertTrue(buttons.visible)
+        assertTrue(buttons.restart && buttons.keepText && buttons.cancel && buttons.send)
+        assertFalse(buttons.retry)
+    }
+
     // ---- the overlay's two writers of one phrase -----------------------------
 
     /**
