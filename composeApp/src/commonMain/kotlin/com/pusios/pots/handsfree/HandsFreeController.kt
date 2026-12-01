@@ -95,6 +95,31 @@ data class HandsFreeRecording(
 )
 
 /**
+ * The spoken command that sends the phrase without waiting for the engine's
+ * end-of-speech: the rest of the recognised text goes out as soon as «Выполняй»
+ * is heard, so the user never reaches for the send button.
+ */
+internal const val SEND_TRIGGER_PHRASE = "выполняй"
+
+/**
+ * Takes [SEND_TRIGGER_PHRASE] out of a recognised phrase.
+ *
+ * Returns null when the trigger is not there. Returns the rest of the phrase
+ * with surrounding punctuation stripped — an empty string means the user said
+ * only «Выполняй», and there is nothing to send. The match is case-insensitive
+ * and whole-word: a word that merely begins like the trigger stays untouched.
+ */
+internal fun stripSendTrigger(text: String): String? {
+    val lower = text.lowercase()
+    val index = lower.indexOf(SEND_TRIGGER_PHRASE)
+    if (index < 0) return null
+    val end = index + SEND_TRIGGER_PHRASE.length
+    if (index > 0 && lower[index - 1].isLetterOrDigit()) return null
+    if (end < lower.length && lower[end].isLetterOrDigit()) return null
+    return text.removeRange(index, end).trim { !it.isLetterOrDigit() }
+}
+
+/**
  * Drives the hands-free dialogue: listen → send → wait → speak → listen.
  *
  * The controller owns the *voice* side of the conversation only. Sending the transcript and
@@ -475,6 +500,15 @@ class HandsFreeController(
                     noteActivity()
                     _transcript.value = text
                     updateRecording { it.copy(phase = RecordingPhase.SpeechDetected) }
+                    // «Выполняй» ends the phrase: the rest goes out at once,
+                    // without waiting for the engine's end of speech. The
+                    // session is replaced first, so the engine's own final
+                    // result can no longer race the send.
+                    val rest = stripSendTrigger(text)
+                    if (rest != null && rest.isNotEmpty()) {
+                        stopSession()
+                        submit(rest, appendDraft = true)
+                    }
                 }
 
                 override fun onResult(text: String) {
@@ -665,6 +699,20 @@ class HandsFreeController(
             // Nothing to send: keep listening instead of ending the mode.
             _status.value = HandsFreeStatus.Listening
             listen()
+            return
+        }
+        // A final result that names the trigger is already the whole request:
+        // the rest goes out now instead of holding for the window.
+        val rest = stripSendTrigger(trimmed)
+        if (rest != null) {
+            _transcript.value = trimmed
+            if (rest.isEmpty()) {
+                _status.value = HandsFreeStatus.Listening
+                listen()
+            } else {
+                stopSession()
+                submit(rest, appendDraft = true)
+            }
             return
         }
         _transcript.value = trimmed

@@ -862,4 +862,83 @@ class HandsFreeControllerTest {
             "the level alone does not claim speech once the engine owns the decision",
         )
     }
+
+    @Test
+    fun theSendTriggerIsStrippedCaseAndPunctuationBlind() {
+        assertEquals(null, stripSendTrigger("какая погода"))
+        assertEquals("какая погода", stripSendTrigger("какая погода, выполняй"))
+        assertEquals("какая погода", stripSendTrigger("Выполняй, какая погода"))
+        assertEquals("", stripSendTrigger("Выполняй!"), "the command alone carries no request")
+        assertEquals(null, stripSendTrigger("выполняйте"), "a word that merely begins like the trigger stays")
+    }
+
+    @Test
+    fun aSendTriggerInAPartialSendsAtOnce() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+
+        // The engine keeps talking (partials) and never reports its own end of
+        // speech — «Выполняй» has to end the phrase and send the rest now, with
+        // no wait for the window and no tap on the send button.
+        stt.lastListener?.onPartial("какая погода в краснодаре выполняй")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+        assertEquals(listOf("какая погода в краснодаре"), submitted, "the command is not sent to the agent")
+        assertNull(controller.recording.value, "the strip leaves once the transcript is sent")
+    }
+
+    @Test
+    fun aSendTriggerInAResultSendsWithoutTheWindow() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onResult("напомни позвонить маме, выполняй")
+        runCurrent()
+
+        assertEquals(listOf("напомни позвонить маме"), submitted, "sent before the window, command stripped")
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+    }
+
+    @Test
+    fun aTriggerAloneKeepsListening() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        stt.lastListener?.onPartial("выполняй")
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "the command alone carries nothing to send")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the mode keeps listening")
+    }
+
+    @Test
+    fun aTriggerInAPartialBeatsTheEngineResult() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+
+        // The trigger already sent the partial; the engine's own final result
+        // arrives after the session was replaced and must be dropped, not
+        // double-sent.
+        stt.lastListener?.onPartial("купи хлеб выполняй")
+        runCurrent()
+        stt.lastListener?.onResult("купи хлеб выполняй и молоко")
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
+        runCurrent()
+
+        assertEquals(listOf("купи хлеб"), submitted, "the result of the replaced session does not send again")
+    }
 }
