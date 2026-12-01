@@ -22,9 +22,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +50,8 @@ import com.pusios.pots.ui.potsRecordingColors
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
+import kotlin.math.max
+import kotlin.math.sin
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.handsfree_error_engine
 import pots.composeapp.generated.resources.handsfree_error_failed
@@ -72,6 +76,17 @@ private val BAR_MAX_HEIGHT = 28.dp
 
 /** One bar eases towards its new height; short enough to follow the voice, long enough not to strobe. */
 private const val BAR_ANIMATION_MS = 90
+
+/** One bar push per ≈64 ms of audio — the same cadence the engine reports frames at. */
+private const val WAVE_TICK_MS = 64L
+
+/**
+ * The silent-room breath: when the engine reports a level of zero the bars ride
+ * this small wave instead of sitting flat, so a live microphone is always
+ * visible. Real levels above it simply drown it.
+ */
+private const val IDLE_RIPPLE_MIN = 0.08f
+private const val IDLE_RIPPLE_MAX = 0.22f
 
 /** The LED clock ticks four times a second — a per-second jump would look dead. */
 private const val TIMER_TICK_MS = 250L
@@ -234,10 +249,20 @@ internal fun RecordingPlate(
 /**
  * The level wave: one bar per recent audio frame, right to left.
  *
- * Heights are smoothed with a fast attack and a slow release, so the wave rises
- * with the voice and falls back instead of flickering on every quiet frame. The
+ * Bars are pushed on a fixed cadence ([WAVE_TICK_MS]), sampling the engine's
+ * latest report, instead of on every change: a level that stays the same — a
+ * quiet room, a held noise floor — must still produce new bars, or the strip
+ * freezes and the user cannot tell a live microphone from a hung one. Heights
+ * are smoothed with a fast attack and a slow release, so the wave rises with
+ * the voice and falls back instead of flickering on every quiet frame. The
  * easing itself is [animateFloatAsState], which follows the platform animation
  * scale — with animations switched off the bars simply snap to the new level.
+ *
+ * When the room is truly silent the real level decays to zero, and a small
+ * per-bar breath ([IDLE_RIPPLE_MIN]..[IDLE_RIPPLE_MAX]) keeps the strip moving:
+ * the microphone is open, and the picture has to say so. Speech drowns the
+ * breath the moment its level arrives — nothing here is a canned loop instead
+ * of real data, the ripple only fills the silence the engine reports as such.
  */
 @Composable
 internal fun RecordingWave(
@@ -246,19 +271,38 @@ internal fun RecordingWave(
     color: Color,
     idleColor: Color,
 ) {
+    // The engine's latest report, read by the tick loop below: composition
+    // runs on the tick's own state, not on the level's changes.
+    val latestLevel by rememberUpdatedState(level)
     val bars = remember { mutableStateListOf<Float>().apply { repeat(WAVE_BARS) { add(0f) } } }
-    LaunchedEffect(level) {
-        val previous = bars.last()
-        val smoothed = if (level > previous) level else previous * 0.75f + level * 0.25f
-        bars.removeAt(0)
-        bars.add(smoothed)
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            delay(WAVE_TICK_MS)
+            val previous = bars.last()
+            val current = latestLevel
+            val smoothed = if (current > previous) current else previous * 0.75f + current * 0.25f
+            bars.removeAt(0)
+            bars.add(smoothed)
+            tick++
+        }
     }
     Row(
         horizontalArrangement = Arrangement.spacedBy(BAR_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (index in 0 until WAVE_BARS) {
-            val target = if (active) bars[index] else 0f
+            val target = if (active) {
+                val room = bars[index]
+                // Phase-offset per bar, so the breath travels along the strip
+                // instead of pulsing as one block.
+                val breath = IDLE_RIPPLE_MIN + (IDLE_RIPPLE_MAX - IDLE_RIPPLE_MIN) *
+                    0.5f * (1f + sin((tick + index * 4) * 0.5f))
+                max(room, breath)
+            } else {
+                0f
+            }
             val height by animateFloatAsState(
                 targetValue = target,
                 animationSpec = tween(BAR_ANIMATION_MS),
