@@ -3,9 +3,9 @@ package com.pusios.pots.companion.cophone
 import android.content.Context
 import android.util.Log
 import com.pusios.pots.companion.CopotsApprovalRelay
-import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.companion.CopotsConfirmFrames
 import com.pusios.pots.companion.CopotsConfirmRelay
+import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.companion.CopotsDrain
 import com.pusios.pots.companion.CopotsHistoryLine
 import com.pusios.pots.companion.CopotsListFrames
@@ -142,6 +142,7 @@ internal class CoPhoneDialog(
     /** Bumped by every [cutVoice]: a turn whose voice was cut ends without another word. */
     @Volatile
     private var cutSeq = 0
+
     @Volatile
     private var turnSeq = 0
 
@@ -176,8 +177,10 @@ internal class CoPhoneDialog(
     private class SpeechChunk(val text: String, val packets: List<ByteArray>)
 
     private val playEnd = Any()
+
     @Volatile
     private var synthThread: Thread? = null
+
     @Volatile
     private var paceThread: Thread? = null
 
@@ -214,7 +217,7 @@ internal class CoPhoneDialog(
     fun sendLook() {
         if (peerMac == null) return
         val look = repository.potsikLookFlow.value
-        if (look == lastLookSent) return  // the same look twice changes nothing on the cube
+        if (look == lastLookSent) return // the same look twice changes nothing on the cube
         lastLookSent = look
         for (frame in CopotsLook.frames(look)) sendText(frame)
         Log.i(TAG, "look: outfit ${look.outfit.name}")
@@ -238,7 +241,7 @@ internal class CoPhoneDialog(
             stopConfirmRelay()
             lookJob?.cancel()
             lookJob = null
-            lastLookSent = null  // a new link starts from the current look, not the old one
+            lastLookSent = null // a new link starts from the current look, not the old one
             Log.i(TAG, "dialog: disconnected $mac")
         }
     }
@@ -411,7 +414,10 @@ internal class CoPhoneDialog(
             when (val heard = recognize(frames)) {
                 is Heard.Text -> when (val outcome = turns.accept(generation, heard.text)) {
                     CopotsTurnOutcome.Stale -> Log.i(TAG, "asr: stale result dropped")
-                    CopotsTurnOutcome.Empty -> reArm(generation)  // unreachable: the text is not blank
+
+                    CopotsTurnOutcome.Empty -> reArm(generation)
+
+                    // unreachable: the text is not blank
                     is CopotsTurnOutcome.Turn -> {
                         Log.i(TAG, "asr: ${outcome.text.take(60)}")
                         sendStt(outcome.text)
@@ -440,7 +446,7 @@ internal class CoPhoneDialog(
         turnRunning = false
         dialogOpen = false
         capturing = false
-        turns.invalidate()  // a transcription still in flight starts no turn
+        turns.invalidate() // a transcription still in flight starts no turn
         audioGen++
         runCatching { turnJob?.cancel() }
         turnJob = null
@@ -549,7 +555,9 @@ internal class CoPhoneDialog(
         Log.i(TAG, "asr: ${engine.name} pcm=${pcm.size} rms=${rmsOf(pcm)}")
         val heard = when ((route as CopotsSttRoute.Engine).engine) {
             SttEngine.Vosk -> voskText(pcm)
+
             SttEngine.Neural -> neuralText(pcm)
+
             // Unreachable: copotsSttRoute never routes the platform recognizer here.
             SttEngine.System -> null
         }
@@ -613,7 +621,7 @@ internal class CoPhoneDialog(
                 var voice = -1
                 if (prefs.ttsReplies) {
                     startSpeech()
-                    voice = cutSeq  // startSpeech may have cut the previous voice
+                    voice = cutSeq // startSpeech may have cut the previous voice
                     speaking = true
                 }
                 val feeder = if (speaking) {
@@ -1009,7 +1017,10 @@ internal class CoPhoneDialog(
                 notifies.delivered()
                 flushNotifies()
             }
-        }.apply { isDaemon = true; name = "cophone-notify" }.start()
+        }.apply {
+            isDaemon = true
+            name = "cophone-notify"
+        }.start()
     }
 
     private fun deliverNotify(n: CopotsNotify) {
@@ -1033,7 +1044,7 @@ internal class CoPhoneDialog(
             // The cube plays its message cue before the report; speech that outran the
             // cue would talk over it.
             Thread.sleep(CopotsCues.millis(n.cue))
-            if (turnRunning || draining || capturing) return  // a dialog turn or a question took the cube back
+            if (turnRunning || draining || capturing) return // a dialog turn or a question took the cube back
             speak(n.text)
         } catch (t: Throwable) {
             Log.w(TAG, "notify failed", t)
@@ -1121,7 +1132,7 @@ internal class CoPhoneDialog(
                 Log.i(TAG, "profile.select $id -> switched after the cube's deadline")
             }
             sendProfileReply(id, error = null)
-            sendLook()  // the new agent's character, before the slower refresh below
+            sendLook() // the new agent's character, before the slower refresh below
             activation.join()
             // The new agent answers in its own chat: the cube's transcript, its
             // chat list and its grid all follow, or they would keep showing the
@@ -1187,7 +1198,7 @@ internal class CoPhoneDialog(
             return
         }
         try {
-            if (speechStarted) abortSpeech()  // the old chat's voice stops with the old chat
+            if (speechStarted) abortSpeech() // the old chat's voice stops with the old chat
             repository.loadConversation(real)
             sendHistory()
             // The active row in the cube's list follows the switch. History goes
@@ -1402,7 +1413,7 @@ internal class CoPhoneDialog(
         capturing = false
         abortAudio = false
         turnRunning = false
-        turns.invalidate()  // a transcription still in flight starts no turn
+        turns.invalidate() // a transcription still in flight starts no turn
         confirms.reset()
         runCatching { turnJob?.cancel() }
         turnJob = null
@@ -1451,6 +1462,7 @@ internal class CoPhoneDialog(
          * without an answer (`kProfileReplyMs`), so this stays inside it.
          */
         private const val PROFILE_ACK_MS = 12_000L
+
         /** How long a switch that missed the cube's deadline may still be waited for. */
         private const val PROFILE_LATE_MS = 30_000L
 

@@ -324,6 +324,7 @@ internal class PotsikCloudOverlay(
             RecordingPhase.Calibrating, RecordingPhase.Listening,
             RecordingPhase.SpeechDetected, RecordingPhase.Finalising,
             -> true
+
             else -> false
         } || pinRun.value.isLive
 

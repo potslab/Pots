@@ -51,8 +51,10 @@ class AppUpdateManager(
     suspend fun check(): UpdateCheck {
         val release = when (val manifest = fetch(POTS_MANIFEST_URL, ::parseManifest)) {
             is ChannelResult.Published -> manifest.release
+
             is ChannelResult.Unavailable -> when (val github = fetch(POTS_RELEASES_URL, ::parseRelease, GITHUB_ACCEPT)) {
                 is ChannelResult.Published -> github.release
+
                 // Both channels are down; the manifest's error is the one worth showing.
                 is ChannelResult.Unavailable -> return UpdateCheck.Failed(manifest.error)
             }

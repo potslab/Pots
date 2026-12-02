@@ -69,8 +69,7 @@ class CopotsTextFramesTest {
         assertTrue(title.length <= CopotsTextFrames.MAX_TITLE_CHARS)
     }
 
-    private fun row(i: Int, title: String, active: Boolean = false, heartbeat: Boolean = false) =
-        CopotsSessionRow(i.toString(), title, messages = i % 3, active = active, heartbeat = heartbeat)
+    private fun row(i: Int, title: String, active: Boolean = false, heartbeat: Boolean = false) = CopotsSessionRow(i.toString(), title, messages = i % 3, active = active, heartbeat = heartbeat)
 
     private fun JsonObject.titles() = this["items"]!!.jsonArray.map { it.jsonObject.str("title") }
 

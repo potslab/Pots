@@ -20,7 +20,11 @@ import kotlin.test.assertTrue
  */
 class AgentBackendTest {
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
 
     /**
      * 3.21.x wrote the current profile shape without `backend`/`connection`/`hermesSessionId`, so

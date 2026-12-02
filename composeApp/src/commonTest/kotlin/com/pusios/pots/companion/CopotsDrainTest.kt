@@ -20,7 +20,8 @@ class CopotsDrainTest {
         val d = CopotsDrain()
         d.arm(0)
         var now = 0L
-        repeat(20) { // twenty minutes of speech, a beat every 300 ms
+        repeat(20) {
+            // twenty minutes of speech, a beat every 300 ms
             repeat(3000 / 300) {
                 d.beat(now)
                 assertTrue(d.waiting(true, now), "alive and moving at $now")

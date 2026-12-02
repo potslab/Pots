@@ -103,8 +103,7 @@ class PotsikCloudQuestion(
      * Suspends while the frame is written to the cache: the tap that asked
      * returns to the screen at once, and the question follows the file.
      */
-    suspend fun ask(draft: String, decorate: (String) -> String = { it }): Outcome =
-        askInternal(draft, decorate, expected = null)
+    suspend fun ask(draft: String, decorate: (String) -> String = { it }): Outcome = askInternal(draft, decorate, expected = null)
 
     /**
      * Asks [draft] about [shot] — the frame the screen mode has just taken.

@@ -155,12 +155,10 @@ fun formatTaskTimeShort(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDe
 }
 
 /** Hour of day of [epochMs] — what the clock picker opens on. */
-fun taskHourOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int =
-    Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).hour
+fun taskHourOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).hour
 
 /** Minute of hour of [epochMs] — what the clock picker opens on. */
-fun taskMinuteOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int =
-    Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).minute
+fun taskMinuteOf(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): Int = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone).minute
 
 /**
  * Human-readable timestamp for the list and history rows: `29.11.2026 9:05`. Numeric rather than

@@ -87,7 +87,7 @@ class CopotsTurnTest {
     fun `a result that arrives after the link dropped is stale`() {
         val gate = CopotsTurnGate()
         val g = gate.begin("chat-A")
-        gate.invalidate()  // the cube went away while the recognizer was running
+        gate.invalidate() // the cube went away while the recognizer was running
         assertEquals(CopotsTurnOutcome.Stale, gate.accept(g, "привет"))
     }
 
@@ -95,7 +95,7 @@ class CopotsTurnTest {
     fun `a result that arrives after an abort is stale`() {
         val gate = CopotsTurnGate()
         val g = gate.begin("chat-A")
-        gate.begin("chat-A")  // a second capture window opened: the first result is late
+        gate.begin("chat-A") // a second capture window opened: the first result is late
         assertEquals(CopotsTurnOutcome.Stale, gate.accept(g, "привет"))
     }
 

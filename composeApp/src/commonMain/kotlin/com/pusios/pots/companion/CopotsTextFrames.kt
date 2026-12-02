@@ -48,8 +48,7 @@ internal object CopotsTextFrames {
     /** Enough for «Новое сообщение от …» on the status line, not enough to roll it. */
     const val MAX_TITLE_CHARS = 32
 
-    private fun oneLine(s: String): String =
-        s.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("  +"), " ").trim()
+    private fun oneLine(s: String): String = s.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("  +"), " ").trim()
 }
 
 /** One chat of the cube's list. [id] is the phone's conversation id, never sent. */

@@ -58,6 +58,7 @@ class BackendProbe(clientOverride: HttpClient? = null) {
             }
             when {
                 response.status.value in 200..299 -> BackendProbeResult.Connected
+
                 response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.Forbidden ->
                     BackendProbeResult.Rejected
 

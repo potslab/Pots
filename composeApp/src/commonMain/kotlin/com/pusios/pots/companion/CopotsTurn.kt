@@ -50,8 +50,10 @@ internal fun copotsSttRoute(requested: SttEngine, facts: SttRuntimeFacts): Copot
     }
     return when (shared.engine) {
         SttEngine.Vosk -> CopotsSttRoute.Engine(SttEngine.Vosk)
+
         // sherpa-onnx's offline recognizer decodes a whole 16 kHz buffer.
         SttEngine.Neural -> CopotsSttRoute.Engine(SttEngine.Neural)
+
         // Android's SpeechRecognizer opens the phone's own microphone; there is
         // no supported way to hand it the cube's recorded audio.
         SttEngine.System -> CopotsSttRoute.Unsupported(requested, SYSTEM_REASON)
@@ -138,6 +140,5 @@ internal class CopotsTurnGate {
      * generation, and the chat the utterance was spoken in is still the open
      * one. A reply read out of another chat is never spoken on the cube.
      */
-    fun replyBelongs(generation: Long, chatNow: String?): Boolean =
-        generation == this.generation && chatId == chatNow
+    fun replyBelongs(generation: Long, chatNow: String?): Boolean = generation == this.generation && chatId == chatNow
 }

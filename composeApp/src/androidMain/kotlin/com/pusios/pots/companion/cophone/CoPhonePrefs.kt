@@ -98,13 +98,11 @@ class CoPhonePrefs(context: Context) {
     // (DataRepository.getSttEngine / getSttVoskModel / getSttNeuralModel): one
     // place to choose, one place to read, no second switch that can disagree.
 
-    /**
-     * Text-to-speech is NOT a companion setting either. The cube's answer is
-     * voiced by the engine chosen in the app's own settings
-     * (`DataRepository.getTtsEngine`: Piper / Native / Cloud, with the voice,
-     * rate and pitch from the same place), so the phone chat and the cube speak
-     * with one voice. A second switch here could only disagree with it.
-     */
+    // Text-to-speech is NOT a companion setting either. The cube's answer is
+    // voiced by the engine chosen in the app's own settings
+    // (`DataRepository.getTtsEngine`: Piper / Native / Cloud, with the voice,
+    // rate and pitch from the same place), so the phone chat and the cube speak
+    // with one voice. A second switch here could only disagree with it.
 
     /** System TTS voice name ("" = engine default for ru-RU). */
     var ttsVoice: String

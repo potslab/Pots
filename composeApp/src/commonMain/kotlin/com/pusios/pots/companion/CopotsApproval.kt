@@ -35,9 +35,8 @@ internal object CopotsApprovalFrames {
     const val DENY = "deny"
 
     /** The narrowest allow the engine offered, or null when it offered none. */
-    fun allowChoice(choices: List<String>): String? =
-        choices.firstOrNull { it == ALLOW_ONCE }
-            ?: choices.firstOrNull { it.isNotBlank() && it != DENY }
+    fun allowChoice(choices: List<String>): String? = choices.firstOrNull { it == ALLOW_ONCE }
+        ?: choices.firstOrNull { it.isNotBlank() && it != DENY }
 
     /** The refusal the engine offered, or null when it did not offer one. */
     fun denyChoice(choices: List<String>): String? = choices.firstOrNull { it == DENY }

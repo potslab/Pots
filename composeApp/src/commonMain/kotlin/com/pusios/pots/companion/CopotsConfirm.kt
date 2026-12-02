@@ -117,8 +117,7 @@ internal object CopotsConfirmFrames {
         return CopotsConfirmReply(id, allowed)
     }
 
-    private fun JsonObject.textOf(key: String): String =
-        (this[key] as? JsonPrimitive)?.content ?: ""
+    private fun JsonObject.textOf(key: String): String = (this[key] as? JsonPrimitive)?.content ?: ""
 
     /** Drops one whole code point from the end, never half of a surrogate pair. */
     private fun dropLastCodePoint(s: String): String {

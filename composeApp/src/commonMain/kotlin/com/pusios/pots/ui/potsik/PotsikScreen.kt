@@ -49,8 +49,7 @@ enum class PotsikScreenshotTurn {
  * frame of a dialogue has to say what it is and ask for the task, a later one
  * has to continue it instead of starting over.
  */
-fun potsikScreenshotTurn(history: List<History>): PotsikScreenshotTurn =
-    if (history.any { it.role == History.Role.USER }) PotsikScreenshotTurn.Continue else PotsikScreenshotTurn.First
+fun potsikScreenshotTurn(history: List<History>): PotsikScreenshotTurn = if (history.any { it.role == History.Role.USER }) PotsikScreenshotTurn.Continue else PotsikScreenshotTurn.First
 
 /**
  * The caption that goes to the chat with a frame of the screen, in the app's
@@ -74,8 +73,7 @@ private val potsikScreenshotExtensions = setOf("png", "jpg", "jpeg", "webp")
  * at is a paid request with nothing to answer, and the user would learn about
  * it from a refusal at the provider instead of from the pill.
  */
-fun potsikScreenshotVisionSupported(fileExtensions: List<String>): Boolean =
-    fileExtensions.any { it.lowercase() in potsikScreenshotExtensions }
+fun potsikScreenshotVisionSupported(fileExtensions: List<String>): Boolean = fileExtensions.any { it.lowercase() in potsikScreenshotExtensions }
 
 /** Bytes of one RGBA pixel — the format the reader is created with. */
 private const val RGBA_PIXEL_BYTES = 4

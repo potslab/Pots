@@ -37,8 +37,6 @@ actual fun installedSignatureSha256(): String? = try {
 private fun legacyVersionCode(info: PackageInfo): Long = info.versionCode.toLong()
 
 @Suppress("DEPRECATION")
-private fun legacySignature(context: Context) =
-    context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
+private fun legacySignature(context: Context) = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
 
-private fun ByteArray.toHex(): String =
-    joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }

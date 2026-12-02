@@ -19,8 +19,7 @@ import kotlin.test.assertTrue
  */
 class CopotsConfirmTest {
 
-    private fun request(id: String, tool: String = "mcp_add_server", summary: String = "Добавить MCP-сервер «s» — https://x") =
-        McpConfirmRequest(id, tool, summary)
+    private fun request(id: String, tool: String = "mcp_add_server", summary: String = "Добавить MCP-сервер «s» — https://x") = McpConfirmRequest(id, tool, summary)
 
     @Test
     fun `a request during the voice turn becomes a prompt frame the cube can draw`() {
@@ -136,6 +135,7 @@ class CopotsConfirmTest {
         val reply = assertNotNull(CopotsConfirmFrames.parseReply("""{"type":"prompt.reply","id":"x","allowed":true}"""))
         assertEquals(CopotsConfirmReply("x", true), reply)
     }
+
     @Test
     fun `an action that must be finished in Pots is a status line, not a question`() {
         val relay = CopotsConfirmRelay()

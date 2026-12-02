@@ -58,9 +58,11 @@ class HermesApiServerBackendTest {
                     status = HttpStatusCode.Created,
                     body = """{"object":"hermes.session","session":{"id":"api_env","object":"hermes.session"}}""",
                 )
+
                 "/api/sessions/api_env/chat/stream" -> Reply(
                     stream = sse(frame("assistant.delta", """{"message_id":"msg_1","delta":"ок"}"""), frame("done", "{}")),
                 )
+
                 else -> Reply(status = HttpStatusCode.NotFound)
             }
         }

@@ -50,8 +50,6 @@ import com.pusios.pots.ui.potsRecordingColors
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
-import kotlin.math.max
-import kotlin.math.sin
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.handsfree_error_engine
 import pots.composeapp.generated.resources.handsfree_error_failed
@@ -67,6 +65,8 @@ import pots.composeapp.generated.resources.handsfree_state_paused
 import pots.composeapp.generated.resources.handsfree_state_sending
 import pots.composeapp.generated.resources.handsfree_state_speech
 import pots.composeapp.generated.resources.handsfree_timer_content_description
+import kotlin.math.max
+import kotlin.math.sin
 
 /** Bars in the wave: one slot per ≈64 ms of audio, so the strip shows the last second. */
 private const val WAVE_BARS = 16
@@ -132,10 +132,15 @@ internal fun RecordingPlate(
         RecordingPhase.Calibrating,
         RecordingPhase.Listening,
         -> stringResource(Res.string.handsfree_state_listening)
+
         RecordingPhase.SpeechDetected -> stringResource(Res.string.handsfree_state_speech)
+
         RecordingPhase.Finalising -> stringResource(Res.string.handsfree_state_finalising)
+
         RecordingPhase.Sending -> stringResource(Res.string.handsfree_state_sending)
+
         RecordingPhase.Error -> stringResource(Res.string.handsfree_state_error)
+
         RecordingPhase.Paused -> stringResource(Res.string.handsfree_state_paused)
     }
     val errorText = recording.error?.let { reason ->

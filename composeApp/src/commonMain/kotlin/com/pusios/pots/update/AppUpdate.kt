@@ -89,8 +89,7 @@ enum class UpdateOs(val assetToken: String, val formats: List<String>) {
 enum class UpdateArch { X64, Arm64 }
 
 /** The OS an update channel's `os` field names, or null when it names an unknown one. */
-fun osFromToken(token: String): UpdateOs? =
-    UpdateOs.entries.firstOrNull { it.assetToken == token.trim().lowercase() }
+fun osFromToken(token: String): UpdateOs? = UpdateOs.entries.firstOrNull { it.assetToken == token.trim().lowercase() }
 
 /** The CPU family an update channel's `arch` field names, or null when it names an unknown one. */
 fun archFromToken(token: String): UpdateArch? = when (token.trim().lowercase()) {

@@ -31,19 +31,19 @@ internal object CopotsLook {
      * (`OutfitId` in `core/src/potsy/potsy.cpp`). Index 0 is the bare look.
      */
     private val CUBE_OUTFITS = listOf(
-        "NONE",        // 0  bare: the tee, the shorts, the sneakers
-        "TANOOKI",     // 1
-        "UNICORN",     // 2
-        "TINFOIL",     // 3
-        "SHADOW",      // 4
-        "PLUMBER",     // 5
-        "TALLBRO",     // 6
-        "BLUEBLUR",    // 7
-        "CAPTAIN",     // 8
-        "CHROMEWING",  // 9
-        "VOIDEYE",     // 10
-        "PARKA",       // 11
-        "TH3_0N3",     // 12
+        "NONE", // 0  bare: the tee, the shorts, the sneakers
+        "TANOOKI", // 1
+        "UNICORN", // 2
+        "TINFOIL", // 3
+        "SHADOW", // 4
+        "PLUMBER", // 5
+        "TALLBRO", // 6
+        "BLUEBLUR", // 7
+        "CAPTAIN", // 8
+        "CHROMEWING", // 9
+        "VOIDEYE", // 10
+        "PARKA", // 11
+        "TH3_0N3", // 12
     )
 
     /** Index of the bare look on the cube. */

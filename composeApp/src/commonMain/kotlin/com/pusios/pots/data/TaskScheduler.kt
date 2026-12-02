@@ -1,5 +1,6 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.email.EmailPoller
 import com.pusios.pots.getBackgroundDispatcher
 import com.pusios.pots.isEmailSupported
@@ -10,7 +11,6 @@ import com.pusios.pots.network.OpenAICompatibleConnectionException
 import com.pusios.pots.network.ProviderFailureReason
 import com.pusios.pots.network.isRetryableProviderFailure
 import com.pusios.pots.network.providerFailureReason
-import com.pusios.pots.companion.CopotsCues
 import com.pusios.pots.sendCompanionMessage
 import com.pusios.pots.sendHeartbeatNotification
 import com.pusios.pots.sms.SmsPoller

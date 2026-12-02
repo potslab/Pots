@@ -51,15 +51,14 @@ class AppUpdateDownloadTest {
         override fun freeSpaceBytes(): Long = freeBytes
     }
 
-    private fun manager(engine: MockEngine, sink: UpdateFileSink, installedSignature: String? = null): AppUpdateManager =
-        AppUpdateManager(
-            client = HttpClient(engine),
-            currentVersionName = "3.13.1",
-            os = UpdateOs.Android,
-            arch = UpdateArch.Arm64,
-            installedSignature = { installedSignature },
-            sinkFactory = { sink },
-        )
+    private fun manager(engine: MockEngine, sink: UpdateFileSink, installedSignature: String? = null): AppUpdateManager = AppUpdateManager(
+        client = HttpClient(engine),
+        currentVersionName = "3.13.1",
+        os = UpdateOs.Android,
+        arch = UpdateArch.Arm64,
+        installedSignature = { installedSignature },
+        sinkFactory = { sink },
+    )
 
     private fun assetHost(payload: ByteArray, status: HttpStatusCode = HttpStatusCode.OK) = MockEngine { _ ->
         respond(
