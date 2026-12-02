@@ -43,6 +43,54 @@ class CompanionControllerImpl(
     private var gatt: CoPhoneGatt? = null
     private var dialog: CoPhoneDialog? = null
     private var audioUpCount = 0L
+    private var advertising = false
+
+    /**
+     * A bonded cube does not dial the phone, it scans for this service UUID and
+     * connects to whoever advertises it (CoPhoneLink::tick -> start_scan). So
+     * the advertisement is the only way back after a restart, and it has to run
+     * for as long as the companion is enabled -- not just while a pairing code
+     * is on screen, which is what left the cube scanning into the void.
+     */
+    private fun startAdvertising() {
+        if (advertising) return
+        val adv = adapter?.bluetoothLeAdvertiser ?: return
+        if (!hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) return
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setConnectable(true)
+            .build()
+        val data = AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(CoPhoneUuids.SERVICE))
+            .setIncludeDeviceName(false)
+            .build()
+        val callback = object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+                advertising = true
+                Log.i("CoPhone", "advertising")
+            }
+
+            override fun onStartFailure(errorCode: Int) {
+                advertising = false
+                Log.w("CoPhone", "advertise failed: $errorCode")
+            }
+        }
+        try {
+            adv.startAdvertising(settings, data, callback)
+        } catch (t: Throwable) {
+            Log.w("CoPhone", "advertise threw", t)
+        }
+    }
+
+    private fun stopAdvertising() {
+        if (!advertising) return
+        advertising = false
+        try {
+            adapter?.bluetoothLeAdvertiser?.stopAdvertising(object : AdvertiseCallback() {})
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun devicesFromPrefs(): List<CompanionDevice> {
         if (!prefs.paired) return emptyList()
@@ -59,20 +107,6 @@ class CompanionControllerImpl(
     }
 
     private fun hasPermission(permission: String): Boolean = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-
-    private fun advertisePairing(callback: AdvertiseCallback) {
-        val advertiser = adapter?.bluetoothLeAdvertiser ?: return
-        val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
-            .setConnectable(true)
-            .build()
-        val data = AdvertiseData.Builder()
-            .addServiceUuid(ParcelUuid(CoPhoneUuids.SERVICE))
-            .setIncludeDeviceName(false)
-            .build()
-        advertiser.startAdvertising(settings, data, callback)
-    }
 
     private val gattListener = object : CoPhoneGatt.Listener {
         override fun onConnected(mac: String) {
@@ -187,6 +221,9 @@ class CompanionControllerImpl(
     }
 
     override fun refresh() {
+        // Opening the companion screen is also a chance to recover: the OS may
+        // have torn the GATT server down while the app was in the background.
+        if (prefs.enabled) ensureGatt()
         _status.value = when {
             !prefs.enabled -> CompanionStatus.Disconnected
             prefs.paired -> if (prefs.connected) CompanionStatus.Available else CompanionStatus.Disconnected
@@ -217,19 +254,16 @@ class CompanionControllerImpl(
         prefs.awaitCode = false
         if (!prefs.enabled) prefs.enabled = true
         _status.value = CompanionStatus.Pairing
-        try {
-            val advertiseCallback = object : AdvertiseCallback() {}
-            advertisePairing(advertiseCallback)
-        } catch (t: Throwable) {
-            _status.value = CompanionStatus.Error
-            return
-        }
         ensureGatt()
+        startAdvertising()
     }
 
     /** Create the GATT server and the voice-dialog bridge together. */
     private fun ensureGatt() {
-        if (gatt != null) return
+        if (gatt != null) {
+            startAdvertising()
+            return
+        }
         try {
             val g = CoPhoneGatt(context, gattListener)
             if (g.start()) {
@@ -239,13 +273,16 @@ class CompanionControllerImpl(
         } catch (t: Throwable) {
             _status.value = CompanionStatus.Error
         }
+        startAdvertising()
     }
 
     override fun cancelPairing() {
-        adapter?.bluetoothLeAdvertiser?.stopAdvertising(object : AdvertiseCallback() {})
-        stopGatt()
         prefs.pairing = false
+        stopGatt()
         refresh()
+        // A bonded cube still has to find us: keep the advertisement up when the
+        // companion is on, and only go quiet when it is switched off.
+        if (prefs.enabled) ensureGatt() else stopAdvertising()
     }
 
     override fun confirmCode(code: String): Boolean {
