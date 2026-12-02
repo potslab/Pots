@@ -78,7 +78,7 @@ jobs:
       - name: Update PKGBUILD version and checksum
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          TARBALL_URL="https://github.com/pusi-os/pots/releases/download/v${VERSION}/Pots-${VERSION}-linux-x86_64.tar.gz"
+          TARBALL_URL="https://github.com/potslab/Pots/releases/download/v${VERSION}/Pots-${VERSION}-linux-x86_64.tar.gz"
 
           # Download tarball and compute SHA256
           curl -L -o tarball.tar.gz "$TARBALL_URL"
@@ -118,7 +118,7 @@ jobs:
 
           # Configure git
           git config --global user.name "Pusi"
-          git config --global user.email "pusi-os@users.noreply.github.com"
+          git config --global user.email "362434179+potslab@users.noreply.github.com"
 
           # Clone AUR repo, update files, push
           cd /tmp

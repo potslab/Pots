@@ -1,12 +1,12 @@
-# Maintainer: Pusi <pusi-os@users.noreply.github.com>
-# https://github.com/pusi-os/pots
+# Maintainer: Pusi <362434179+potslab@users.noreply.github.com>
+# https://github.com/potslab/Pots
 
 pkgname=pots-bin
 pkgver=3.22.4
 pkgrel=1
 pkgdesc='Pots — AI assistant by Pusi with persistent memory and local models'
 arch=('x86_64')
-url='https://github.com/pusi-os/pots'
+url='https://github.com/potslab/Pots'
 license=('Apache-2.0')
 depends=('hicolor-icon-theme')
 provides=('pots')
