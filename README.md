@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pusi-os/pots">GitHub</a> ·
-  <a href="https://github.com/pusi-os/pots/releases">Релизы</a> ·
-  <a href="https://github.com/pusi-os/pots/issues">Issues</a> ·
+  <a href="https://github.com/potslab/Pots">GitHub</a> ·
+  <a href="https://github.com/potslab/Pots/releases">Релизы</a> ·
+  <a href="https://github.com/potslab/Pots/issues">Issues</a> ·
   <a href="https://t.me/nerosekta">Telegram</a>
 </p>
 
@@ -151,14 +151,14 @@ Pots построен на Kotlin Multiplatform и Compose Multiplatform. Оди
 ## Безопасность
 
 Не открывайте публичный issue для уязвимостей. Используйте
-[GitHub Security Advisories](https://github.com/pusi-os/pots/security/advisories/new)
+[GitHub Security Advisories](https://github.com/potslab/Pots/security/advisories/new)
 и приложите шаги воспроизведения, влияние и предложение по исправлению.
 
 ## Сообщество
 
 - Telegram: [t.me/nerosekta](https://t.me/nerosekta)
-- GitHub: [github.com/pusi-os/pots](https://github.com/pusi-os/pots)
-- Issues: [github.com/pusi-os/pots/issues](https://github.com/pusi-os/pots/issues)
+- GitHub: [github.com/potslab/Pots](https://github.com/potslab/Pots)
+- Issues: [github.com/potslab/Pots/issues](https://github.com/potslab/Pots/issues)
 
 ## Лицензия
 

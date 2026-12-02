@@ -2,7 +2,7 @@
 
 Pots is the open-source AI assistant made by **Pusi**. The company is **Pusi**,
 the app is **Pots**, and the character is **Потсик**. Repository:
-`https://github.com/pusi-os/pots` (lowercase).
+`https://github.com/potslab/Pots` (lowercase).
 
 Kotlin Multiplatform + Compose Multiplatform, Koin DI, Ktor, SQLDelight, and
 `nl.marc-apps:tts`. Targets: Android, iOS, Desktop JVM (Windows/macOS/Linux),
@@ -94,12 +94,12 @@ upload key; keep the Play key out of the repository. `scripts/publish-apk.sh`
 ## Branding rules
 
 - **Pusi** is the company; **Pots** is the app; **Потсик** is the character.
-- Use `https://github.com/pusi-os/pots` with a lowercase `pots`.
+- Use `https://github.com/potslab/Pots` with a lowercase `pots`.
 - Community and support: `https://t.me/nerosekta`.
 - Do not reintroduce old upstream names, old repository URLs, or old sponsor
   buttons. The GitHub sponsor entry was replaced by the NeuroSekta Telegram
   action.
-- The only repository branding link is `pusi-os/pots`. Package ids, flatpak
+- The only repository branding link is `potslab/Pots`. Package ids, flatpak
   app ids, and desktop identifiers remain as installed (`com.pusios.pots`,
   `io.github.pusi.Pots`).
 

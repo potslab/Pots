@@ -3,7 +3,7 @@
 An **open-source AI assistant with persistent memory** that runs on **Android, iOS, Windows, Mac, Linux, and Web**.
 
 [:material-download: Get Started](getting-started.md){ .md-button .md-button--primary }
-[:material-github: GitHub](https://github.com/pusi-os/pots){ .md-button }
+[:material-github: GitHub](https://github.com/potslab/Pots){ .md-button }
 
 ## Overview
 
@@ -163,7 +163,7 @@ Plus a built-in **Free** tier that requires no API key.
 
 ## Links
 
-- [GitHub Repository](https://github.com/pusi-os/pots)
-- [Issue Tracker](https://github.com/pusi-os/pots/issues)
-- [Releases](https://github.com/pusi-os/pots/releases)
+- [GitHub Repository](https://github.com/potslab/Pots)
+- [Issue Tracker](https://github.com/potslab/Pots/issues)
+- [Releases](https://github.com/potslab/Pots/releases)
 - [Web App](https://pusi-os.github.io/pots/app/)

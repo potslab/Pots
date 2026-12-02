@@ -32,7 +32,7 @@ the APK) — plus a `history` tail the app does not read. The notes themselves a
 the app: the «Страница релиза» link under the update button opens the page behind `notesUrl`,
 and points at `https://pots.guru/apps/` until a check has found an update to download.
 
-GitHub's `GET /repos/pusi-os/pots/releases/latest` is kept only as a fallback and is requested
+GitHub's `GET /repos/potslab/Pots/releases/latest` is kept only as a fallback and is requested
 solely after the manifest request failed (no answer, 404, 5xx, or a body that is not a
 manifest). GitHub Releases stopped at v3.21.4: the repository is still up, but new builds are
 published on `pots.guru/apps` only, so the fallback is a stale mirror and the manifest is always
