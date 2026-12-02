@@ -17,6 +17,13 @@ import com.pusios.pots.companion.cophone.CoPhoneDialog
 import com.pusios.pots.companion.cophone.CoPhoneGatt
 import com.pusios.pots.companion.cophone.CoPhonePrefs
 import com.pusios.pots.companion.cophone.CoPhoneUuids
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +51,45 @@ class CompanionControllerImpl(
     private var dialog: CoPhoneDialog? = null
     private var audioUpCount = 0L
     private var advertising = false
+
+    /** The 15-minute clock push; one at a time, restarted per link. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var timeJob: Job? = null
+
+    /**
+     * The cube has no RTC and no network time (that is the point: nothing on
+     * the wire but the phone), so the phone's own clock is the only source it
+     * has. Sent as soon as the gate opens, then every 15 minutes -- the cube's
+     * clock drifts a second a day, and a phone that leaves the room and comes
+     * back should not need a re-pair to be right again.
+     */
+    private fun sendTime(mac: String) {
+        val nowMs = System.currentTimeMillis()
+        val epoch = nowMs / 1000
+        // A phone whose clock is before 2025 helps nobody; the cube would
+        // reject it anyway, so do not spend a write on it.
+        if (epoch < 1_735_689_600L) return
+        val offsetMin = java.util.TimeZone.getDefault().getOffset(nowMs) / 60_000
+        val payload = ByteArray(6)
+        // <u32 epoch LE><i16 minutesEast LE>
+        payload[0] = (epoch and 0xFF).toByte()
+        payload[1] = ((epoch shr 8) and 0xFF).toByte()
+        payload[2] = ((epoch shr 16) and 0xFF).toByte()
+        payload[3] = ((epoch shr 24) and 0xFF).toByte()
+        payload[4] = (offsetMin and 0xFF).toByte()
+        payload[5] = ((offsetMin shr 8) and 0xFF).toByte()
+        gatt?.notify(mac, CoPhoneUuids.CTRL, byteArrayOf(CoPhoneUuids.CP_TIME.toByte()) + payload)
+    }
+
+    private fun startTimePushes(mac: String) {
+        timeJob?.cancel()
+        timeJob = scope.launch {
+            while (isActive) {
+                sendTime(mac)
+                delay(15 * 60 * 1000L)
+            }
+        }
+    }
 
     /**
      * A bonded cube does not dial the phone, it scans for this service UUID and
@@ -123,6 +169,8 @@ class CompanionControllerImpl(
 
         override fun onDisconnected(mac: String) {
             dialog?.onDisconnected(mac)
+            timeJob?.cancel()
+            timeJob = null
             prefs.connected = false
             prefs.connectedAtMs = 0L
             _status.value = if (prefs.paired) CompanionStatus.Disconnected else CompanionStatus.Disconnected
@@ -210,6 +258,7 @@ class CompanionControllerImpl(
                     // roster goes out now, not on the first press, so the menu is
                     // warm before the owner reaches for it.
                     dialog?.sendRoster()
+                    startTimePushes(mac)
                 }
             }
         }

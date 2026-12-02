@@ -31,4 +31,13 @@ object CoPhoneUuids {
     const val CP_AUTH_CHAL = 0x17 // cube->phone: [nonce 16]
     const val CP_AUTH_RESP = 0x18 // phone->cube: [hmac 16][nonce 16]
     const val CP_AUTH_OK = 0x19 // cube->phone: [hmac 16]
+
+    /**
+     * The phone's clock, phone->cube: [epoch u32 LE][minutesEast i16 LE]. The
+     * cube has no RTC and no network time, so this is the only source it has.
+     * Sent as soon as the gate opens and every 15 minutes after; the cube
+     * answers CP_TIME_ACK + one status byte.
+     */
+    const val CP_TIME = 0x1A
+    const val CP_TIME_ACK = 0x1B
 }
