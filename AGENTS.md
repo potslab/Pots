@@ -105,6 +105,9 @@ upload key; keep the Play key out of the repository. `scripts/publish-apk.sh`
 
 ## Docs to keep in sync
 
+- `docs/github-sync.md` describes where the branches live and how a commit
+  reaches `potslab/Pots@main`. Update it when the branch layout, the remotes or
+  the CI set changes.
 - Touching a documented area → update `docs/features/<area>.md` (behavior prose,
   no Kotlin blocks), bump its `Last verified` date, and keep its Key Files table
   current.
