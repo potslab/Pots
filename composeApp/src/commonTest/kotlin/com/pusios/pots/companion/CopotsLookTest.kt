@@ -23,6 +23,7 @@ class CopotsLookTest {
     private val firmwareOrder = listOf(
         "NONE", "TANOOKI", "UNICORN", "TINFOIL", "SHADOW", "PLUMBER", "TALLBRO",
         "BLUEBLUR", "CAPTAIN", "CHROMEWING", "VOIDEYE", "PARKA", "TH3_0N3",
+        "SPACE", "YZZERD", "OVER9000", "SHAMBLER",
     )
 
     @Test
@@ -39,10 +40,10 @@ class CopotsLookTest {
     }
 
     @Test
-    fun `a costume the firmware no longer draws is not given a neighbour's index`() {
-        // The app kept these after the firmware trimmed its set: they must not
-        // silently become BLUEBLUR/CAPTAIN/… by ordinal.
-        for (gone in listOf("SPACE", "YZZERD", "OVER9000", "SHAMBLER", "WOLFPELT", "SHARK", "STRIPES")) {
+    fun `a costume the firmware has not got yet is not given a neighbour's index`() {
+        // WOLFPELT/SHARK/STRIPES are not in this firmware build: they must not
+        // silently become another costume by ordinal.
+        for (gone in listOf("WOLFPELT", "SHARK", "STRIPES")) {
             assertNull(CopotsLook.indexOf(gone), "$gone is not on the cube")
         }
     }
@@ -57,15 +58,23 @@ class CopotsLookTest {
     }
 
     @Test
-    fun `an unsupported costume falls back to the bare look and says why`() {
-        val frames = CopotsLook.frames(PotsikLook(outfit = PotsikOutfit.SPACE))
-        assertEquals(2, frames.size)
-        val persona = Json.parseToJsonElement(frames[0]) as JsonObject
-        assertEquals("persona", persona["type"]?.jsonPrimitive?.content)
-        assertEquals(CopotsLook.BARE, persona["outfit"]?.jsonPrimitive?.int)
-        val notice = Json.parseToJsonElement(frames[1]) as JsonObject
+    fun `the newly added costumes ride their own firmware indices`() {
+        assertEquals(13, CopotsLook.indexOf("SPACE"))
+        assertEquals(14, CopotsLook.indexOf("YZZERD"))
+        assertEquals(15, CopotsLook.indexOf("OVER9000"))
+        assertEquals(16, CopotsLook.indexOf("SHAMBLER"))
+        val frames = CopotsLook.frames(PotsikLook(outfit = PotsikOutfit.SHAMBLER))
+        assertEquals(1, frames.size)
+        val obj = Json.parseToJsonElement(frames.single()) as JsonObject
+        assertEquals(16, obj["outfit"]?.jsonPrimitive?.int)
+    }
+
+    @Test
+    fun `an unknown costume name falls back to the bare look and says why`() {
+        assertNull(CopotsLook.indexOf("WOLFPELT"))
+        val notice = Json.parseToJsonElement(CopotsLook.onlyInPotsFrame("Волколак")) as JsonObject
         assertEquals("notice", notice["type"]?.jsonPrimitive?.content)
-        assertTrue(notice["text"]!!.jsonPrimitive.content.contains("Астронавт"))
+        assertTrue(notice["text"]!!.jsonPrimitive.content.contains("Волколак"))
     }
 
     @Test

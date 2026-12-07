@@ -101,22 +101,55 @@ internal class CopotsSpeechFeed {
     private fun chunk(text: String): List<String> = text.chunked(MAX_SENTENCE)
 
     /**
-     * The text with every fenced block removed. An unclosed fence hides the rest:
-     * what follows it is not final yet.
+     * Reasoning stripped before it can reach the voice: closed `<think>…</think>`
+     * pairs are cut, an unclosed `<think>` hides everything after it (the answer
+     * is not final yet), stray close tags are dropped.
      */
-    private fun visiblePart(text: String): String {
-        val fence = text.indexOf(FENCE)
-        if (fence < 0) return text
+    private fun stripThink(text: String): String {
         val out = StringBuilder(text.length)
         var i = 0
         while (i < text.length) {
-            val open = text.indexOf(FENCE, i)
-            if (open < 0) {
+            val open = text.indexOf("<think", i, ignoreCase = true)
+            val single = text.indexOf("<thinking", i, ignoreCase = true)
+            val start = when {
+                open < 0 -> single
+                single < 0 -> open
+                else -> minOf(open, single)
+            }
+            if (start < 0) {
                 out.append(text, i, text.length)
                 break
             }
-            out.append(text, i, open)
-            val close = text.indexOf(FENCE, open + FENCE.length)
+            out.append(text, i, start)
+            val tagEnd = text.indexOf('>', start)
+            if (tagEnd < 0) break
+            val close = text.indexOf("</think>", tagEnd, ignoreCase = true)
+            if (close < 0) break
+            i = close + "</think>".length
+        }
+        return out.toString().replace(Regex("</?think(?:ing)?[^>]*>", RegexOption.IGNORE_CASE), " ")
+    }
+
+    /**
+     * The text with every fenced block removed. An unclosed fence hides the rest:
+     * what follows it is not final yet. Reasoning blocks are cut the same way:
+     * `<think>…</think>` never reaches the voice, and an unclosed `<think>`
+     * hides everything after it until the close tag arrives.
+     */
+    private fun visiblePart(text: String): String {
+        val t = stripThink(text)
+        val fence = t.indexOf(FENCE)
+        if (fence < 0) return t
+        val out = StringBuilder(t.length)
+        var i = 0
+        while (i < t.length) {
+            val open = t.indexOf(FENCE, i)
+            if (open < 0) {
+                out.append(t, i, t.length)
+                break
+            }
+            out.append(t, i, open)
+            val close = t.indexOf(FENCE, open + FENCE.length)
             if (close < 0) break
             i = close + FENCE.length
         }

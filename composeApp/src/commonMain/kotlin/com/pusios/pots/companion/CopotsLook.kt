@@ -44,6 +44,10 @@ internal object CopotsLook {
         "VOIDEYE", // 10
         "PARKA", // 11
         "TH3_0N3", // 12
+        "SPACE", // 13
+        "YZZERD", // 14
+        "OVER9000", // 15
+        "SHAMBLER", // 16
     )
 
     /** Index of the bare look on the cube. */

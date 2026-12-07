@@ -628,7 +628,7 @@ internal class CoPhoneDialog(
                     scope.launch {
                         repository.chatHistory.collect { rows ->
                             val row = rows.lastOrNull {
-                                it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty()
+                                it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty() && !it.isThinking
                             } ?: return@collect
                             for (s in feed.update(row.content)) {
                                 runCatching { speechQ.put(s) }
@@ -729,6 +729,11 @@ internal class CoPhoneDialog(
         var t = text
         // Drop fenced code / pots-ui blocks entirely — they are screen-only.
         t = Regex("```[\\s\\S]*?```").replace(t, " ")
+        // Reasoning that leaked into the answer body is never spoken: some
+        // backends inline <think>…</think> (or bare <thinking>) into content
+        // instead of the dedicated reasoning field.
+        t = Regex("<think>[\\s\\S]*?</think>").replace(t, " ")
+        t = Regex("</?think(?:ing)?[^>]*>").replace(t, " ")
         return t.trim()
     }
 
