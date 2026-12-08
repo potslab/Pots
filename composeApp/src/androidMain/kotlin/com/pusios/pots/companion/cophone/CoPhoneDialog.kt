@@ -15,6 +15,7 @@ import com.pusios.pots.companion.CopotsNotifyQueue
 import com.pusios.pots.companion.CopotsSessionRow
 import com.pusios.pots.companion.CopotsSpeechFeed
 import com.pusios.pots.companion.CopotsSttRoute
+import com.pusios.pots.companion.CopotsTtsId
 import com.pusios.pots.companion.CopotsTextFrames
 import com.pusios.pots.companion.CopotsTurnGate
 import com.pusios.pots.companion.CopotsTurnOutcome
@@ -161,6 +162,18 @@ internal class CoPhoneDialog(
     /** Generation of the speaker pipeline; stale loops exit on mismatch. */
     @Volatile
     private var audioGen = 0
+
+    /**
+     * The id of the turn being spoken now (utterance=uuid, minted per turn).
+     * Every tts frame carries it with its 1-based seq, so the cube tells a
+     * resent frame of this turn from a stale thread's replay.
+     */
+    @Volatile
+    private var ttsUtterance: String = ""
+
+    /** Next seq for the current [ttsUtterance]; reset with it at each turn start. */
+    @Volatile
+    private var ttsSeq = 0
 
     @Volatile
     private var speechStarted = false
@@ -613,10 +626,11 @@ internal class CoPhoneDialog(
             val feed = CopotsSpeechFeed()
             var speaking = false
             try {
-                // The reply that answers THIS request: the id of the last reply
-                // already on screen is remembered, so an older answer is not read
-                // out as this turn's (plan D4: no global "last assistant").
-                val before = repository.chatHistory.value.lastRenderedAssistant()?.id
+                // The reply that answers THIS request: the feeder latches on the
+                // id of the first new ASSISTANT row of the turn (plan D4: no
+                // global "last assistant"). Rows with any other id are foreign
+                // (a rewrite from another turn landing mid-answer) and ignored.
+                val latch = CopotsTtsId.FeedLatch()
                 // The cut count this voice is born under; checked once it has played.
                 var voice = -1
                 if (prefs.ttsReplies) {
@@ -626,10 +640,17 @@ internal class CoPhoneDialog(
                 }
                 val feeder = if (speaking) {
                     scope.launch {
+                        // The rows already on screen when the turn began: the
+                        // latch must not take an old answer for this turn's.
+                        val before = repository.chatHistory.value
+                            .lastOrNull {
+                                it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking
+                            }?.id
                         repository.chatHistory.collect { rows ->
                             val row = rows.lastOrNull {
                                 it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty() && !it.isThinking
                             } ?: return@collect
+                            if (!latch.keep(row.id)) return@collect
                             for (s in feed.update(row.content)) {
                                 runCatching { speechQ.put(s) }
                             }
@@ -651,7 +672,7 @@ internal class CoPhoneDialog(
                     return@launch
                 }
                 val reply = repository.chatHistory.value.lastRenderedAssistant()
-                    ?.takeIf { it.id != before }
+                    ?.takeIf { latch.latched == null || it.id == latch.latched }
                     ?.content
                 if (reply.isNullOrBlank() && !feed.started) {
                     reArm(turn.generation)
@@ -1321,21 +1342,40 @@ internal class CoPhoneDialog(
         approvals.reset()
     }
 
+    /**
+     * Open the stream for a new turn: a fresh utterance id and seq from 1.
+     * The cube drops a frame whose (utterance, seq) it already played, and a
+     * stop of any other utterance never closes this stream.
+     */
     private fun sendTtsStart() {
-        sendText(JSONObject().put("type", "tts").put("state", "start").toString())
+        ttsUtterance = CopotsTtsId.newUtterance()
+        ttsSeq = 1
+        sendText(CopotsTtsId.startFrame(ttsUtterance, ttsSeq))
+        ttsSeq += 1
     }
 
+    /** Close our own stream; a foreign stop is dropped by the frame id, never here. */
     private fun sendTtsStop() {
-        sendText(JSONObject().put("type", "tts").put("state", "stop").toString())
+        if (ttsUtterance.isEmpty()) return
+        sendText(CopotsTtsId.stopFrame(ttsUtterance, ttsSeq))
+        ttsSeq += 1
     }
 
     /** Split a reply into UTF-8-safe transport chunks, preserving whitespace. */
     private fun sendSentenceBubble(s: String) {
+        if (ttsUtterance.isEmpty()) {
+            ttsUtterance = CopotsTtsId.newUtterance()
+            ttsSeq = 1
+        }
         for ((index, part) in bubbleParts(deviceText(s)).withIndex()) {
             sendText(
-                JSONObject().put("type", "tts").put("state", "sentence_start")
-                    .put("text", if (index == 0) " $part" else part).toString(),
+                CopotsTtsId.sentenceFrame(
+                    ttsUtterance,
+                    ttsSeq,
+                    if (index == 0) " $part" else part,
+                ),
             )
+            ttsSeq += 1
         }
     }
 
