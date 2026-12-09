@@ -32,7 +32,6 @@ import com.pusios.pots.handsfree.sttRuntimeFacts
 import com.pusios.pots.speech.sherpa.SherpaSttModels
 import com.pusios.pots.speech.vosk.VoskModels
 import com.pusios.pots.ui.chat.History
-import com.pusios.pots.ui.chat.lastRenderedAssistant
 import com.pusios.pots.ui.potsik.PotsikLook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +173,13 @@ internal class CoPhoneDialog(
     /** Next seq for the current [ttsUtterance]; reset with it at each turn start. */
     @Volatile
     private var ttsSeq = 0
+
+    /**
+     * Drops a tts frame id that already went out: the cube would read a repeat
+     * aloud a second time. The seen set lives per turn — [sendTtsStart] opens a
+     * new generation where the cube listens anew, so a resend there is deliberate.
+     */
+    private val ttsGate = CopotsTtsId.TurnGate()
 
     @Volatile
     private var speechStarted = false
@@ -631,6 +637,14 @@ internal class CoPhoneDialog(
                 // global "last assistant"). Rows with any other id are foreign
                 // (a rewrite from another turn landing mid-answer) and ignored.
                 val latch = CopotsTtsId.FeedLatch()
+                // The rows already on screen when the turn began: the latch must
+                // not take an old answer for this turn's. Read once per turn,
+                // before the feeder subscribes — the value inside the collect
+                // moves on with every emission and would drift past the turn.
+                val before = repository.chatHistory.value
+                    .lastOrNull {
+                        it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking
+                    }?.id
                 // The cut count this voice is born under; checked once it has played.
                 var voice = -1
                 if (prefs.ttsReplies) {
@@ -640,12 +654,6 @@ internal class CoPhoneDialog(
                 }
                 val feeder = if (speaking) {
                     scope.launch {
-                        // The rows already on screen when the turn began: the
-                        // latch must not take an old answer for this turn's.
-                        val before = repository.chatHistory.value
-                            .lastOrNull {
-                                it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking
-                            }?.id
                         repository.chatHistory.collect { rows ->
                             val row = rows.lastOrNull {
                                 it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty() && !it.isThinking
@@ -671,8 +679,13 @@ internal class CoPhoneDialog(
                     Log.i(TAG, "turn: stale generation or another chat; reply not spoken")
                     return@launch
                 }
-                val reply = repository.chatHistory.value.lastRenderedAssistant()
-                    ?.takeIf { latch.latched == null || it.id == latch.latched }
+                // Only the latched row is this turn's answer: with no latch the
+                // turn produced no new reply, and an older answer is never
+                // spoken in its place (it was the third-request bug: the cube
+                // read the first answer again).
+                val reply = latch.latched
+                    ?.let { id -> repository.chatHistory.value.firstOrNull { it.id == id } }
+                    ?.takeIf { it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking }
                     ?.content
                 if (reply.isNullOrBlank() && !feed.started) {
                     reArm(turn.generation)
@@ -1350,15 +1363,32 @@ internal class CoPhoneDialog(
     private fun sendTtsStart() {
         ttsUtterance = CopotsTtsId.newUtterance()
         ttsSeq = 1
-        sendText(CopotsTtsId.startFrame(ttsUtterance, ttsSeq))
-        ttsSeq += 1
+        // The voice turn's own start is where the cube listens again: from here
+        // the same id is a deliberate resend, not the repeat of a stale thread.
+        ttsGate.turnStart()
+        sendTtsFrame { utterance, seq -> CopotsTtsId.startFrame(utterance, seq) }
     }
 
     /** Close our own stream; a foreign stop is dropped by the frame id, never here. */
     private fun sendTtsStop() {
         if (ttsUtterance.isEmpty()) return
-        sendText(CopotsTtsId.stopFrame(ttsUtterance, ttsSeq))
+        sendTtsFrame { utterance, seq -> CopotsTtsId.stopFrame(utterance, seq) }
+    }
+
+    /**
+     * One tts frame under the id of the turn being spoken: (utterance, seq) is
+     * consumed whether or not it goes out, and an id that already went out is
+     * dropped here instead of being read aloud a second time by the cube.
+     */
+    private fun sendTtsFrame(frame: (String, Int) -> String) {
+        val utterance = ttsUtterance
+        val seq = ttsSeq
         ttsSeq += 1
+        if (!ttsGate.accept(utterance, seq)) {
+            Log.w(TAG, "tts: repeat frame dropped ${utterance.take(8)}/$seq")
+            return
+        }
+        sendText(frame(utterance, seq))
     }
 
     /** Split a reply into UTF-8-safe transport chunks, preserving whitespace. */
@@ -1368,14 +1398,8 @@ internal class CoPhoneDialog(
             ttsSeq = 1
         }
         for ((index, part) in bubbleParts(deviceText(s)).withIndex()) {
-            sendText(
-                CopotsTtsId.sentenceFrame(
-                    ttsUtterance,
-                    ttsSeq,
-                    if (index == 0) " $part" else part,
-                ),
-            )
-            ttsSeq += 1
+            val text = if (index == 0) " $part" else part
+            sendTtsFrame { utterance, seq -> CopotsTtsId.sentenceFrame(utterance, seq, text) }
         }
     }
 

@@ -79,6 +79,28 @@ class CopotsTtsIdTest {
     }
 
     @Test
+    fun `a repeated stop frame is dropped until the next turn`() {
+        val gate = CopotsTtsId.TurnGate()
+        val utterance = CopotsTtsId.newUtterance()
+        val stop = CopotsTtsId.stopFrame(utterance, 3)
+        val id = CopotsTtsId.utteranceOf(stop)!!
+        val seq = CopotsTtsId.seqOf(stop)!!
+        assertTrue(gate.accept(id, seq))
+        // The dialog sends through the gate, so a second stop under the same
+        // id never reaches the link and cannot close a stream twice.
+        assertFalse(gate.accept(id, seq))
+        gate.turnStart()
+        assertTrue(gate.accept(id, seq))
+    }
+
+    @Test
+    fun `the same seq under another utterance is not a repeat`() {
+        val gate = CopotsTtsId.TurnGate()
+        assertTrue(gate.accept(CopotsTtsId.newUtterance(), 1))
+        assertTrue(gate.accept(CopotsTtsId.newUtterance(), 1))
+    }
+
+    @Test
     fun `feeder latch keeps only the first new assistant row`() {
         val latch = CopotsTtsId.FeedLatch()
         assertNull(latch.latched)
@@ -86,5 +108,8 @@ class CopotsTtsIdTest {
         assertEquals("a1", latch.latched)
         assertTrue(latch.keep("a1"))
         assertFalse(latch.keep("b2"))
+        // The latched id stays: a later row of the same turn is a rewrite, and
+        // the dialog reads the answer back by exactly this id.
+        assertEquals("a1", latch.latched)
     }
 }
