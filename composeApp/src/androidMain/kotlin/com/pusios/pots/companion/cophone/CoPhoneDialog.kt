@@ -636,15 +636,10 @@ internal class CoPhoneDialog(
                 // id of the first new ASSISTANT row of the turn (plan D4: no
                 // global "last assistant"). Rows with any other id are foreign
                 // (a rewrite from another turn landing mid-answer) and ignored.
-                val latch = CopotsTtsId.FeedLatch()
-                // The rows already on screen when the turn began: the latch must
-                // not take an old answer for this turn's. Read once per turn,
-                // before the feeder subscribes — the value inside the collect
-                // moves on with every emission and would drift past the turn.
                 val before = repository.chatHistory.value
-                    .lastOrNull {
-                        it.role == History.Role.ASSISTANT && it.content.isNotEmpty() && !it.isThinking
-                    }?.id
+                    .filter { it.role == History.Role.ASSISTANT }
+                    .mapTo(HashSet()) { it.id }
+                val latch = CopotsTtsId.FeedLatch(before)
                 // The cut count this voice is born under; checked once it has played.
                 var voice = -1
                 if (prefs.ttsReplies) {
@@ -656,7 +651,7 @@ internal class CoPhoneDialog(
                     scope.launch {
                         repository.chatHistory.collect { rows ->
                             val row = rows.lastOrNull {
-                                it.role == History.Role.ASSISTANT && it.id != before && it.content.isNotEmpty() && !it.isThinking
+                                it.role == History.Role.ASSISTANT && it.id !in before && it.content.isNotEmpty() && !it.isThinking
                             } ?: return@collect
                             if (!latch.keep(row.id)) return@collect
                             for (s in feed.update(row.content)) {

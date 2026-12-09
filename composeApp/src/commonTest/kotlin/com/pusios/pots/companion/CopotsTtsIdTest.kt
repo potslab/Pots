@@ -112,4 +112,20 @@ class CopotsTtsIdTest {
         // the dialog reads the answer back by exactly this id.
         assertEquals("a1", latch.latched)
     }
+
+    @Test
+    fun `feeder latch never takes an answer that predates the turn`() {
+        // Third request of a dialogue: two answers are already on screen. The
+        // first emission of the turn carries only the new question, so a latch
+        // that knows nothing of the old rows picked the FIRST answer and read it
+        // aloud again. Every pre-existing id is refused, the new one is taken.
+        val latch = CopotsTtsId.FeedLatch(setOf("a1", "a2"))
+        assertFalse(latch.keep("a1"))
+        assertFalse(latch.keep("a2"))
+        assertNull(latch.latched)
+        assertTrue(latch.keep("a3"))
+        assertEquals("a3", latch.latched)
+        assertFalse(latch.keep("a2"))
+        assertEquals("a3", latch.latched)
+    }
 }

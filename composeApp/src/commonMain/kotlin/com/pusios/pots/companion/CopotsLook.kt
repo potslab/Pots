@@ -192,13 +192,20 @@ internal object CopotsTtsId {
      * The feeder latch: the id of the first new ASSISTANT row seen after the
      * turn began. Rows with any other id are foreign (a rewrite from another
      * turn, a heartbeat landing mid-answer) and are ignored.
+     *
+     * [known] is every assistant row that existed when the turn began. Without
+     * it the latch took the newest row that was not the single "before" id —
+     * and the first emission of a turn carries only the new USER row, so that
+     * "newest other row" was the answer of the turn before the previous one:
+     * the third request read the first answer.
      */
-    internal class FeedLatch {
+    internal class FeedLatch(private val known: Set<String> = emptySet()) {
         var latched: String? = null
             private set
 
         /** True when [id] is the latched row (latching it first if still empty). */
         fun keep(id: String): Boolean {
+            if (id in known) return false
             val own = latched ?: id.also { latched = it }
             return own == id
         }
