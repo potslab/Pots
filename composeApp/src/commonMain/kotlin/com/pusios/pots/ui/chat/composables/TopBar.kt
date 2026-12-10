@@ -220,10 +220,10 @@ private fun LeadingButtons(
         IconButton(
             modifier = Modifier.handCursor(),
             onClick = {
-                if (isSpeechOutputEnabled && isSpeaking) {
-                    actions.setIsSpeaking(false, "")
-                    textToSpeech?.stop()
-                }
+                // A new chat ends whatever the old one was saying; the state
+                // flag lags behind a reply started from a message button.
+                actions.setIsSpeaking(false, "")
+                textToSpeech?.stop()
                 actions.startNewChat()
             },
         ) {
@@ -338,7 +338,10 @@ private fun SpeechToggleButton(
     IconButton(
         modifier = Modifier.handCursor(),
         onClick = {
-            if (isSpeechOutputEnabled && isSpeaking) {
+            // Stop unconditionally when speech output is on: isSpeaking only
+            // tracks the auto-read path, and a reply started from a message
+            // button (or hands-free) was not stopped by this toggle at all.
+            if (isSpeechOutputEnabled) {
                 actions.setIsSpeaking(false, "")
                 textToSpeech.stop()
             }

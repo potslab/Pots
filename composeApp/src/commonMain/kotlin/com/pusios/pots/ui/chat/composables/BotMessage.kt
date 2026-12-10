@@ -185,11 +185,14 @@ internal fun BotMessage(
                     iconResource = if (isSpeaking) Res.drawable.ic_stop else Res.drawable.ic_volume_up,
                     contentDescription = stringResource(Res.string.bot_message_speech_content_description),
                     onClick = {
-                        componentScope.launch(getBackgroundDispatcher()) {
+                        if (isSpeaking) {
+                            // Stop is immediate and local: the engine drops the
+                            // piece that plays, the chunk loop drops the rest.
                             textToSpeech.stop()
-                            if (isSpeaking) {
-                                setIsSpeaking(false)
-                            } else {
+                            setIsSpeaking(false)
+                        } else {
+                            componentScope.launch(getBackgroundDispatcher()) {
+                                textToSpeech.stop()  // one voice at a time
                                 setIsSpeaking(true)
                                 try {
                                     textToSpeech.sayChunked(text = message.toSpeakableText())
@@ -197,8 +200,11 @@ internal fun BotMessage(
                                     // Expected interruption - no action needed
                                 } catch (e: Exception) {
                                     // Handle TTS errors gracefully (service failure, audio issues, etc.)
+                                } finally {
+                                    // Also on cancellation: a stuck "stop" icon with
+                                    // nothing playing was the visible half of this bug.
+                                    setIsSpeaking(false)
                                 }
-                                setIsSpeaking(false)
                             }
                         }
                     },

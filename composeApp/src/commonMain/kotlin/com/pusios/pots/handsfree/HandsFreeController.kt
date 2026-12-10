@@ -554,12 +554,17 @@ class HandsFreeController(
     fun setSpeechOutputEnabled(enabled: Boolean) {
         if (speechOutputEnabled == enabled) return
         speechOutputEnabled = enabled
-        if (!enabled && _status.value == HandsFreeStatus.Speaking) {
+        if (!enabled) {
+            // Silence is silence: the engine stops even when the status still
+            // says Thinking (a reply that began speaking a moment ago), and the
+            // chunk loop drops the rest of the answer through stopGeneration.
             textToSpeech?.stop()
             speakJob?.cancel()
             speakJob = null
-            _status.value = HandsFreeStatus.Listening
-            listen()
+            if (_status.value == HandsFreeStatus.Speaking) {
+                _status.value = HandsFreeStatus.Listening
+                listen()
+            }
         }
     }
 

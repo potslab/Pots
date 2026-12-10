@@ -35,14 +35,24 @@ fun chunkTextForSpeech(
     return chunks
 }
 
-/** Speaks in platform-sized pieces while keeping barge-in and stop working between chunks. */
+/**
+ * Speaks in platform-sized pieces while keeping barge-in and stop working between chunks.
+ *
+ * The stop is checked between pieces, not only inside the one that plays: a
+ * press of the stop button aborts the current utterance, and without this the
+ * loop immediately started the next piece — the answer went on talking.
+ */
 suspend fun PotsTextToSpeech.sayChunked(
     text: String,
     flush: Boolean = true,
     interrupt: Boolean = true,
 ) {
     val chunks = chunkTextForSpeech(text)
-    chunks.forEachIndexed { index, chunk ->
+    if (chunks.isEmpty()) return
+    val generation = stopGeneration
+    for ((index, chunk) in chunks.withIndex()) {
+        if (stopGeneration != generation) return
         say(chunk, flush && index == 0, interrupt && index == 0)
+        if (stopGeneration != generation) return
     }
 }

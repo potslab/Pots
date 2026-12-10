@@ -29,6 +29,14 @@ interface PotsTextToSpeech {
     fun stop()
 
     /**
+     * Bumped by [stop]. A chunked speaker reads its text piece by piece, and
+     * stopping only the utterance that plays right now would let the next piece
+     * start on its own — the answer kept talking after the stop button. The
+     * chunk loop compares this value between pieces and drops the rest.
+     */
+    val stopGeneration: Int get() = 0
+
+    /**
      * Releases the heavy resources of the engine (model, audio track). The
      * platform-native engine is owned by the app entry point and survives the
      * call; engines that load their own model free it and re-initialize lazily
@@ -47,9 +55,17 @@ interface PotsTextToSpeech {
 class NativeTextToSpeech(private val tts: TextToSpeechInstance) : PotsTextToSpeech {
     override val isAvailable: Boolean = true
 
+    @Volatile
+    private var stops = 0
+
+    override val stopGeneration: Int get() = stops
+
     override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) = tts.say(text, flush, interrupt)
 
-    override fun stop() = tts.stop()
+    override fun stop() {
+        stops += 1
+        tts.stop()
+    }
 
     override fun close() = Unit
 }

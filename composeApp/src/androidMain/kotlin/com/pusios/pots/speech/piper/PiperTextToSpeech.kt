@@ -43,6 +43,12 @@ class PiperTextToSpeech internal constructor(
     private val sayMutex = Mutex()
     private val engineLock = Any()
 
+    /** Bumped by [stop], read by the chunked speaker (see PotsTextToSpeech.stopGeneration). */
+    @Volatile
+    private var stops = 0
+
+    override val stopGeneration: Int get() = stops
+
     private var engine: OfflineTts? = null
     private var phonemizerReady = false
 
@@ -68,6 +74,9 @@ class PiperTextToSpeech internal constructor(
     }
 
     override fun stop() {
+        // Read by the chunked speaker: the pieces after this one are dropped
+        // even though the utterance that plays right now also aborts below.
+        synchronized(engineLock) { stops += 1 }
         nextToken()
         runCatching {
             track?.let {
