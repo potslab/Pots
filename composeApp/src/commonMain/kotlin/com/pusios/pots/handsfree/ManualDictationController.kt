@@ -51,69 +51,72 @@ class ManualDictationController(
         _state.value = ManualDictationState(phase = ManualPhase.Listening)
         runCatching { stt.cancel() }
         startWatchdog(id)
-        stt.start(object : SpeechToTextListener {
-            override fun onPartial(text: String) {
-                if (id != sessionId) return
-                activityCount++
-                _state.value = _state.value.copy(
-                    phase = ManualPhase.SpeechDetected,
-                    transcript = text,
-                    error = null,
-                )
-            }
-
-            override fun onResult(text: String) {
-                if (id != sessionId) return
-                // Финал движка в ручном режиме — не автоотправка: текст остаётся
-                // в состоянии/поле до явного sendNow().
-                _state.value = _state.value.copy(transcript = text.trim())
-            }
-
-            override fun onError(error: SpeechToTextError) {
-                if (id != sessionId) return
-                watchdog?.cancel()
-                _state.value = if (error == SpeechToTextError.NoMatch) {
-                    _state.value.copy(phase = ManualPhase.Listening, level = 0f)
-                } else {
-                    _state.value.copy(phase = ManualPhase.Error, error = error, level = 0f)
+        stt.start(
+            object : SpeechToTextListener {
+                override fun onPartial(text: String) {
+                    if (id != sessionId) return
+                    activityCount++
+                    _state.value = _state.value.copy(
+                        phase = ManualPhase.SpeechDetected,
+                        transcript = text,
+                        error = null,
+                    )
                 }
-            }
 
-            override fun onLevel(level: Float) {
-                if (id != sessionId) return
-                val clamped = level.coerceIn(0f, 1f)
-                if (clamped >= SPEECH_LEVEL_THRESHOLD) activityCount++
-                val current = _state.value
-                if (current.phase == ManualPhase.Listening || current.phase == ManualPhase.SpeechDetected) {
-                    _state.value = current.copy(level = clamped)
+                override fun onResult(text: String) {
+                    if (id != sessionId) return
+                    // Финал движка в ручном режиме — не автоотправка: текст остаётся
+                    // в состоянии/поле до явного sendNow().
+                    _state.value = _state.value.copy(transcript = text.trim())
                 }
-            }
 
-            override fun onSpeechStart() {
-                if (id != sessionId) return
-                activityCount++
-                if (_state.value.phase == ManualPhase.Listening) {
-                    _state.value = _state.value.copy(phase = ManualPhase.SpeechDetected)
+                override fun onError(error: SpeechToTextError) {
+                    if (id != sessionId) return
+                    watchdog?.cancel()
+                    _state.value = if (error == SpeechToTextError.NoMatch) {
+                        _state.value.copy(phase = ManualPhase.Listening, level = 0f)
+                    } else {
+                        _state.value.copy(phase = ManualPhase.Error, error = error, level = 0f)
+                    }
                 }
-            }
 
-            override fun onSpeechEnd() = Unit
+                override fun onLevel(level: Float) {
+                    if (id != sessionId) return
+                    val clamped = level.coerceIn(0f, 1f)
+                    if (clamped >= SPEECH_LEVEL_THRESHOLD) activityCount++
+                    val current = _state.value
+                    if (current.phase == ManualPhase.Listening || current.phase == ManualPhase.SpeechDetected) {
+                        _state.value = current.copy(level = clamped)
+                    }
+                }
 
-            override fun onCalibrating() {
-                if (id != sessionId) return
-                _state.value = _state.value.copy(phase = ManualPhase.Calibrating)
-            }
+                override fun onSpeechStart() {
+                    if (id != sessionId) return
+                    activityCount++
+                    if (_state.value.phase == ManualPhase.Listening) {
+                        _state.value = _state.value.copy(phase = ManualPhase.SpeechDetected)
+                    }
+                }
 
-            override fun onNoiseFloor(level: Float) {
-                if (id != sessionId) return
-                _state.value = _state.value.copy(noiseFloor = level.coerceIn(0f, 1f))
-            }
+                override fun onSpeechEnd() = Unit
 
-            override fun onFinalising() {
-                if (id != sessionId) return
-                activityCount++
-            }
-        }, RecognitionProfile.ManualDictation)
+                override fun onCalibrating() {
+                    if (id != sessionId) return
+                    _state.value = _state.value.copy(phase = ManualPhase.Calibrating)
+                }
+
+                override fun onNoiseFloor(level: Float) {
+                    if (id != sessionId) return
+                    _state.value = _state.value.copy(noiseFloor = level.coerceIn(0f, 1f))
+                }
+
+                override fun onFinalising() {
+                    if (id != sessionId) return
+                    activityCount++
+                }
+            },
+            RecognitionProfile.ManualDictation,
+        )
     }
 
     /** Останавливает захват, финализирует хвост, оставляет текст. Автоотправки нет. */
@@ -151,12 +154,18 @@ class ManualDictationController(
             while (true) {
                 delay(WATCHDOG_TICK_MS)
                 if (id != sessionId) return@launch
-                if (activityCount != seen) { seen = activityCount; quietMs = 0 }
-                else quietMs += WATCHDOG_TICK_MS
+                if (activityCount != seen) {
+                    seen = activityCount
+                    quietMs = 0
+                } else {
+                    quietMs += WATCHDOG_TICK_MS
+                }
                 if (quietMs < WATCHDOG_TIMEOUT_MS) continue
                 runCatching { speechToText?.cancel() }
                 _state.value = _state.value.copy(
-                    phase = ManualPhase.Error, error = SpeechToTextError.Timeout, level = 0f,
+                    phase = ManualPhase.Error,
+                    error = SpeechToTextError.Timeout,
+                    level = 0f,
                 )
                 return@launch
             }

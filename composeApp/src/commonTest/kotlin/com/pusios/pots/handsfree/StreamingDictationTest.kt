@@ -72,7 +72,7 @@ class StreamingDictationTest {
         val s = session(FakeDecoder())
         s.onWindowText("запиши заметку про моло")
         val fin = s.onFinalTail("молоко и хлеб")
-        assertEquals("запиши заметку про молоко и хлеб",fin)
+        assertEquals("запиши заметку про молоко и хлеб", fin)
         assertEquals(fin, s.onFinalTail("молоко и хлеб"), "повторная финализация идемпотентна")
     }
 

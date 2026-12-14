@@ -81,8 +81,13 @@ internal class StreamingDictationSession(
     fun onFinalTail(windowText: String): String {
         finalized?.let { return it }
         val text = windowText.trim()
-        val result = (if (text.isEmpty()) mergeOverlappingText(stable, heldWord)
-        else mergeOverlappingText(stable, text)).trim()
+        val result = (
+            if (text.isEmpty()) {
+                mergeOverlappingText(stable, heldWord)
+            } else {
+                mergeOverlappingText(stable, text)
+            }
+            ).trim()
         finalized = result
         stable = result
         heldWord = ""
@@ -113,7 +118,10 @@ internal fun mergeOverlappingText(stable: String, next: String): String {
     var overlap = 0
     val maxOverlap = minOf(sWords.size, nWords.size)
     for (k in maxOverlap downTo 1) {
-        if (sWords.takeLast(k) == nWords.take(k)) { overlap = k; break }
+        if (sWords.takeLast(k) == nWords.take(k)) {
+            overlap = k
+            break
+        }
     }
     if (overlap > 0) return (sWords + nWords.drop(overlap)).joinToString(" ")
     val charLimit = minOf(s.length, n.length)

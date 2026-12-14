@@ -37,7 +37,9 @@ class DesktopVoskSpeechToText(
 ) : SpeechToText {
 
     @Volatile private var stopRequested = false
+
     @Volatile private var cancelRequested = false
+
     @Volatile private var worker: Thread? = null
 
     override val isAvailable: Boolean get() = true
@@ -54,8 +56,12 @@ class DesktopVoskSpeechToText(
         }
     }
 
-    override fun stop() { stopRequested = true }
-    override fun cancel() { cancelRequested = true }
+    override fun stop() {
+        stopRequested = true
+    }
+    override fun cancel() {
+        cancelRequested = true
+    }
 
     override fun release() {
         cancelRequested = true
@@ -112,7 +118,12 @@ class DesktopVoskSpeechToText(
                     if (speaking) post(listener) { onSpeechStart() } else post(listener) { onSpeechEnd() }
                 }
                 if (!gate.isCalibrating) {
-                    if (speaking) { silentBytes = 0; speechStarted = true } else silentBytes += n
+                    if (speaking) {
+                        silentBytes = 0
+                        speechStarted = true
+                    } else {
+                        silentBytes += n
+                    }
                 }
 
                 if (recognizer.acceptWaveForm(buffer, n)) {
@@ -156,9 +167,15 @@ class DesktopVoskSpeechToText(
         } catch (t: Throwable) {
             if (!cancelRequested) post(listener) { onError(SpeechToTextError.Failed) }
         } finally {
-            try { line?.stop() } catch (_: Throwable) {}
-            try { line?.close() } catch (_: Throwable) {}
-            try { recognizer?.close() } catch (_: Throwable) {}
+            try {
+                line?.stop()
+            } catch (_: Throwable) {}
+            try {
+                line?.close()
+            } catch (_: Throwable) {}
+            try {
+                recognizer?.close()
+            } catch (_: Throwable) {}
             if (worker === Thread.currentThread()) worker = null
         }
     }
@@ -177,8 +194,11 @@ class DesktopVoskSpeechToText(
             post(listener) { onSegment(tail, segmentStartBytes / BYTES_PER_MS, sessionBytes / BYTES_PER_MS) }
         }
         val result = combineText(accumulated, tail)
-        if (result.isEmpty()) post(listener) { onError(SpeechToTextError.NoMatch) }
-        else post(listener) { onResult(result) }
+        if (result.isEmpty()) {
+            post(listener) { onError(SpeechToTextError.NoMatch) }
+        } else {
+            post(listener) { onResult(result) }
+        }
     }
 
     private fun post(listener: SpeechToTextListener, block: SpeechToTextListener.() -> Unit) {
@@ -197,7 +217,9 @@ private fun textOf(json: String): String = try {
     val t = Regex(""""text"\s*:\s*"([^"]*)"""").find(json)?.groupValues?.get(1).orEmpty()
     val p = Regex(""""partial"\s*:\s*"([^"]*)"""").find(json)?.groupValues?.get(1).orEmpty()
     (t + " " + p).trim()
-} catch (_: Throwable) { "" }
+} catch (_: Throwable) {
+    ""
+}
 
 internal fun combineText(accumulated: String, next: String): String = when {
     next.isEmpty() -> accumulated
@@ -254,9 +276,8 @@ internal object DesktopVoskModels {
         return present(File(root, spec.id))
     }
 
-    private fun present(dir: File): Boolean =
-        File(dir, "conf/mfcc.conf").isFile && File(dir, "am/final.mdl").isFile &&
-            File(dir, "graph/HCLr.fst").isFile && File(dir, "graph/Gr.fst").isFile
+    private fun present(dir: File): Boolean = File(dir, "conf/mfcc.conf").isFile && File(dir, "am/final.mdl").isFile &&
+        File(dir, "graph/HCLr.fst").isFile && File(dir, "graph/Gr.fst").isFile
 
     private fun download(url: String, dest: File): Boolean = try {
         dest.mkdirs()
@@ -264,14 +285,18 @@ internal object DesktopVoskModels {
         conn.connectTimeout = 20_000
         conn.readTimeout = 60_000
         conn.instanceFollowRedirects = true
-        if (conn.responseCode !in 200..299) { conn.disconnect(); return false }
+        if (conn.responseCode !in 200..299) {
+            conn.disconnect()
+            return false
+        }
         conn.inputStream.use { ins ->
             ZipInputStream(ins).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
                     val out = File(dest, entry.name)
-                    if (entry.isDirectory) out.mkdirs()
-                    else {
+                    if (entry.isDirectory) {
+                        out.mkdirs()
+                    } else {
                         out.parentFile?.mkdirs()
                         out.outputStream().use { zip.copyTo(it) }
                     }

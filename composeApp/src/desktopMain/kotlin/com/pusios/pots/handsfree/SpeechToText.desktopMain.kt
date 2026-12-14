@@ -10,8 +10,7 @@ import java.io.File
  * без локальной sherpa-mодели уходит в Vosk через [routeSttEngine]-логику
  * фабрики ниже (честный локальный маршрут, без сети на распозновании).
  */
-actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? =
-    DesktopVoskSpeechToText(voskModelId)
+actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? = DesktopVoskSpeechToText(voskModelId)
 
 actual fun sttRuntimeFacts(neuralModelId: String): SttRuntimeFacts {
     val root = File(System.getProperty("user.home"), ".pots/stt")

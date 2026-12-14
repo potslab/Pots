@@ -129,9 +129,13 @@ class SherpaSpeechToText(
             // PCM фразы больше не копится целиком до паузы.
             val streaming = StreamingDictationSession(
                 decodeWindow = { pcm ->
-                    if (pcm.isEmpty()) "" else runCatching {
-                        SherpaSttModels.transcribe(recognizer, pcm16ToFloats(pcm))
-                    }.getOrDefault("")
+                    if (pcm.isEmpty()) {
+                        ""
+                    } else {
+                        runCatching {
+                            SherpaSttModels.transcribe(recognizer, pcm16ToFloats(pcm))
+                        }.getOrDefault("")
+                    }
                 },
                 emitSegments = profile.emitSegments,
                 onPartial = { text -> post { listener.onPartial(text) } },
