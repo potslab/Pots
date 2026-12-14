@@ -70,9 +70,16 @@ git push potslab release/3.22.x:main
 `adi-registration.yml`. `static.yml` (GitHub Pages) отключён: сайт живёт на
 pots.guru, а WASM-сборка в CI слишком дорогая.
 
-Релизных APK на GitHub пока нет: публикация идёт скриптом `pots_publish.py`
-на colife. Если переводить релизы на GitHub Releases, начинать нужно с
-`release.yml` и секретов `KEYSTORE_*`, которых на `potslab` ещё нет.
+Релизных APK на GitHub пока нет — но механизм готов: по push тега `v*`
+(и только тогда, см. ниже) `release.yml` собирает APK, DMG, MSI, DEB, RPM,
+AppImage, tar и Flatpak, подписывает APK тем же FOSS-ключом и публикует
+GitHub Release ассетами. Ручной `workflow_dispatch` на ветке собирает
+те же артефакты, но GitHub Release **не создаёт**: релизная джоба запускается
+только при push тега `v*` или при явных `create_release=true` и
+`release_tag=v…`, причём тег обязан указывать ровно на коммит этого запуска.
+Публикация на pots.guru по-прежнему идёт скриптом `pots_publish.py` на colife.
+
+Last verified: 2026-12-14 — ручной запуск release.yml больше не публикует релиз.
 
 ## Подпись коммитов
 

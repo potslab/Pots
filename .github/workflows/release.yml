@@ -7,6 +7,16 @@ on:
   # Manual trigger so a release build can be re-run without re-tagging
   # (a tag pointing at a [skip ci] commit silently skips the tag event).
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Publish a GitHub Release from the built artifacts (requires release_tag pointing at this commit)'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Existing tag to publish, e.g. v3.22.12 (only used when create_release is true)'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -307,12 +317,43 @@ jobs:
     name: Release APK, DMG, MSI, DEB, RPM, AppImage, Flatpak and Tarball
     needs: [apk, dmg, msi, deb, rpm, appimage, linux-tar, flatpak]
     runs-on: ubuntu-latest
+    # Artifact-only by default: a manual run on a branch must not publish a
+    # GitHub Release named after that branch (the old release step turned
+    # "main" into a release and waited for a tag that never comes). The
+    # release job runs for tag pushes, or for a manual run that explicitly
+    # names an existing tag pointing at this exact commit.
+    if: >-
+      ${{ startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'workflow_dispatch' &&
+           inputs.create_release &&
+           inputs.release_tag != '') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
+      - name: Resolve and validate the release tag
+        id: tag
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="$REQUESTED_TAG"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::release tag must start with v, got '$TAG'"; exit 1 ;;
+          esac
+          TAGGED_SHA="$(git rev-list -n 1 "$TAG")"
+          if [ "$TAGGED_SHA" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::tag $TAG points at $TAGGED_SHA, this run is $GITHUB_SHA — refusing to publish artifacts built from a different commit"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Publishing release $TAG from commit $TAGGED_SHA"
 
       - name: Download APK Artifact
         uses: actions/download-artifact@v4.1.7
@@ -358,8 +399,10 @@ jobs:
         run: ls -la
 
       - name: Rename assets
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           mv androidApp-foss-release.apk "Pots-${VERSION}-android.apk"
           mv *.dmg "Pots-${VERSION}-macos.dmg"
           mv *.msi "Pots-${VERSION}-windows.msi"
@@ -370,25 +413,28 @@ jobs:
           mv Pots.flatpak "Pots-${VERSION}-linux.flatpak"
 
       - name: Extract changelog
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           if [ -f CHANGELOG.md ]; then
             sed -n "/^## v${VERSION}/,/^## v/{ /^## v${VERSION}/d; /^## v/d; p; }" CHANGELOG.md > changelog.txt
           fi
           # Fallback if CHANGELOG.md missing or section empty
           if [ ! -s changelog.txt ]; then
-            PREVIOUS_TAG=$(git tag --sort=-creatordate | grep -v "^${GITHUB_REF_NAME}$" | head -n1)
+            PREVIOUS_TAG=$(git tag --sort=-creatordate | grep -v "^${RELEASE_TAG}$" | head -n1)
             if [ -z "$PREVIOUS_TAG" ]; then
-              git log --pretty=format:"- %s" "${GITHUB_REF_NAME}" > changelog.txt
+              git log --pretty=format:"- %s" "${RELEASE_TAG}" > changelog.txt
             else
-              git log --pretty=format:"- %s" "${PREVIOUS_TAG}..${GITHUB_REF_NAME}" --no-merges > changelog.txt
+              git log --pretty=format:"- %s" "${PREVIOUS_TAG}..${RELEASE_TAG}" --no-merges > changelog.txt
             fi
           fi
 
       - name: Create Github Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Release ${{ github.ref_name }}
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Release ${{ steps.tag.outputs.tag }}
           body_path: changelog.txt
           files: Pots-*
 

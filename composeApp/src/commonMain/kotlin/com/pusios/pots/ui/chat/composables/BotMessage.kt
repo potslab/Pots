@@ -192,7 +192,7 @@ internal fun BotMessage(
                             setIsSpeaking(false)
                         } else {
                             componentScope.launch(getBackgroundDispatcher()) {
-                                textToSpeech.stop()  // one voice at a time
+                                textToSpeech.stop() // one voice at a time
                                 setIsSpeaking(true)
                                 try {
                                     textToSpeech.sayChunked(text = message.toSpeakableText())

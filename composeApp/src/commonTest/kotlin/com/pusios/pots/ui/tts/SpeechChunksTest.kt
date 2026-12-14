@@ -1,9 +1,9 @@
 package com.pusios.pots.ui.tts
 
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.test.runTest
 
 class SpeechChunksTest {
     @Test
@@ -41,9 +41,11 @@ class SpeechChunksTest {
         override val stopGeneration: Int get() = stops
         override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
             spoken += text
-            if (spoken.size == stopAfterChunk) stop()  // the owner pressed stop mid-answer
+            if (spoken.size == stopAfterChunk) stop() // the owner pressed stop mid-answer
         }
-        override fun stop() { stops += 1 }
+        override fun stop() {
+            stops += 1
+        }
         override fun close() = Unit
     }
 
