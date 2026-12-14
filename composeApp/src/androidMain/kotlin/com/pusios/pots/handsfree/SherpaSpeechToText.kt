@@ -161,6 +161,8 @@ class SherpaSpeechToText(
                     return
                 }
                 if (n == 0) continue
+                // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
+                post { listener.onPcmChunk(buffer.copyOf(n), n, sessionBytes) }
                 sessionBytes += n
                 // Поток: гипотеза обновляется каждые ~1 с речи, не ждёт паузы.
                 streaming.onPcm(buffer, n)

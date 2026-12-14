@@ -133,6 +133,8 @@ class VoskSpeechToText(
                     return
                 }
                 if (n == 0) continue
+                // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
+                session.postPcmChunk(buffer.copyOf(n), n, sessionBytes)
                 sessionBytes += n
 
                 val rawLevel = audioLevelOf(buffer, n)

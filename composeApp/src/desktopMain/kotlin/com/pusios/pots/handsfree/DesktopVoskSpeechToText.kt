@@ -103,6 +103,10 @@ class DesktopVoskSpeechToText(
                     return
                 }
                 if (n == 0) continue
+                // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
+                post(listener) {
+                    onPcmChunk(buffer.copyOf(n), n, sessionBytes)
+                }
                 sessionBytes += n
 
                 val rawLevel = audioLevelOf(buffer, n)

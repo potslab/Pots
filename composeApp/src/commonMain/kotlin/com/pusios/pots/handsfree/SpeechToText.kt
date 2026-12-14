@@ -77,6 +77,17 @@ interface SpeechToTextListener {
      * for the end of a session that never comes.
      */
     fun onSegment(text: String, startMs: Long, endMs: Long) = Unit
+
+    /**
+     * Один PCM-чанк того же захвата, что кормит распознавание (16 кГц mono
+     * PCM16LE) — production-путь в отдельный диктофон без второго микрофона.
+     *
+     * Вызывается из read-loop движка на каждый прочитанный буфер, до декода.
+     * Только двигатели с собственным захватом (Sherpa/Vosk Android, Desktop
+     * Vosk) это шлют; системный распознаватель PCM не отдаёт и метод не зовёт.
+     * [sessionByteOffset] — смещение чанка от старта сессии в байтах.
+     */
+    fun onPcmChunk(pcm: ByteArray, length: Int, sessionByteOffset: Long) = Unit
 }
 
 /**

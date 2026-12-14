@@ -22,12 +22,21 @@ import kotlinx.coroutines.launch
  * - `fun startManual()`
  * - `fun stopAndKeep(): String` — финализирует хвост, возвращает текст, оставляет его в transcript/state
  * - `fun sendNow(text: String? = null)` — отправить только по явному вызову пользователя
- * - `fun cancel()`
+ * - `fun cancel()` — захват остановлен, PCM и транскрипт выброшены
  * - `val state: StateFlow<ManualDictationState>`; `val isActive: Boolean`
+ * - `val pcmRecorder: PcmChunkRecorder` — тот же захват, что у распознавания
+ *   ([SpeechToTextListener.onPcmChunk]), второго микрофона нет
+ *
+ * Lifecycle PCM: старт — [startManual], чанки копятся только пока активна
+ * сессия; [stopAndKeep] закрывает захват движка и оставляет PCM пользователю;
+ * [cancel] останавливает движок и выбрасывает PCM; поздние чанки старой
+ * сессии отрезаются sessionId.
  */
 class ManualDictationController(
     private val scope: CoroutineScope,
     private val speechToText: SpeechToText?,
+    /** Куда падают PCM-чанки того же захвата; инъектируется в тестах. */
+    val pcmRecorder: PcmChunkRecorder = PcmChunkRecorder(),
 ) {
     private val _state = MutableStateFlow(ManualDictationState())
     val state: StateFlow<ManualDictationState> = _state.asStateFlow()
@@ -48,6 +57,7 @@ class ManualDictationController(
             return
         }
         val id = ++sessionId
+        pcmRecorder.begin()
         _state.value = ManualDictationState(phase = ManualPhase.Listening)
         runCatching { stt.cancel() }
         startWatchdog(id)
@@ -114,17 +124,24 @@ class ManualDictationController(
                     if (id != sessionId) return
                     activityCount++
                 }
+
+                override fun onPcmChunk(pcm: ByteArray, length: Int, sessionByteOffset: Long) {
+                    if (id != sessionId) return
+                    activityCount++
+                    pcmRecorder.offer(pcm.copyOf(length), sessionByteOffset)
+                }
             },
             RecognitionProfile.ManualDictation,
         )
     }
 
-    /** Останавливает захват, финализирует хвост, оставляет текст. Автоотправки нет. */
+    /** Останавливает захват, финализирует хвост, оставляет текст и PCM. Автоотправки нет. */
     fun stopAndKeep(): String {
         val text = _state.value.transcript
         sessionId++
         watchdog?.cancel()
         watchdog = null
+        pcmRecorder.finish()
         runCatching { speechToText?.stop() }
         _state.value = _state.value.copy(phase = ManualPhase.Idle, level = 0f, error = null)
         return text
@@ -142,6 +159,7 @@ class ManualDictationController(
         sessionId++
         watchdog?.cancel()
         watchdog = null
+        pcmRecorder.discard()
         runCatching { speechToText?.cancel() }
         _state.value = ManualDictationState()
     }
