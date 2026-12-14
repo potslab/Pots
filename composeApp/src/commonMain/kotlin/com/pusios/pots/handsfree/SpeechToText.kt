@@ -114,6 +114,20 @@ data class RecognitionProfile(
             maxSessionMs = 2 * 60 * 60 * 1_000L,
             emitSegments = true,
         )
+
+        /**
+         * Ручная диктовка без автостопа и автоотправки: никакой тишины-конца,
+         * никакой верхней границы фразы внутри движка — окна ротируются,
+         * сессия живёт до явного stop()/cancel() от ManualDictationController.
+         * maxSessionMs здесь только «забыл выключить»-страховка на уровне
+         * движка, а не конец фразы: при cap движок ротирует окно и продолжает.
+         */
+        val ManualDictation = RecognitionProfile(
+            endOfSpeechSilenceMs = 0,
+            initialSilenceMs = 0,
+            maxSessionMs = 2 * 60 * 60 * 1_000L,
+            emitSegments = false,
+        )
     }
 }
 

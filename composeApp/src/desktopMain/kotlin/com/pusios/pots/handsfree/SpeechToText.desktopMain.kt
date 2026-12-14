@@ -1,17 +1,22 @@
 package com.pusios.pots.handsfree
 
 import com.pusios.pots.data.SttEngine
+import java.io.File
 
 /**
- * No speech recognizer on this platform.
- *
- * The hands-free button is hidden when the factory returns null, so the rest of the app is
- * unaffected by the missing capability.
+ * Desktop (Linux/Windows/macOS) локальный STT: Vosk выбранный в настройках
+ * (`~/.pots/stt/<id>`, ленивая установка), захват — javax.sound.
+ * System/Neural на desktop не мапятся на сетевой распознаватель: Neural
+ * без локальной sherpa-mодели уходит в Vosk через [routeSttEngine]-логику
+ * фабрики ниже (честный локальный маршрут, без сети на распозновании).
  */
-actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? = null
+actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? =
+    DesktopVoskSpeechToText(voskModelId)
 
-/** No neural engine either: nothing can be installed, so nothing is. */
-actual fun sttRuntimeFacts(neuralModelId: String): SttRuntimeFacts = SttRuntimeFacts(
-    neuralModelInstalled = false,
-    availableMemoryMb = null,
-)
+actual fun sttRuntimeFacts(neuralModelId: String): SttRuntimeFacts {
+    val root = File(System.getProperty("user.home"), ".pots/stt")
+    return SttRuntimeFacts(
+        neuralModelInstalled = false,
+        availableMemoryMb = null,
+    )
+}
