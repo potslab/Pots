@@ -866,9 +866,18 @@ class FakeDataRepository : DataRepository {
     val askOnceAnswers = mutableListOf<String>()
     var askOnceSystem: String? = null
     var askOnceUser: String? = null
-    override suspend fun askOnce(system: String, user: String): String? {
+    var askOnceInstanceId: String? = null
+    var askOnceModelIdOverride: String? = null
+    override suspend fun askOnce(
+        system: String,
+        user: String,
+        instanceId: String?,
+        modelIdOverride: String?,
+    ): String? {
         askOnceSystem = system
         askOnceUser = user
+        askOnceInstanceId = instanceId
+        askOnceModelIdOverride = modelIdOverride
         return if (askOnceAnswers.isEmpty()) null else askOnceAnswers.removeAt(0)
     }
 

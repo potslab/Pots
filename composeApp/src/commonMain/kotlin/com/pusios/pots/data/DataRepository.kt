@@ -377,8 +377,17 @@ interface DataRepository {
      * appear in the chat the user is having. The same routing as the chat's own
      * send is used — the selected instance, the local engine when it is an
      * on-device one — because «анализ выбранным провайдером» means exactly that.
+     *
+     * [instanceId]/[modelIdOverride] let the caller pick a concrete
+     * provider/model instead of the chat's current selection (voice-note
+     * translation). Nulls keep the chat routing above.
      */
-    suspend fun askOnce(system: String, user: String): String?
+    suspend fun askOnce(
+        system: String,
+        user: String,
+        instanceId: String? = null,
+        modelIdOverride: String? = null,
+    ): String?
 
     /**
      * Appends a message to the current conversation and saves it, without a

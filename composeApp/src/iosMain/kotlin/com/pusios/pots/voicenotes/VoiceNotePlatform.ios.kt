@@ -1,0 +1,17 @@
+package com.pusios.pots.voicenotes
+
+/** На iOS файлового хранилища заметок пока нет: фабрика обязана существовать для компиляции. */
+actual fun createVoiceNoteFiles(): VoiceNoteFiles = throw UnsupportedOperationException(
+    "Voice notes are not available on iOS yet.",
+)
+
+actual fun createVoiceNotePlayer(): VoiceNotePlayer = UnsupportedVoiceNotePlayer
+
+private object UnsupportedVoiceNotePlayer : VoiceNotePlayer {
+    override val isSupported: Boolean = false
+    override fun load(bytes: ByteArray) = Unit
+    override fun play() = Unit
+    override fun pause() = Unit
+    override fun stop() = Unit
+    override fun release() = Unit
+}

@@ -2787,22 +2787,40 @@ class RemoteDataRepository(
         ).content
     }
 
-    override suspend fun askOnce(system: String, user: String): String? {
+    override suspend fun askOnce(
+        system: String,
+        user: String,
+        instanceId: String?,
+        modelIdOverride: String?,
+    ): String? {
         // The same routing the chat's own send uses — the ordered fallback list,
         // the local engine for an on-device instance — but with a history of one
         // message and a system prompt the caller wrote. Nothing of it is written
         // into `chatHistory`: a transcript is not a turn of the dialogue.
-        val target = getOrderedFallbackEntries().firstOrNull() ?: return null
+        // An explicit instanceId (voice-note translation) picks exactly that
+        // configured instance — including an on-device one, which the fallback
+        // list would drop when it is not the primary entry. An unknown id
+        // returns null instead of silently sending to another provider. With a
+        // null id the chat's current selection is used. modelIdOverride rides
+        // into the remote credentials.
+        val target = if (instanceId.isNullOrBlank()) {
+            getOrderedFallbackEntries().firstOrNull() ?: return null
+        } else {
+            val instance = getConfiguredServiceInstances().firstOrNull { it.instanceId == instanceId }
+                ?: return null
+            val requestedService = Service.fromId(instance.serviceId) ?: return null
+            FallbackEntry(instanceId = instance.instanceId, service = requestedService)
+        }
         val service = target.service
-        val instanceId = target.instanceId
+        val resolvedInstanceId = target.instanceId
         val messages = listOf(History(role = History.Role.USER, content = user))
         return try {
             val answer = if (service.isOnDevice) {
-                askWithLocalEngine(messages, system, instanceId, MutableStateFlow(messages)).content
+                askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
             } else {
                 plainChat(
                     service = service,
-                    credentials = instanceCredentials(instanceId, service),
+                    credentials = instanceCredentials(resolvedInstanceId, service, modelIdOverride),
                     messages = messages,
                     systemPrompt = system,
                     retry = false,
