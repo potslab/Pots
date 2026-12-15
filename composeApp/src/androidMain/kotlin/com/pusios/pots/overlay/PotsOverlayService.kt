@@ -328,13 +328,11 @@ class PotsOverlayService : Service() {
             winW,
             winH,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                // He must not appear in the screenshot he takes himself: the
-                // whole point of the screen mode is to look at somebody else's
-                // screen, not at Потсик standing on it.
-                WindowManager.LayoutParams.FLAG_SECURE,
+            // Not focusable and explicitly not touch-modal: taps outside the
+            // rect belong to the app underneath. He must not appear in the
+            // screenshot he takes himself — the screen mode looks at somebody
+            // else's screen, not at Потсик standing on it.
+            overlayWindowFlags(),
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -345,6 +343,10 @@ class PotsOverlayService : Service() {
         val owner = OverlayWindowOwner()
         val shell = OverlayPetShell(this)
         shell.windowParams = params
+        // A ComposeView in a system window draws an opaque window background by
+        // default; TRANSLUCENT asks the system for alpha, clearing the view's
+        // own background keeps the rect empty over somebody else's screen.
+        shell.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         // The clamp works on the bubble around him, not on the window: the
         // window is wider than he is, and what has to stay on the screen is
         // the line he says.
@@ -406,7 +408,9 @@ class PotsOverlayService : Service() {
             w.addView(shell, params)
         } catch (t: Throwable) {
             // No permission after all, or the window manager refused: stay
-            // quiet rather than crash the process the chat lives in.
+            // quiet rather than crash the process the chat lives in. The flag
+            // is set only after the add succeeds, so a refused window never
+            // leaves the in-app character standing down for nothing.
             owner.destroy()
             return
         }
@@ -491,6 +495,11 @@ class PotsOverlayService : Service() {
      */
     private fun openAssistCloud(screenText: String?): Boolean {
         if (pet == null) return false
+        // The pet is up but the wish is not (the toggle off, the permission
+        // revoked): opening a cloud over a window that is going down would
+        // leave the capsule over somebody else's screen with nobody owning
+        // it. False tells the caller to open the app instead.
+        if (!wanted()) return false
         if (cloud == null) toggleCloud()
         val overlay = cloud ?: return false
         overlay.onAssistInvocation(screenText)
@@ -684,6 +693,12 @@ class PotsOverlayService : Service() {
             } else if (!wanted && isRunning) {
                 runCatching { app.stopService(Intent(app, PotsOverlayService::class.java)) }
             }
+            // A running service whose wish just went away (the toggle off, the
+            // permission revoked in the system while the settings screen was
+            // away) is told directly, not only via stopService: stopService is
+            // asynchronous, and a window that outlives the toggle by a frame
+            // is a window the user just asked to remove.
+            if (!wanted) instance?.applyVisibility()
         }
     }
 }
@@ -750,6 +765,30 @@ private class OverlayPetShell(context: Context) : FrameLayout(context) {
     private var layoutPending = false
 
     /**
+     * True once the shell has been taken off the window manager.
+     *
+     * A drag writes the params on every event and applies them on the next
+     * frame; a hide landing between the write and the frame would let the
+     * queued transaction run against a view the window manager no longer
+     * knows — `updateViewLayout` on a removed view is a no-op at best and a
+     * crash in the window manager at worst. Set when the shell is taken down
+     * ([onDetachedFromWindow]), cleared on attach, checked by the queued frame
+     * before touching the window manager.
+     */
+    private var detached = false
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        detached = false
+    }
+
+    override fun onDetachedFromWindow() {
+        detached = true
+        layoutPending = false
+        super.onDetachedFromWindow()
+    }
+
+    /**
      * Applies the window's place and size at most once per frame.
      *
      * A finger reports dozens of moves between two frames, and every
@@ -761,10 +800,14 @@ private class OverlayPetShell(context: Context) : FrameLayout(context) {
      * frame is exactly what the screen can show.
      */
     private fun scheduleLayoutUpdate() {
-        if (layoutPending) return
+        if (layoutPending || detached) return
         layoutPending = true
         postOnAnimation {
             layoutPending = false
+            // The window went down between the write and this frame: the
+            // params are the service's to redraw or discard, not ours to
+            // apply to a view the window manager has forgotten.
+            if (detached) return@postOnAnimation
             val params = windowParams ?: return@postOnAnimation
             runCatching { windowManager.updateViewLayout(this, params) }
         }

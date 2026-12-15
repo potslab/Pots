@@ -100,6 +100,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -141,6 +142,20 @@ internal class PotsikCloudOverlay(
 ) {
 
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * The scope the «Пин» controller and its recorder guard run on.
+     *
+     * Deliberately NOT [scope]: a session the window finishes while closing
+     * lives exactly as long as its analysis, and cancelling this cloud's
+     * scope in [close] used to cancel that analysis with it — the recorder's
+     * tail-wait guard died, the controller's `analyse()` coroutine was
+     * cancelled before it posted, and the session never produced its card.
+     * The pin scope outlives the window; its jobs end when the analysis
+     * lands, and a session nobody finishes keeps nothing but a collector
+     * that exits with the process.
+     */
+    private val pinScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val settings: AppSettings? = GlobalContext.getOrNull()?.getOrNull()
     private val repository: DataRepository? = GlobalContext.getOrNull()?.getOrNull()
@@ -236,7 +251,7 @@ internal class PotsikCloudOverlay(
             store = store,
             speechToText = speechToText,
             model = PinModel { system, user -> repository?.askOnce(system, user) },
-            scope = scope,
+            scope = pinScope,
             now = { System.currentTimeMillis() },
             engine = settings?.getSttEngine()?.name.orEmpty(),
             postMessage = { block -> repository?.appendAssistantMessage(block) },
@@ -382,6 +397,9 @@ internal class PotsikCloudOverlay(
         // the window is 288×104 dp over somebody else's application, and a stray
         // touch next to it must not throw the phrase away. [×] is the way out.
         val view = CloudShell(context).apply { onOutsideTouch = { if (!isRecording) close() } }
+        // The capsule floats over somebody else's screen: its window's own
+        // background stays transparent, as with the character's window.
+        view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         val owner = CloudWindowOwner()
         view.attachContent(owner) { PotsikCloudRoot() }
         val windowParams = buildParams(params)
@@ -390,8 +408,10 @@ internal class PotsikCloudOverlay(
         } catch (_: Throwable) {
             // No window after all (the permission was revoked between the tap
             // and now). The character is told, or he would keep suppressing his
-            // own bubbles for a cloud that never appeared.
+            // own bubbles for a cloud that never appeared — and the cloud's
+            // scope goes with the window that never came up.
             owner.destroy()
+            scope.cancel()
             onClosed()
             return
         }
@@ -513,6 +533,15 @@ internal class PotsikCloudOverlay(
         view.animate().cancel()
         watcherJob?.cancel()
         watcherJob = null
+        // The conversation restore running in the background is over with the
+        // window: a question asked after the reopen starts its own. (The pin
+        // scope is deliberately not cancelled here — see its declaration.)
+        restoreJob?.cancel()
+        restoreJob = null
+        // Every other job of this window dies with it: the collectors, the
+        // asker, the voice loop's coroutines. Without this they outlived the
+        // closed window until the process ended.
+        scope.cancel()
         // Whatever was recognised and not sent is not thrown away with the
         // window: it goes into the field's draft, so «ничего не терять» holds on
         // every path that closes the cloud — the app coming back, the screen
@@ -572,12 +601,11 @@ internal class PotsikCloudOverlay(
             (size.widthDp * density).roundToInt(),
             (size.heightDp * density).roundToInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                // The cloud must not appear in its own screenshot: a capsule
-                // over the picture it took looks like a broken feature.
-                WindowManager.LayoutParams.FLAG_SECURE,
+            // Focusable toggles with the text field; NOT_TOUCH_MODAL is
+            // spelled out so dropping NOT_FOCUSABLE never turns the cloud
+            // modal — a tap beside the capsule must reach the app below and
+            // arrive here as ACTION_OUTSIDE (which closes it).
+            overlayWindowFlags(),
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -693,13 +721,9 @@ internal class PotsikCloudOverlay(
      * field cannot be typed into. Returns true when the flags changed.
      */
     private fun applyInputFocus(params: WindowManager.LayoutParams, focused: Boolean): Boolean {
-        val focusable = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+        val focusable = params.flags and WINDOW_FLAG_NOT_FOCUSABLE == 0
         if (focusable == focused) return false
-        params.flags = if (focused) {
-            params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-        } else {
-            params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        }
+        params.flags = withInputFocus(params.flags, focused)
         params.softInputMode = if (focused) {
             // ADJUST_RESIZE is what the platform can offer a window of our own;
             // the keyboard itself is drawn above an overlay, so the field is
