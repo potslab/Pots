@@ -64,9 +64,11 @@ is stored:
 A sentence the recognizer cut at its own boundary is glued back together when the
 pause was shorter than 1.5 s, the previous fragment does not end a sentence and
 the next one does not start with a capital — so the transcript reads as speech.
-This continuation glue runs **before** the short/brief/filler filters: a
-one-word streaming delta inside a sentence is part of that sentence, not a junk
-fragment on its own; a fragment that starts fresh still has to pass every filter.
+This continuation glue runs **before** the short/brief filters: a one-word
+streaming delta inside a sentence is part of that sentence, not a junk fragment
+on its own. The filler filter runs **before** the glue — a fragment made only of
+fillers («ну») is dropped as junk even right after a kept sentence — and a
+fragment that starts fresh still has to pass every filter.
 
 Dropped fragments are counted, not stored: the bubble's counter and the card's
 debug line are the proof that the filter ran.
