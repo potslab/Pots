@@ -18,7 +18,11 @@ package com.pusios.pots.handsfree
  *
  * Сегменты ([onSegment] при [emitSegments]) — только НОВЫЙ стабильный текст с
  * момента прошлого сегмента, со своим span: накопленный `merged` не отдаётся
- * повторно, иначе получатель (SegmentGate в «Пине») склеит дубли.
+ * повторно, иначе получатель (SegmentGate в «Пине») склеит дубли. Короткая
+ * дельта (меньше [segmentMinWords] слов или [segmentMinChars] символов) не
+ * отдаётся сразу: она копится до gate-совместимой, иначе SegmentGate выбросит
+ * её как TooShort и слова пропадут. Финальный хвост уходит всегда — если он
+ * короткий, SegmentGate склеит его с предыдущим предложением.
  *
  * Сессия одна на один start(); [onFinalTail] идемпотентен.
  */
@@ -31,6 +35,9 @@ class StreamingDictationSession(
     private val onPartial: (String) -> Unit = {},
     private val onSegment: (String, Long, Long) -> Unit = { _, _, _ -> },
     private val emitSegments: Boolean = false,
+    /** Gate-совместимость дельты — пороги SegmentGateRules по умолчанию. */
+    private val segmentMinWords: Int = 2,
+    private val segmentMinChars: Int = 8,
 ) {
     private var stable: String = ""
     private var heldWord: String = ""
@@ -95,14 +102,24 @@ class StreamingDictationSession(
         return stable
     }
 
-    /** Отдаёт [onSegment] только новый кусок стабильного текста со своим span. */
-    private fun emitSegmentDelta(currentStable: String) {
+    /**
+     * Отдаёт [onSegment] только новый кусок стабильного текста со своим span.
+     * Промежуточная дельта копится, пока не станет gate-совместимой; финальный
+     * хвост ([final]) уходит даже коротким — его склеит SegmentGate.
+     */
+    private fun emitSegmentDelta(currentStable: String, final: Boolean = false) {
         val delta = deltaFragment(emittedStable, currentStable)
         if (delta.isEmpty()) return
+        if (!final && !isGateCompatible(delta)) return
         val endMs = sessionBytes / bytesPerMs
         onSegment(delta, lastSegmentEndMs, endMs)
         lastSegmentEndMs = endMs
         emittedStable = currentStable
+    }
+
+    private fun isGateCompatible(delta: String): Boolean {
+        val words = delta.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return words.size >= segmentMinWords && delta.length >= segmentMinChars
     }
 
     /** Финализация хвоста: закрывает удержанное слово ровно один раз. Идемпотентно. */
@@ -119,7 +136,7 @@ class StreamingDictationSession(
         finalized = result
         stable = result
         heldWord = ""
-        if (emitSegments) emitSegmentDelta(result)
+        if (emitSegments) emitSegmentDelta(result, final = true)
         return result
     }
 

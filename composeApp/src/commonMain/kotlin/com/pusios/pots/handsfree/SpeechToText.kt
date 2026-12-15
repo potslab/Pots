@@ -104,7 +104,7 @@ data class RecognitionProfile(
     val endOfSpeechSilenceMs: Long = 3_000,
     /** Silence before the first word; 0 disables the rule. */
     val initialSilenceMs: Long = 8_000,
-    /** Upper bound on one session. */
+    /** Upper bound on one session; 0 disables the cap. Engines that read the profile finalise the session once the captured audio reaches it. */
     val maxSessionMs: Long = 120_000,
     /** Report every finished fragment through [SpeechToTextListener.onSegment]. */
     val emitSegments: Boolean = false,
@@ -128,10 +128,10 @@ data class RecognitionProfile(
 
         /**
          * Ручная диктовка без автостопа и автоотправки: никакой тишины-конца,
-         * никакой верхней границы фразы внутри движка — окна ротируются,
-         * сессия живёт до явного stop()/cancel() от ManualDictationController.
-         * maxSessionMs здесь только «забыл выключить»-страховка на уровне
-         * движка, а не конец фразы: при cap движок ротирует окно и продолжает.
+         * никакой верхней границы фразы внутри движка — сессия живёт до явного
+         * stop()/cancel() от ManualDictationController. maxSessionMs здесь
+         * только «забыл выключить»-страховка на уровне движка: по её
+         * достижении движок финализирует сессию и присылает результат.
          */
         val ManualDictation = RecognitionProfile(
             endOfSpeechSilenceMs = 0,
@@ -181,6 +181,17 @@ interface SpeechToText {
      */
     fun release() = Unit
 }
+
+/**
+ * True when the session captured past its profile's [RecognitionProfile.maxSessionMs].
+ * One predicate for every engine that reads the profile, so the «забыл выключить»
+ * cap means the same thing in Sherpa, Vosk Android and Desktop Vosk. `0` disables it.
+ */
+internal fun sessionCapReached(
+    profile: RecognitionProfile,
+    sessionBytes: Long,
+    bytesPerMs: Int,
+): Boolean = profile.maxSessionMs > 0 && sessionBytes >= profile.maxSessionMs * bytesPerMs
 
 /**
  * Microphone level (0..1) above which a frame counts as speech.

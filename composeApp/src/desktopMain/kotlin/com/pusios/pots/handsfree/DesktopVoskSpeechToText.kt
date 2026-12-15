@@ -29,8 +29,9 @@ import kotlin.math.sqrt
  * Recognizer.acceptWaveForm. Частичные («partial») результаты Vosk проходят
  * через stablePrefix-удержание последнего слова (StreamingDictation),
  * сегменты — при emitSegments, профиль исполняется (тишина диалога 3000 мс,
- * cap только ротирует). Не настроенная модель не запускается: нет файлов —
- * честная ошибка Failed/Unavailable на первом start после попытки установки.
+ * начальная тишина 8000 мс, maxSessionMs финализирует сессию). Не настроенная
+ * модель не запускается: нет файлов — честная ошибка Failed/Unavailable на
+ * первом start после попытки установки.
  */
 class DesktopVoskSpeechToText(
     private val modelId: String,
@@ -172,6 +173,10 @@ class DesktopVoskSpeechToText(
                 if (noSpeech) {
                     post(listener) { onFinalising() }
                     post(listener) { onError(SpeechToTextError.NoMatch) }
+                    return
+                }
+                if (sessionCapReached(profile, sessionBytes, BYTES_PER_MS)) {
+                    finalise(recognizer, accumulated, segmentStartBytes, sessionBytes, profile, listener)
                     return
                 }
                 if (endOfSpeech) {

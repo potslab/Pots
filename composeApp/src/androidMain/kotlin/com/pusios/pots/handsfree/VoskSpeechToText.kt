@@ -198,7 +198,7 @@ class VoskSpeechToText(
                     silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
                 val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
                     silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
-                val capped = sessionBytes >= profile.maxSessionMs * BYTES_PER_MS
+                val capped = sessionCapReached(profile, sessionBytes, BYTES_PER_MS)
                 if (endOfSpeech || noSpeech || capped) {
                     finalise(session, recognizer, accumulated, segmentStartBytes, sessionBytes)
                     return

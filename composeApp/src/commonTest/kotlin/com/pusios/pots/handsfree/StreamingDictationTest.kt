@@ -152,8 +152,12 @@ class StreamingDictationTest {
         s.onPcm(pcm(1_000))
         s.onPcm(pcm(1_000))
 
-        assertEquals(listOf("привет мир", "как", "дела"), segments.map { it.first }, "дельта-фрагменты, не накопленный текст")
-        assertEquals(listOf(0L to 1_000L, 1_000L to 2_000L, 2_000L to 3_000L), segments.map { it.second to it.third })
+        assertEquals(
+            listOf("привет мир", "как дела"),
+            segments.map { it.first },
+            "короткая однословная дельта «как» накоплена до gate-совместимой «как дела»",
+        )
+        assertEquals(listOf(0L to 1_000L, 1_000L to 3_000L), segments.map { it.second to it.third })
         val joined = segments.joinToString(" ") { it.first }
         assertEquals("привет мир как дела", joined, "склейка сегментов равна стабильному тексту без дублей")
         assertEquals(1, joined.split("привет").size - 1)
@@ -166,10 +170,11 @@ class StreamingDictationTest {
         val s = session(decoder, segments = segments, emitSegments = true)
         s.onWindowText("раз два три ")
         s.onWindowText("раз два три че")
-        // стабильно "раз два три" (сегмент "раз два" + "три"), "че" удержано.
+        // «раз два» (< 8 символов) накоплено до gate-совместимого «раз два три»,
+        // «че» удержано; финальный хвост «четыре пять» уходит отдельной дельтой.
         val final = s.onFinalTail("четыре пять")
         assertEquals("раз два три четыре пять", final)
-        assertEquals(listOf("раз два", "три", "четыре пять"), segments.map { it.first })
+        assertEquals(listOf("раз два три", "четыре пять"), segments.map { it.first })
         assertEquals(final, segments.joinToString(" ") { it.first })
         val countAfterFinal = segments.size
         s.onFinalTail("четыре пять")

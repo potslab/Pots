@@ -55,10 +55,12 @@ class SherpaSpeechToText(
         get() = true
 
     /**
-     * Профиль теперь исполняется: окно декода каждые ~1 с непрерывной речи
-     * (первая гипотеза за 1–2 с, а не после паузы), cap сессии только
-     * ротирует окно, а не обрывает сессию. ContinuousSession получает
-     * сегменты через StreamingDictationSession.emitSegments.
+     * Профиль исполняется целиком: окно декода каждые ~1 с непрерывной речи
+     * (первая гипотеза за 1–2 с, а не после паузы), тишина/initial silence
+     * закрывают диалог, а maxSessionMs — страховка «забыл выключить»:
+     * по её достижении движок финализирует сессию и присылает результат.
+     * ContinuousSession получает сегменты через
+     * StreamingDictationSession.emitSegments.
      */
     override fun start(
         listener: SpeechToTextListener,
@@ -204,11 +206,15 @@ class SherpaSpeechToText(
                     silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
                 val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
                     silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
-                // Окно ограничивает и ротирует сам StreamingDictationSession
-                // (windowMs/overlapMs). sessionBytes — абсолютное смещение от
-                // старта сессии для onPcmChunk/сегментов, сбрасывать его на
-                // maxSessionMs нельзя: иначе offsets следующих чанков
-                // возвращаются к нулю и диктофон теряет данные/дублирует их.
+                // sessionBytes — абсолютное смещение от старта сессии для
+                // onPcmChunk/сегментов; на maxSessionMs его не сбрасываем:
+                // cap завершает сессию, а offsets внутри неё остаются сквозными.
+                val capped = sessionCapReached(profile, sessionBytes, BYTES_PER_MS)
+                if (capped) {
+                    val result = streaming.onFinalPcm()
+                    finaliseStreaming(streaming, listener, alreadyFinal = result)
+                    return
+                }
                 if (endOfSpeech) {
                     // Тишина после слов закрывает сессию ровно один раз. Даже
                     // пустой финал завершает её: streaming уже finalized, и
@@ -290,9 +296,6 @@ class SherpaSpeechToText(
 
         /** Silence before the first word: «ничего не расслышал», then listen again. */
         const val INITIAL_SILENCE_MS = 8_000L
-
-        /** Upper bound on one session, so the microphone is not held forever. */
-        const val MAX_SESSION_MS = 120_000L
 
         /** Long enough for one buffer read plus cleanup to finish. */
         const val SESSION_JOIN_TIMEOUT_MS = 1500L
