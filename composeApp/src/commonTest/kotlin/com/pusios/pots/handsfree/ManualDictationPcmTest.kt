@@ -3,12 +3,15 @@ package com.pusios.pots.handsfree
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -28,12 +31,17 @@ class ManualDictationPcmTest {
         var stops = 0
         var cancels = 0
         var lastListener: SpeechToTextListener? = null
+
+        /** Если задано, stop() как реальный движок отдаёт финальный хвост. */
+        var stopResult: String? = null
+
         override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
             starts++
             lastListener = listener
         }
         override fun stop() {
             stops++
+            stopResult?.let { lastListener?.onResult(it) }
         }
         override fun cancel() {
             cancels++
@@ -66,6 +74,118 @@ class ManualDictationPcmTest {
         assertEquals(chunk1.toList(), pcm.take(chunk1.size))
         assertEquals(chunk2.toList(), pcm.drop(chunk1.size))
         assertTrue(recorder.isActive())
+    }
+
+    @Test
+    fun stopAndKeepReturnsEngineFinalTailFromStop() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        stt.stopResult = "привет мир"
+        val recorder = PcmChunkRecorder()
+        val c = controller(stt, recorder)
+        c.startManual()
+        runCurrent()
+        stt.lastListener?.onPcmChunk(ByteArray(256), 256, 0)
+        stt.lastListener?.onPartial("привет ми")
+
+        val text = c.stopAndKeep()
+        runCurrent()
+
+        assertEquals("привет мир", text, "stopAndKeep отдаёт финальный хвост движка, а не последний partial")
+        assertEquals("привет мир", c.state.value.transcript)
+        assertEquals(1, stt.stops)
+        assertEquals(ManualPhase.Idle, c.state.value.phase)
+        assertFalse(recorder.isActive())
+    }
+
+    @Test
+    fun lateAsyncFinalTailAfterStopAndKeepLandsInTranscript() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val recorder = PcmChunkRecorder()
+        val c = controller(stt, recorder)
+        c.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        val immediate = c.stopAndKeep()
+        assertEquals("привет ми", immediate)
+        // Асинхронный движок отдаёт финал уже после stopAndKeep — сессия та же.
+        stt.lastListener?.onResult("привет мир")
+        stt.lastListener?.onError(SpeechToTextError.Failed)
+
+        assertEquals("привет мир", c.state.value.transcript, "поздний финал обновляет transcript")
+        assertEquals(ManualPhase.Idle, c.state.value.phase, "ошибка закрытой сессии не возвращает Error")
+    }
+
+    @Test
+    fun latePartialAfterStopAndKeepDoesNotResurrectSession() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val c = controller(stt, PcmChunkRecorder())
+        c.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        c.stopAndKeep()
+        // Движок прислал запоздалый partial/calibrating старой сессии: фазой
+        // снова не становится активной, текст не откатывается.
+        stt.lastListener?.onPartial("другой текст")
+        stt.lastListener?.onCalibrating()
+
+        assertEquals(ManualPhase.Idle, c.state.value.phase)
+        assertEquals("привет ми", c.state.value.transcript)
+        assertFalse(c.isActive)
+    }
+
+    @Test
+    fun stopAndKeepAndAwaitWaitsForDelayedFinalResult() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val c = controller(stt, PcmChunkRecorder())
+        c.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        val awaiting = async { c.stopAndKeepAndAwait(timeoutMs = 1_000) }
+        runCurrent()
+        assertEquals(1, stt.stops, "stop() уже вызван, финал движка ещё в пути")
+        assertTrue(awaiting.isActive, "await держит возврат до onResult")
+
+        stt.lastListener?.onResult("привет мир")
+        runCurrent()
+
+        assertEquals("привет мир", awaiting.await(), "возвращается гарантированный финальный текст движка")
+        assertEquals("привет мир", c.state.value.transcript)
+        assertEquals(ManualPhase.Idle, c.state.value.phase)
+    }
+
+    @Test
+    fun stopAndKeepAndAwaitFallsBackToTranscriptOnTimeout() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val c = controller(stt, PcmChunkRecorder())
+        c.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        val awaiting = async { c.stopAndKeepAndAwait(timeoutMs = 500) }
+        runCurrent()
+        advanceTimeBy(501)
+        runCurrent()
+
+        assertEquals("привет ми", awaiting.await(), "движок не ответил — возвращаем накопленное")
+        assertEquals(ManualPhase.Idle, c.state.value.phase)
+    }
+
+    @Test
+    fun manualDictationHasNoAutoStopAfterTwentySecondsOfSilence() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val c = controller(stt, PcmChunkRecorder())
+        c.startManual()
+        runCurrent()
+
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertTrue(c.isActive, "ручной диктофон без автостопа: 20 с тишины — всё ещё Listening")
+        assertEquals(ManualPhase.Listening, c.state.value.phase)
+        assertNull(c.state.value.error)
     }
 
     @Test

@@ -3,17 +3,26 @@ package com.pusios.pots.handsfree
 /**
  * Потоковая диктовка поверх офлайн-декодера окон (Sherpa/GigaAM, Vosk).
  *
- * PCM пишется в ограниченное окно с перекрытием. Декодирование — каждые
- * [stepMs] мс непрерывной речи (по умолчанию 1000 мс): первая обновляемая
- * гипотеза уходит вызывающему уже за 1–2 с, а не после закрытия окна целиком.
+ * PCM пишется в ограниченное окно [windowMs] с перекрытием [overlapMs].
+ * Декодирование — каждые [stepMs] мс новой речи (по умолчанию 1000 мс):
+ * первая обновляемая гипотеза уходит вызывающему уже за 1–2 с, а не после
+ * закрытия окна целиком. Когда окно заполнено, его голова выбрасывается, но
+ * хвост длиной [overlapMs] остаётся началом следующего окна — его декодер
+ * видит повторно, и [mergeOverlappingText] снимает дубль. Память ограничена
+ * [windowBytes]: буфер никогда не растёт дольше окна.
+ *
  * Частичное слово на границе окна в гипотезу не попадает: публикуется только
  * стабильный префикс (см. [stablePrefix]), хвост удерживается до следующего
  * окна. Финализация хвоста закрывает удержанное слово ровно один раз, без
  * дублей перекрытия.
  *
+ * Сегменты ([onSegment] при [emitSegments]) — только НОВЫЙ стабильный текст с
+ * момента прошлого сегмента, со своим span: накопленный `merged` не отдаётся
+ * повторно, иначе получатель (SegmentGate в «Пине») склеит дубли.
+ *
  * Сессия одна на один start(); [onFinalTail] идемпотентен.
  */
-internal class StreamingDictationSession(
+class StreamingDictationSession(
     private val decodeWindow: (ByteArray) -> String,
     private val windowMs: Long = 12_000,
     private val overlapMs: Long = 2_000,
@@ -29,10 +38,12 @@ internal class StreamingDictationSession(
     private var pending = ByteArray(0)
     private var sessionBytes: Long = 0
     private var bytesSinceDecode: Long = 0
-    private var segmentStartBytes: Long = 0
+    private var lastSegmentEndMs: Long = 0
+    private var emittedStable: String = ""
 
     val windowBytes: Int get() = (windowMs * bytesPerMs).toInt()
     val stepBytes: Int get() = (stepMs * bytesPerMs).toInt()
+    val overlapBytes: Int get() = (overlapMs * bytesPerMs).toInt()
 
     fun stableText(): String = stable
     fun isFinalized(): Boolean = finalized != null
@@ -47,15 +58,27 @@ internal class StreamingDictationSession(
         pending = pending + chunk.copyOf(length)
         sessionBytes += length
         bytesSinceDecode += length
-        // Окно ограничено: держим не больше window+шаг, остальное уже декодировано.
-        val cap = windowBytes + stepBytes
-        if (pending.size > cap) {
-            pending = pending.copyOfRange(pending.size - cap, pending.size)
-        }
+        // Окно ограничено: при переполнении оставляем перекрытие, а не старый хвост.
+        rotateIfWindowFull()
         if (bytesSinceDecode < stepBytes) return stable
         bytesSinceDecode = 0
         val text = decodeWindow(pending)
         return onWindowText(text)
+    }
+
+    /**
+     * Окно переполнено: отбрасывает старую голову, оставляя хвост [overlapMs]
+     * уже декодированного окна плюс всё, что пришло после последнего декода.
+     * Следующее окно перекроет предыдущее ровно на [overlapMs], и слияние
+     * ([mergeOverlappingText]) снимет повтор.
+     */
+    private fun rotateIfWindowFull() {
+        if (pending.size <= windowBytes) return
+        val keep = minOf(pending.size, overlapBytes + bytesSinceDecode.toInt())
+        var drop = pending.size - keep
+        // Страховка от гигантского чанка: окно в памяти не больше windowBytes.
+        if (pending.size - drop > windowBytes) drop = pending.size - windowBytes
+        if (drop > 0) pending = pending.copyOfRange(drop, pending.size)
     }
 
     /** Декодированный текст промежуточного окна: публикует только стабильный префикс. */
@@ -68,13 +91,18 @@ internal class StreamingDictationSession(
         if (prefix.length > stable.length) stable = prefix
         heldWord = merged.removePrefix(stable).trim()
         if (stable.isNotEmpty()) onPartial(stable)
-        if (emitSegments) {
-            val endMs = sessionBytes / bytesPerMs
-            onSegment(merged, segmentStartBytes / bytesPerMs, endMs)
-            // Ротация окна: ничего не обрываем, просто сдвигаем начало сегмента.
-            segmentStartBytes = sessionBytes
-        }
+        if (emitSegments) emitSegmentDelta(stable)
         return stable
+    }
+
+    /** Отдаёт [onSegment] только новый кусок стабильного текста со своим span. */
+    private fun emitSegmentDelta(currentStable: String) {
+        val delta = deltaFragment(emittedStable, currentStable)
+        if (delta.isEmpty()) return
+        val endMs = sessionBytes / bytesPerMs
+        onSegment(delta, lastSegmentEndMs, endMs)
+        lastSegmentEndMs = endMs
+        emittedStable = currentStable
     }
 
     /** Финализация хвоста: закрывает удержанное слово ровно один раз. Идемпотентно. */
@@ -91,6 +119,7 @@ internal class StreamingDictationSession(
         finalized = result
         stable = result
         heldWord = ""
+        if (emitSegments) emitSegmentDelta(result)
         return result
     }
 
@@ -100,6 +129,25 @@ internal class StreamingDictationSession(
         val text = if (pending.isEmpty()) "" else decodeWindow(pending)
         return onFinalTail(text)
     }
+}
+
+/**
+ * Новый кусок [current], ещё не отданный в [emitted]: снимает общий префикс
+ * (словами), чтобы сегмент не повторял уже отправленное.
+ */
+internal fun deltaFragment(emitted: String, current: String): String {
+    val e = emitted.trim()
+    val c = current.trim()
+    if (c.isEmpty() || c == e) return ""
+    if (e.isEmpty()) return c
+    if (c.startsWith(e)) return c.removePrefix(e).trim()
+    val eWords = e.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val cWords = c.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (eWords.isEmpty() || cWords.isEmpty()) return c
+    var common = 0
+    while (common < eWords.size && common < cWords.size && eWords[common] == cWords[common]) common++
+    if (common == 0) return c
+    return cWords.drop(common).joinToString(" ")
 }
 
 /**

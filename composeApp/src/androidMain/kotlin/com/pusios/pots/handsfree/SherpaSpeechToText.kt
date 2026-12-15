@@ -162,7 +162,11 @@ class SherpaSpeechToText(
                 }
                 if (n == 0) continue
                 // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
-                post { listener.onPcmChunk(buffer.copyOf(n), n, sessionBytes) }
+                // Копия и абсолютный offset снимаются здесь, до Handler.post:
+                // buffer переиспользуется, sessionBytes растёт на следующем кадре.
+                enqueuePcmChunk(buffer, n, sessionBytes) { pcm, length, offset ->
+                    post { listener.onPcmChunk(pcm, length, offset) }
+                }
                 sessionBytes += n
                 // Поток: гипотеза обновляется каждые ~1 с речи, не ждёт паузы.
                 streaming.onPcm(buffer, n)
@@ -200,31 +204,23 @@ class SherpaSpeechToText(
                     silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
                 val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
                     silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
-                // Cap только ротирует окно: сессия не обрывается (archi).
-                val capped = profile.maxSessionMs > 0 && sessionBytes >= profile.maxSessionMs * BYTES_PER_MS
+                // Окно ограничивает и ротирует сам StreamingDictationSession
+                // (windowMs/overlapMs). sessionBytes — абсолютное смещение от
+                // старта сессии для onPcmChunk/сегментов, сбрасывать его на
+                // maxSessionMs нельзя: иначе offsets следующих чанков
+                // возвращаются к нулю и диктофон теряет данные/дублирует их.
                 if (endOfSpeech) {
-                    // Тишина после слов: финализируем хвост потоковой сессии.
-                    accumulated = streaming.onFinalPcm()
-                    if (accumulated.isNotEmpty()) {
-                        val partial = accumulated
-                        post { listener.onPartial(partial) }
-                    }
-                    silentBytes = 0
-                    speechStarted = false
-                }
-                if (capped) {
-                    // Ротация окна: декодируем накопленное и продолжаем ту же сессию.
-                    streaming.onPcm(ByteArray(0))
-                    sessionBytes = 0
+                    // Тишина после слов закрывает сессию ровно один раз. Даже
+                    // пустой финал завершает её: streaming уже finalized, и
+                    // продолжать цикл значит слушать движок, который больше не
+                    // отдаёт onPcm — следующее слово потерялось бы.
+                    val result = streaming.onFinalPcm()
+                    finaliseStreaming(streaming, listener, alreadyFinal = result)
+                    return
                 }
                 if (noSpeech) {
                     post { listener.onFinalising() }
                     post { listener.onError(SpeechToTextError.NoMatch) }
-                    return
-                }
-                if (endOfSpeech && profile.endOfSpeechSilenceMs > 0 && accumulated.isNotEmpty()) {
-                    // Dialogue: один финал за сессию — HandsFree отправит один раз.
-                    finaliseStreaming(streaming, listener)
                     return
                 }
             }

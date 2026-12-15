@@ -975,7 +975,11 @@ private fun ChatModeScreen(
         }
     }
     LaunchedEffect(handsFreeTranscript) {
-        if (handsFreeRecording == null || handsFreeTranscript.isEmpty()) return@LaunchedEffect
+        // The transcript can also gain its final tail after finishListening()
+        // (async engine stop) when the plate is already gone: the field must
+        // still receive it. Empty transcripts are the session reset and are
+        // skipped.
+        if (handsFreeTranscript.isEmpty()) return@LaunchedEffect
         val current = questionInputText
         val update = applyDictation(current.text, dictationTail, handsFreeTranscript)
         dictationTail = update.tail
@@ -1650,9 +1654,6 @@ private fun ChatModeScreen(
                     supportedFileExtensions = uiState.supportedFileExtensions,
                     textState = questionInputText,
                     onTextStateChange = onQuestionInputTextChange,
-                    // A tap on the field takes over the phrase the loop is about
-                    // to send: it stays in the field as a draft to edit.
-                    onFieldTap = { handsFree.cancelPendingSubmit() },
                     isLoading = uiState.isLoading,
                     cancel = uiState.actions.cancel,
                     availableServices = uiState.availableServices,

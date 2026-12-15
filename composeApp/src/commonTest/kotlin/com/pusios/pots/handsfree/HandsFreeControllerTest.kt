@@ -51,14 +51,21 @@ class HandsFreeControllerTest {
         override val isAvailable: Boolean = true
         var cancelCalls = 0
         var startCalls = 0
+        var stopCalls = 0
         var lastListener: SpeechToTextListener? = null
+
+        /** Если задано, stop() как реальный движок синхронно отдаёт финальный хвост. */
+        var stopResult: String? = null
 
         override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
             startCalls++
             lastListener = listener
         }
 
-        override fun stop() = Unit
+        override fun stop() {
+            stopCalls++
+            stopResult?.let { lastListener?.onResult(it) }
+        }
 
         override fun cancel() {
             cancelCalls++
@@ -72,7 +79,11 @@ class HandsFreeControllerTest {
         /** Every chunk handed to the synthesizer, in order: «что сказано». */
         val said = mutableListOf<String>()
 
+        /** Если задано, say() падает как сломанный TTS. */
+        var failure: Throwable? = null
+
         override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
+            failure?.let { throw it }
             said += text
         }
 
@@ -645,6 +656,124 @@ class HandsFreeControllerTest {
     }
 
     @Test
+    fun manualFinishListeningFinalisesEngineTailWithoutSending() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        stt.stopResult = "привет мир"
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(1, stt.stopCalls, "ручное завершение — stop(), а не cancel(): движок финализирует хвост")
+        assertEquals("привет мир", controller.transcript.value, "финальный хвост дошёл до transcript")
+        assertTrue(submitted.isEmpty(), "финал ручной сессии не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun manualFinishedSessionAcceptsLateFinalTailWithoutSending() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+        // Асинхронный движок отдаёт финал после finishListening — сессия та же.
+        stt.lastListener?.onResult("привет мир")
+        // Запоздалый partial той же закрытой сессии не должен перетереть финал.
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "поздний финал завершённой ручной сессии не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun finishListeningFinalisesEngineTailWithoutSendingInDialogueMode() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        stt.stopResult = "привет мир"
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(1, stt.stopCalls, "finishListening — stop(), не cancel(): хвост последнего слова не теряется")
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "финал, закрытый кнопкой «остановить», не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun dialogueFinishAcceptsDelayedEngineFinalWithoutSubmitting() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        controller.finishListening()
+        runCurrent()
+        // Android Handler.post отдаёт onResult позже, когда статус уже Idle.
+        stt.lastListener?.onResult("привет мир")
+        runCurrent()
+
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "поздний финал закрытой сессии не уходит в чат")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun manualRestartKeepsManualModeAndNeverAutoSends() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("лишнее")
+
+        controller.restartListening()
+        runCurrent()
+
+        assertTrue(controller.isManualMode, "повтор прослушивания в ручном режиме остаётся ручным")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        stt.lastListener?.onResult("новое")
+        runCurrent()
+        assertTrue(submitted.isEmpty())
+        assertEquals("новое", controller.transcript.value)
+    }
+
+    @Test
+    fun manualModeSurvivesTwentySecondsOfSilenceWithoutTimeout() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.startManual()
+        runCurrent()
+
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "ручной режим без автостопа: 20 с тишины не Error")
+        assertNull(controller.error.value)
+        assertEquals(RecordingPhase.Listening, controller.recording.value?.phase)
+    }
+
+    @Test
     fun manualModeSendsOnlyViaExplicitSendNow() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
@@ -763,6 +892,23 @@ class HandsFreeControllerTest {
         controller.onAssistantReply("m1", "Привет!")
         runCurrent()
         assertEquals(listOf("Привет!"), tts.said, "one answer — one reading")
+    }
+
+    @Test
+    fun aSpeechFailureStillReopensTheMicrophone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts().apply { failure = IllegalStateException("tts broken") }
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("привет")
+        runCurrent()
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "сбой TTS не ломает петлю прослушивания")
+        assertEquals(2, stt.startCalls, "после сбоя TTS микрофон снова открывается")
     }
 
     @Test

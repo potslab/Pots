@@ -1,12 +1,11 @@
 package com.pusios.pots.handsfree
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Ручной (диктовочный) режим: микрофон открыт, гипотеза обновляется потоково,
@@ -31,9 +30,14 @@ import kotlinx.coroutines.launch
  * сессия; [stopAndKeep] закрывает захват движка и оставляет PCM пользователю;
  * [cancel] останавливает движок и выбрасывает PCM; поздние чанки старой
  * сессии отрезаются sessionId.
+ *
+ * Таймера «тишина = конец» здесь нет вообще: ручной режим не автостопит ни по
+ * громкости, ни по активности, ни по времени — остановка только явная
+ * ([stopAndKeep]/[sendNow]/[cancel]). [scope] оставлен в сигнатуре для
+ * совместимости, корутин контроллер не запускает.
  */
 class ManualDictationController(
-    private val scope: CoroutineScope,
+    @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
     private val speechToText: SpeechToText?,
     /** Куда падают PCM-чанки того же захвата; инъектируется в тестах. */
     val pcmRecorder: PcmChunkRecorder = PcmChunkRecorder(),
@@ -42,8 +46,7 @@ class ManualDictationController(
     val state: StateFlow<ManualDictationState> = _state.asStateFlow()
 
     private var sessionId = 0
-    private var watchdog: Job? = null
-    private var activityCount = 0L
+    private var finalWaiter: CompletableDeferred<String>? = null
 
     val isActive: Boolean get() = _state.value.phase != ManualPhase.Idle
 
@@ -57,15 +60,16 @@ class ManualDictationController(
             return
         }
         val id = ++sessionId
+        finalWaiter = null
         pcmRecorder.begin()
         _state.value = ManualDictationState(phase = ManualPhase.Listening)
         runCatching { stt.cancel() }
-        startWatchdog(id)
         stt.start(
             object : SpeechToTextListener {
                 override fun onPartial(text: String) {
                     if (id != sessionId) return
-                    activityCount++
+                    // Хвост уже закрытой сессии не должен воскрешать состояние.
+                    if (_state.value.phase == ManualPhase.Idle) return
                     _state.value = _state.value.copy(
                         phase = ManualPhase.SpeechDetected,
                         transcript = text,
@@ -76,13 +80,28 @@ class ManualDictationController(
                 override fun onResult(text: String) {
                     if (id != sessionId) return
                     // Финал движка в ручном режиме — не автоотправка: текст остаётся
-                    // в состоянии/поле до явного sendNow().
-                    _state.value = _state.value.copy(transcript = text.trim())
+                    // в состоянии/поле до явного sendNow(). Он же завершает
+                    // stopAndKeepAndAwait(), если тот ждёт этот async-хвост.
+                    val finalText = text.trim()
+                    _state.value = _state.value.copy(transcript = finalText)
+                    finalWaiter?.let { waiter ->
+                        if (!waiter.isCompleted) waiter.complete(finalText)
+                    }
+                    finalWaiter = null
                 }
 
                 override fun onError(error: SpeechToTextError) {
                     if (id != sessionId) return
-                    watchdog?.cancel()
+                    // После явного stopAndKeep()/cancel() ошибка закрытой сессии
+                    // не должна возвращать состояние в Error; ожидающий финала
+                    // получает то, что уже успело распознаться.
+                    if (_state.value.phase == ManualPhase.Idle) {
+                        finalWaiter?.let { waiter ->
+                            if (!waiter.isCompleted) waiter.complete(_state.value.transcript.trim())
+                        }
+                        finalWaiter = null
+                        return
+                    }
                     _state.value = if (error == SpeechToTextError.NoMatch) {
                         _state.value.copy(phase = ManualPhase.Listening, level = 0f)
                     } else {
@@ -93,7 +112,6 @@ class ManualDictationController(
                 override fun onLevel(level: Float) {
                     if (id != sessionId) return
                     val clamped = level.coerceIn(0f, 1f)
-                    if (clamped >= SPEECH_LEVEL_THRESHOLD) activityCount++
                     val current = _state.value
                     if (current.phase == ManualPhase.Listening || current.phase == ManualPhase.SpeechDetected) {
                         _state.value = current.copy(level = clamped)
@@ -102,7 +120,6 @@ class ManualDictationController(
 
                 override fun onSpeechStart() {
                     if (id != sessionId) return
-                    activityCount++
                     if (_state.value.phase == ManualPhase.Listening) {
                         _state.value = _state.value.copy(phase = ManualPhase.SpeechDetected)
                     }
@@ -112,22 +129,22 @@ class ManualDictationController(
 
                 override fun onCalibrating() {
                     if (id != sessionId) return
+                    if (_state.value.phase == ManualPhase.Idle) return
                     _state.value = _state.value.copy(phase = ManualPhase.Calibrating)
                 }
 
                 override fun onNoiseFloor(level: Float) {
                     if (id != sessionId) return
+                    if (_state.value.phase == ManualPhase.Idle) return
                     _state.value = _state.value.copy(noiseFloor = level.coerceIn(0f, 1f))
                 }
 
                 override fun onFinalising() {
                     if (id != sessionId) return
-                    activityCount++
                 }
 
                 override fun onPcmChunk(pcm: ByteArray, length: Int, sessionByteOffset: Long) {
                     if (id != sessionId) return
-                    activityCount++
                     pcmRecorder.offer(pcm.copyOf(length), sessionByteOffset)
                 }
             },
@@ -135,16 +152,38 @@ class ManualDictationController(
         )
     }
 
-    /** Останавливает захват, финализирует хвост, оставляет текст и PCM. Автоотправки нет. */
+    /**
+     * Останавливает захват, финализирует хвост, оставляет текст и PCM. Автоотправки нет.
+     *
+     * Движок останавливается через [SpeechToText.stop] (не cancel): он успевает
+     * отдать финальный результат, и слушатель этой же сессии (sessionId не
+     * сдвигается) кладёт его в transcript. Возвращаемое значение — текст на
+     * момент stop(): синхронный движок отдаёт в нём финал сразу, асинхронный
+     * (Android Handler.post / потоковый Vosk) обновит `state.transcript` позже.
+     * Если вызывающему нужен гарантированный финальный текст движка — используй
+     * suspend [stopAndKeepAndAwait], который дождётся onResult (или вернёт
+     * накопленное по таймауту).
+     */
     fun stopAndKeep(): String {
-        val text = _state.value.transcript
-        sessionId++
-        watchdog?.cancel()
-        watchdog = null
         pcmRecorder.finish()
         runCatching { speechToText?.stop() }
+        val text = _state.value.transcript.trim()
         _state.value = _state.value.copy(phase = ManualPhase.Idle, level = 0f, error = null)
         return text
+    }
+
+    /**
+     * [stopAndKeep] + ожидание асинхронного финала движка до [timeoutMs].
+     * Возвращает final onResult, либо накопленный transcript по таймауту/ошибке.
+     * Поздний финал после таймаута всё равно попадёт в [state] этой сессии.
+     */
+    suspend fun stopAndKeepAndAwait(timeoutMs: Long = STOP_FINAL_TIMEOUT_MS): String {
+        val waiter = CompletableDeferred<String>()
+        finalWaiter = waiter
+        stopAndKeep()
+        val awaited = withTimeoutOrNull(timeoutMs) { waiter.await() }
+        if (finalWaiter === waiter) finalWaiter = null
+        return awaited ?: _state.value.transcript.trim()
     }
 
     /** Явная отправка пользователем. [text] null — отправить накопленный транскрипт. */
@@ -157,42 +196,15 @@ class ManualDictationController(
 
     fun cancel() {
         sessionId++
-        watchdog?.cancel()
-        watchdog = null
+        finalWaiter?.cancel()
+        finalWaiter = null
         pcmRecorder.discard()
         runCatching { speechToText?.cancel() }
         _state.value = ManualDictationState()
     }
 
-    private fun startWatchdog(id: Int) {
-        watchdog?.cancel()
-        watchdog = scope.launch {
-            var seen = activityCount
-            var quietMs = 0L
-            while (true) {
-                delay(WATCHDOG_TICK_MS)
-                if (id != sessionId) return@launch
-                if (activityCount != seen) {
-                    seen = activityCount
-                    quietMs = 0
-                } else {
-                    quietMs += WATCHDOG_TICK_MS
-                }
-                if (quietMs < WATCHDOG_TIMEOUT_MS) continue
-                runCatching { speechToText?.cancel() }
-                _state.value = _state.value.copy(
-                    phase = ManualPhase.Error,
-                    error = SpeechToTextError.Timeout,
-                    level = 0f,
-                )
-                return@launch
-            }
-        }
-    }
-
     private companion object {
-        const val WATCHDOG_TICK_MS = 1_000L
-        const val WATCHDOG_TIMEOUT_MS = 15_000L
+        const val STOP_FINAL_TIMEOUT_MS = 3_000L
     }
 }
 

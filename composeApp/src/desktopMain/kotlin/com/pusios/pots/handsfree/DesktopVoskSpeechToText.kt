@@ -3,12 +3,14 @@ package com.pusios.pots.handsfree
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
@@ -41,6 +43,14 @@ class DesktopVoskSpeechToText(
     @Volatile private var cancelRequested = false
 
     @Volatile private var worker: Thread? = null
+
+    /**
+     * Колбэки слушателю идут строго в порядке capture через один поток:
+     * scope с Dispatchers.IO мог переставить onPartial/onResult местами.
+     */
+    private val callbackDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "desktop-vosk-callbacks").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 
     override val isAvailable: Boolean get() = true
 
@@ -104,14 +114,17 @@ class DesktopVoskSpeechToText(
                 }
                 if (n == 0) continue
                 // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
-                post(listener) {
-                    onPcmChunk(buffer.copyOf(n), n, sessionBytes)
+                // Копия и offset снимаются синхронно здесь: buffer
+                // переиспользуется, а scope.launch исполняется позже.
+                enqueuePcmChunk(buffer, n, sessionBytes) { pcm, length, offset ->
+                    post(listener) { onPcmChunk(pcm, length, offset) }
                 }
                 sessionBytes += n
 
                 val rawLevel = audioLevelOf(buffer, n)
                 val speaking = gate.observe(rawLevel)
-                post(listener) { onLevel(gate.displayLevel(rawLevel)) }
+                val display = gate.displayLevel(rawLevel)
+                post(listener) { onLevel(display) }
                 if (!gate.isCalibrating && !floorReported) {
                     floorReported = true
                     val floor = gate.noiseFloor
@@ -133,9 +146,9 @@ class DesktopVoskSpeechToText(
                 if (recognizer.acceptWaveForm(buffer, n)) {
                     val segment = textOf(recognizer.result)
                     if (profile.emitSegments && segment.isNotEmpty()) {
-                        post(listener) {
-                            onSegment(segment, segmentStartBytes / BYTES_PER_MS, sessionBytes / BYTES_PER_MS)
-                        }
+                        val startMs = segmentStartBytes / BYTES_PER_MS
+                        val endMs = sessionBytes / BYTES_PER_MS
+                        post(listener) { onSegment(segment, startMs, endMs) }
                     }
                     segmentStartBytes = sessionBytes
                     if (segment.isNotEmpty()) {
@@ -207,7 +220,7 @@ class DesktopVoskSpeechToText(
 
     private fun post(listener: SpeechToTextListener, block: SpeechToTextListener.() -> Unit) {
         if (cancelRequested) return
-        scope.launch { if (!cancelRequested) listener.block() }
+        scope.launch(callbackDispatcher) { if (!cancelRequested) listener.block() }
     }
 
     private companion object {

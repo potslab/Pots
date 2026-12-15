@@ -1,6 +1,23 @@
 package com.pusios.pots.handsfree
 
 /**
+ * Снимает копию PCM-чанка и его абсолютное смещение ДО асинхронной доставки.
+ *
+ * Read-loop движков переиспользует один `buffer` и инкрементит `sessionBytes`
+ * на следующей итерации; если копировать/читать offset внутри отложенного
+ * callback (coroutine/Handler.post), слушатель получит байты и смещение от
+ * другого кадра (или уже обрезанный буфер). Вызывать синхронно из read-loop.
+ */
+internal fun enqueuePcmChunk(
+    buffer: ByteArray,
+    length: Int,
+    sessionByteOffset: Long,
+    post: (pcm: ByteArray, length: Int, sessionByteOffset: Long) -> Unit,
+) {
+    post(buffer.copyOf(length), length, sessionByteOffset)
+}
+
+/**
  * PCM-путь отдельного диктофона: те же чанки, что кормит распознавание
  * ([SpeechToTextListener.onPcmChunk] из read-loop движка), без второго
  * захвата микрофона.
