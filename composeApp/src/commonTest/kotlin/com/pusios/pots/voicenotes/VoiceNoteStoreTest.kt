@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 /** In-memory хранилище файлов: путь -> байты. */
 private class FakeFiles : VoiceNoteFiles {
     val files = linkedMapOf<String, ByteArray>()
+    var failDeletes = false
 
     override fun atomicWrite(path: String, bytes: ByteArray) {
         files[path] = bytes.copyOf()
@@ -26,13 +27,44 @@ private class FakeFiles : VoiceNoteFiles {
         files[path] = (files[path]?.copyOf() ?: ByteArray(0)) + bytes
     }
 
+    override fun writeAt(path: String, offset: Int, bytes: ByteArray) {
+        val current = files[path]?.copyOf() ?: ByteArray(0)
+        val needed = offset + bytes.size
+        val grown = if (current.size >= needed) current else current.copyOf(needed)
+        bytes.copyInto(grown, destinationOffset = offset)
+        files[path] = grown
+    }
+
     override fun read(path: String): ByteArray? = files[path]?.copyOf()
 
     override fun exists(path: String): Boolean = path in files
 
-    override fun delete(path: String): Boolean = files.remove(path) != null
+    override fun delete(path: String): Boolean = if (failDeletes) false else files.remove(path) != null
 
     override fun list(dir: String): List<String> = files.keys.filter { it.startsWith("$dir/") && '/' !in it.removePrefix("$dir/") }.sorted()
+}
+
+/** Vault-приёмник в памяти с управляемым сбоем записи. */
+private class MemoryVault : VoiceNoteSink {
+    val markdown = linkedMapOf<String, String>()
+    val audio = linkedMapOf<String, ByteArray>()
+    val deleted = mutableListOf<String>()
+    var failOnMarkdown = false
+    var failOnAudio = false
+
+    override suspend fun putMarkdown(path: String, content: String) {
+        if (failOnMarkdown) error("vault markdown failed")
+        markdown[path] = content
+    }
+
+    override suspend fun putAudio(fileName: String, bytes: ByteArray) {
+        if (failOnAudio) error("vault audio failed")
+        audio[fileName] = bytes.copyOf()
+    }
+
+    override suspend fun delete(path: String) {
+        deleted += path
+    }
 }
 
 /** Модель-переводчик, записывающая вызовы; по умолчанию возвращает null (ошибка). */
@@ -123,6 +155,28 @@ class VoiceNoteStoreTest {
         assertEquals(0, finished.sampleCount)
     }
 
+    @Test
+    fun partialRecordingIsReadableWavBeforeFinish() = runTest {
+        // Процесс убили до finish: заголовок уже должен описывать записанные сэмплы.
+        val files = FakeFiles()
+        val recorder = VoiceNoteRecorder(files)
+        val session = recorder.begin(name = "partial")
+
+        recorder.writePcm(session, shortArrayOf(10, 20, 30))
+
+        val bytes = files.read("voice-notes/partial.wav")!!
+        assertEquals(44 + 6, bytes.size)
+        assertEquals(42, riffInt(bytes, 4))
+        assertEquals(6, riffInt(bytes, 40))
+        assertEquals(10, riffShort(bytes, 44))
+        assertEquals(30, riffShort(bytes, 48))
+
+        recorder.writePcm(session, shortArrayOf(40, 50))
+        val after = files.read("voice-notes/partial.wav")!!
+        assertEquals(10, riffInt(after, 40))
+        assertEquals(50, riffShort(after, 52))
+    }
+
     // --- Создание заметки ---------------------------------------------------
 
     @Test
@@ -143,6 +197,172 @@ class VoiceNoteStoreTest {
     fun createWithoutTextOrAudioFailsValidation() = runTest {
         val s = store()
         assertFailsWith<IllegalArgumentException> { s.create(VoiceNoteDraft(text = "   ")) }
+    }
+
+    @Test
+    fun createAutoSavesPairToConfiguredVault() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2, 3))
+        val vault = MemoryVault()
+        val s = store(files, vault = vault)
+
+        val note = s.create(VoiceNoteDraft(text = "привет", audioFileName = "a.wav"))
+
+        assertFalse(note.isDraft)
+        val vaultMdPath = "Voice Notes/${note.fileName}.md"
+        assertEquals(vaultMdPath, note.vaultPath)
+        val vaultMd = vault.markdown[vaultMdPath] ?: error("markdown не записан в vault")
+        assertTrue("![[a.wav]]" in vaultMd, vaultMd)
+        assertTrue("привет" in vaultMd, vaultMd)
+        assertTrue(vaultMd.contains("draft: false"), vaultMd)
+        assertEquals(listOf<Byte>(1, 2, 3), vault.audio["a.wav"]!!.toList())
+        assertTrue("draft: false" in files.read(note.markdownPath)!!.decodeToString())
+    }
+
+    @Test
+    fun updatedAndTranslatedSyncedNoteAutoRefreshVaultCopy() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        val vault = MemoryVault()
+        val s = store(files, RecordingModel(answer = "nuevo"), vault = vault)
+        val note = s.create(VoiceNoteDraft(text = "старый", audioFileName = "a.wav"))
+        val vaultPath = note.vaultPath!!
+
+        s.updateText(note.id, "новый")
+        val afterEdit = vault.markdown[vaultPath]!!
+        assertTrue("новый" in afterEdit, afterEdit)
+        assertFalse("старый" in afterEdit, afterEdit)
+
+        val translated = s.translate(note.id, VoiceNoteTranslation(language = "испанский"))
+        assertEquals("nuevo", translated.translatedText)
+        val afterTranslate = vault.markdown[vaultPath]!!
+        assertTrue("nuevo" in afterTranslate, afterTranslate)
+        assertTrue("новый" in afterTranslate, afterTranslate)
+        assertFalse(translated.isDraft)
+    }
+
+    @Test
+    fun createVaultFailureKeepsLocalDraftAndPropagatesError() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        val vault = MemoryVault().apply { failOnMarkdown = true }
+        val s = store(files, uuid = { "note-1" }, vault = vault)
+
+        assertFailsWith<IllegalStateException> { s.create(VoiceNoteDraft(text = "привет", audioFileName = "a.wav")) }
+
+        val local = s.get("note-1") ?: error("черновик потерян при сбое vault")
+        assertTrue(local.isDraft)
+        assertNull(local.vaultPath)
+        assertEquals("привет", local.text)
+        val localMd = files.read(local.markdownPath)!!.decodeToString()
+        assertTrue("привет" in localMd, localMd)
+        assertTrue("draft: true" in localMd, localMd)
+        assertTrue(vault.markdown.isEmpty())
+
+        // Ручной повтор после устранения сбоя дописывает пару в vault.
+        vault.failOnMarkdown = false
+        val synced = s.syncToVault("note-1")
+        assertFalse(synced.isDraft)
+        val vaultMd = vault.markdown["Voice Notes/${synced.fileName}.md"]!!
+        assertTrue("привет" in vaultMd, vaultMd)
+    }
+
+    @Test
+    fun updateVaultFailureKeepsLocalTextAndMarksDraftForRetry() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        val vault = MemoryVault()
+        val s = store(files, RecordingModel(answer = "nuevo"), vault = vault)
+        val note = s.create(VoiceNoteDraft(text = "старый", audioFileName = "a.wav"))
+        val vaultPath = note.vaultPath!!
+
+        vault.failOnMarkdown = true
+        assertFailsWith<IllegalStateException> { s.updateText(note.id, "новый текст") }
+
+        val current = s.get(note.id)!!
+        assertEquals("новый текст", current.text)
+        assertTrue(current.isDraft)
+        assertEquals("a.wav", current.audioFileName)
+        val localMd = files.read(current.markdownPath)!!.decodeToString()
+        assertTrue("новый текст" in localMd, localMd)
+        assertTrue("draft: true" in localMd, localMd)
+        // В vault остался старый текст, но черновик не потерян.
+        assertTrue("старый" in vault.markdown[vaultPath]!!)
+
+        // Перенос через рестарт: текст, аудио и пометка черновика сохраняются.
+        val restarted = store(files, RecordingModel(answer = "nuevo"), vault = vault)
+        val restored = restarted.get(note.id)!!
+        assertEquals("новый текст", restored.text)
+        assertEquals("a.wav", restored.audioFileName)
+        assertTrue(restored.isDraft)
+
+        vault.failOnMarkdown = false
+        val synced = restarted.syncToVault(note.id)
+        assertFalse(synced.isDraft)
+        assertTrue("новый текст" in vault.markdown[vaultPath]!!)
+    }
+
+    @Test
+    fun createWithVaultMissingAudioFailsAndKeepsLocalDraft() = runTest {
+        val files = FakeFiles()
+        val vault = MemoryVault()
+        val s = store(files, uuid = { "note-missing" }, vault = vault)
+
+        assertFailsWith<IllegalStateException> {
+            s.create(VoiceNoteDraft(text = "привет", audioFileName = "a.wav"))
+        }
+
+        assertTrue(vault.audio.isEmpty())
+        assertTrue(vault.markdown.isEmpty())
+        val draft = s.get("note-missing") ?: error("черновик потерян")
+        assertTrue(draft.isDraft)
+        assertNull(draft.vaultPath)
+        // Ручной повтор без файла аудио не должен помечать заметку синхронизированной.
+        assertFailsWith<IllegalStateException> { s.syncToVault("note-missing") }
+        assertTrue(s.get("note-missing")!!.isDraft)
+
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2, 3))
+        val synced = s.syncToVault("note-missing")
+        assertFalse(synced.isDraft)
+        assertEquals(listOf<Byte>(1, 2, 3), vault.audio["a.wav"]!!.toList())
+        assertTrue("привет" in vault.markdown["Voice Notes/${synced.fileName}.md"]!!)
+    }
+
+    @Test
+    fun deleteFailureKeepsNoteAndFilesForRetry() = runTest {
+        val files = FakeFiles()
+        val s = store(files)
+        val note = s.create(VoiceNoteDraft(text = "тест", audioFileName = "a.wav"))
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        files.failDeletes = true
+
+        assertFailsWith<IllegalStateException> { s.delete(note.id) }
+
+        assertEquals(note.id, s.get(note.id)!!.id)
+        assertTrue(files.exists(note.markdownPath))
+        assertTrue(files.exists("voice-notes/a.wav"))
+
+        files.failDeletes = false
+        assertTrue(s.delete(note.id))
+        assertNull(s.get(note.id))
+        assertFalse(files.exists(note.markdownPath))
+        assertFalse(files.exists("voice-notes/a.wav"))
+    }
+
+    @Test
+    fun restartKeepsUserEmbedsAndOwnTranslationSeparator() = runTest {
+        val files = FakeFiles()
+        val s = store(files, model = RecordingModel(answer = "translated"))
+        val text = "Смотри ![[картинка.png]]\n\n---\n\nвторой абзац"
+        val note = s.create(VoiceNoteDraft(text = text, audioFileName = "a.wav"))
+        s.translate(note.id, VoiceNoteTranslation(language = "английский"))
+
+        val restarted = store(files, model = RecordingModel())
+        val restored = restarted.get(note.id)!!
+
+        assertEquals(text, restored.text)
+        assertEquals("translated", restored.translatedText)
+        assertEquals("a.wav", restored.audioFileName)
     }
 
     @Test
@@ -218,6 +438,7 @@ class VoiceNoteStoreTest {
     @Test
     fun restartRestoresAudioSyncStateAndPairDelete() = runTest {
         val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2, 3))
         val deletedVault = mutableListOf<String>()
         val vault = object : VoiceNoteSink {
             override suspend fun putMarkdown(path: String, content: String) = Unit
@@ -228,7 +449,6 @@ class VoiceNoteStoreTest {
         }
         val first = store(files, RecordingModel(answer = "hola"), vault = vault)
         val note = first.create(VoiceNoteDraft(text = "привет", audioFileName = "a.wav"))
-        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2, 3))
         first.translate(note.id, VoiceNoteTranslation(language = "испанский"))
         first.syncToVault(note.id)
 
@@ -245,6 +465,31 @@ class VoiceNoteStoreTest {
         assertFalse(files.exists("voice-notes/a.wav"))
         assertTrue("Voice Notes/${note.fileName}.md" in deletedVault, deletedVault.toString())
         assertTrue("Voice Notes/a.wav" in deletedVault, deletedVault.toString())
+    }
+
+    @Test
+    fun restartIgnoresBodyLinesThatLookLikeFrontmatter() = runTest {
+        val files = FakeFiles()
+        val s = store(files, uuid = { "note-a" }, clock = { 1_760_000_000_000L })
+        val note = s.create(VoiceNoteDraft(text = "привет", audioFileName = "a.wav"))
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        files.atomicWrite("voice-notes/b.wav", byteArrayOf(3, 4))
+        s.updateText(
+            note.id,
+            "Заметка\n\naudio: b.wav\ndraft: false\nvaultPath: Other/b.md\ncreated: 1",
+        )
+
+        val restarted = store(files, uuid = { "note-b" }, clock = { 1_760_000_001_000L })
+        val restored = restarted.get(note.id)!!
+
+        assertEquals("a.wav", restored.audioFileName)
+        assertEquals(note.createdAtMs, restored.createdAtMs)
+        assertTrue(restored.isDraft)
+        assertNull(restored.vaultPath)
+
+        assertTrue(restarted.delete(note.id))
+        assertFalse(files.exists("voice-notes/a.wav"))
+        assertTrue(files.exists("voice-notes/b.wav"))
     }
 
     @Test
@@ -324,8 +569,8 @@ class VoiceNoteStoreTest {
             override suspend fun delete(path: String) = Unit
         }
         val s = store(files, vault = vault)
-        val note = s.create(VoiceNoteDraft(text = "в vault", audioFileName = "a.wav"))
         files.atomicWrite("voice-notes/a.wav", byteArrayOf(7, 8))
+        val note = s.create(VoiceNoteDraft(text = "в vault", audioFileName = "a.wav"))
 
         val synced = s.syncToVault(note.id)
 

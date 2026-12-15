@@ -2,6 +2,7 @@ package com.pusios.pots.voicenotes
 
 import com.pusios.pots.getAppFilesDirectory
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -45,6 +46,15 @@ private class JvmVoiceNoteFiles : VoiceNoteFiles {
         val file = resolve(path)
         file.parentFile?.mkdirs()
         file.appendBytes(bytes)
+    }
+
+    override fun writeAt(path: String, offset: Int, bytes: ByteArray) {
+        val file = resolve(path)
+        file.parentFile?.mkdirs()
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(offset.toLong())
+            raf.write(bytes)
+        }
     }
 
     override fun read(path: String): ByteArray? {

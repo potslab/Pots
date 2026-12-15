@@ -2803,16 +2803,15 @@ class RemoteDataRepository(
         // returns null instead of silently sending to another provider. With a
         // null id the chat's current selection is used. modelIdOverride rides
         // into the remote credentials.
-        val target = if (instanceId.isNullOrBlank()) {
-            getOrderedFallbackEntries().firstOrNull() ?: return null
+        val chatFallback = if (instanceId.isNullOrBlank()) {
+            getOrderedFallbackEntries().firstOrNull()?.let { it.instanceId to it.service }
         } else {
-            val instance = getConfiguredServiceInstances().firstOrNull { it.instanceId == instanceId }
-                ?: return null
-            val requestedService = Service.fromId(instance.serviceId) ?: return null
-            FallbackEntry(instanceId = instance.instanceId, service = requestedService)
+            null
         }
-        val service = target.service
-        val resolvedInstanceId = target.instanceId
+        val target = resolveAskOnceTarget(instanceId, chatFallback, getConfiguredServiceInstances())
+            ?: return null
+        val service = target.second
+        val resolvedInstanceId = target.first
         val messages = listOf(History(role = History.Role.USER, content = user))
         return try {
             val answer = if (service.isOnDevice) {
@@ -2998,6 +2997,23 @@ class RemoteDataRepository(
     override suspend fun deleteLocalModel(modelId: String) {
         localInferenceEngine?.deleteModel(modelId)
     }
+}
+
+/**
+ * Target of a one-off ask ([RemoteDataRepository.askOnce]): explicit instance
+ * wins and must resolve to a configured instance with a known service — an
+ * unknown id returns null instead of silently sending to another provider.
+ * With no instanceId the chat's own fallback selection is used.
+ */
+internal fun resolveAskOnceTarget(
+    instanceId: String?,
+    chatFallback: Pair<String, Service>?,
+    configured: List<ServiceInstance>,
+): Pair<String, Service>? {
+    if (instanceId.isNullOrBlank()) return chatFallback
+    val instance = configured.firstOrNull { it.instanceId == instanceId } ?: return null
+    val service = Service.fromId(instance.serviceId) ?: return null
+    return instance.instanceId to service
 }
 
 /**

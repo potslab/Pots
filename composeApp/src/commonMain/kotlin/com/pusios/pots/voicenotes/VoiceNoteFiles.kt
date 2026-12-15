@@ -14,6 +14,12 @@ interface VoiceNoteFiles {
     /** Дописывает байты в конец файла, создавая его при необходимости. */
     fun append(path: String, bytes: ByteArray)
 
+    /**
+     * Перезаписывает [bytes] по смещению [offset] (файл создаётся/дополняется
+     * при необходимости). Нужен для обновления WAV-заголовка по ходу записи.
+     */
+    fun writeAt(path: String, offset: Int, bytes: ByteArray)
+
     /** Читает файл целиком или возвращает null, когда его нет. */
     fun read(path: String): ByteArray?
 

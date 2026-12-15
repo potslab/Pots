@@ -4,10 +4,11 @@ package com.pusios.pots.voicenotes
  * Потоковая запись PCM16 mono 16 kHz в WAV на диске.
  *
  * Заголовок пишется сразу (с нулевыми размерами), сэмплы дописываются
- * по мере поступления от микрофона, а [finish] переписывает заголовок
- * фактическими размерами. Поэтому обрезанная запись (убили процесс)
- * остаётся валидным WAV-ом с тем, что успело записаться, а не мусором
- * с заголовком-заглушкой.
+ * по мере поступления от микрофона, а после каждого [writePcm] заголовок
+ * переписывается фактическими размерами. Поэтому убитый до [finish] процесс
+ * оставляет валидный WAV с уже записанными сэмплами (в худшем случае —
+ * без последнего недописанного чанка), а не мусор с заголовком-заглушкой.
+ * [finish] перечитывает длину файла и закрывает заголовок по факту.
  */
 class VoiceNoteRecorder(private val files: VoiceNoteFiles) {
 
@@ -45,16 +46,24 @@ class VoiceNoteRecorder(private val files: VoiceNoteFiles) {
         files.append(session.path, bytes)
         val state = states.getOrPut(session.id) { State() }
         state.samples += samples.size
+        // Держим заголовок согласованным с файлом на каждом шаге: если процесс
+        // убьют до finish, запись всё равно откроется как валидный WAV.
+        files.writeAt(session.path, 0, wavHeader(dataBytes = state.samples * 2))
     }
 
-    /** Переписывает заголовок фактическими размерами; заголовок — последние 44 байта начала файла. */
+    /**
+     * Переписывает 44-байтный заголовок в начале файла фактической длиной
+     * данных из файла и возвращает число сэмплов.
+     */
     fun finish(session: Session): Finished {
-        val state = states.remove(session.id) ?: State()
+        states.remove(session.id)
         val current = files.read(session.path) ?: ByteArray(0)
-        val header = wavHeader(dataBytes = state.samples * 2)
-        val fixed = if (current.size >= 44) header + current.copyOfRange(44, current.size) else header
-        files.atomicWrite(session.path, fixed)
-        return Finished(fileName = "${session.id}.wav", sampleCount = state.samples)
+        val dataBytes = (current.size - 44).coerceAtLeast(0)
+        val sampleCount = dataBytes / 2
+        val header = wavHeader(dataBytes = sampleCount * 2)
+        val tail = if (current.size >= 44) current.copyOfRange(44, current.size) else ByteArray(0)
+        files.atomicWrite(session.path, header + tail)
+        return Finished(fileName = "${session.id}.wav", sampleCount = sampleCount)
     }
 
     private fun wavHeader(dataBytes: Int): ByteArray {

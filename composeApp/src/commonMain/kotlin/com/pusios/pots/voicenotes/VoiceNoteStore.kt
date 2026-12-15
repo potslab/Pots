@@ -45,7 +45,13 @@ data class VoiceNoteModelRequest(
 /** Что перевод должен сделать: язык — свободная строка пользователя («испанский», «English»…). */
 data class VoiceNoteTranslation(
     val language: String,
+    /** Конкретный инстанс провайдера из настроек; null — выбор чата. */
     val instanceId: String? = null,
+    /**
+     * Модель внутри удалённого инстанса; null — выбранная в настройках.
+     * Для локального on-device инстанса, как и в чате, модель берётся из
+     * настроек инстанса и этот override не применяется.
+     */
     val modelId: String? = null,
 )
 
@@ -65,6 +71,13 @@ fun interface VoiceNoteModel {
 /**
  * Хранилище диктофонных заметок: локальный черновик + опциональная
  * синхронизация пары Markdown/WAV в Obsidian vault.
+ *
+ * Если vault передан, [create] сразу автоматически пишет пару в vault, а
+ * правка ([updateText]) и перевод ([translate]) уже синхронизированной
+ * заметки обновляют копию в vault. При сбое vault локальный текст/черновик
+ * остаётся на диске (`isDraft = true`), ошибка доходит до вызывающего, а
+ * [syncToVault] повторяет синхронизацию вручную. Без vault заметка живёт
+ * локальным черновиком до ручного [syncToVault].
  *
  * ## Создание из Compose
  *
@@ -87,7 +100,7 @@ fun interface VoiceNoteModel {
  *     VoiceNoteDraft(text = transcript, audioFileName = finished.fileName)
  * )
  * if (note.isDraft) { /* показать «черновик, синхронизируется позже» */ }
- * val synced = store.syncToVault(note.id)      // no-op без настроенного vault
+ * val synced = store.syncToVault(note.id)      // ручной повтор; no-op без vault
  * ```
  *
  * Перевод — только по явному действию пользователя и с явным языком:
@@ -124,8 +137,10 @@ class VoiceNoteStore(
     fun get(id: String): VoiceNote? = notes[id]
 
     /**
-     * Создаёт заметку: пишет локальный Markdown-черновик атомарно и,
-     * если аудио уже на диске, запоминает пару. Бросает
+     * Создаёт заметку: пишет локальный Markdown-черновик атомарно и, если
+     * аудио уже на диске, запоминает пару. При настроенном vault сразу
+     * пытается положить пару в vault; сбой sink пробрасывается, но
+     * локальный черновик остаётся целым (`isDraft = true`). Бросает
      * [IllegalArgumentException] на пустой заметке (нет ни текста, ни аудио).
      */
     suspend fun create(draft: VoiceNoteDraft): VoiceNote {
@@ -146,23 +161,28 @@ class VoiceNoteStore(
         )
         files.atomicWrite(note.markdownPath, renderMarkdown(note).encodeToByteArray())
         notes[note.id] = note
-        return note
+        if (vault == null) return note
+        return pushToVault(note, includeAudio = true)
     }
 
-    /** Переписывает текст заметки (редактирование черновика). */
+    /**
+     * Переписывает текст заметки (редактирование черновика). Если заметка
+     * уже синхронизирована с vault, обновляет и копию в vault; при сбое
+     * локальный текст сохранён, заметка помечается черновиком, ошибка
+     * доходит до вызывающего.
+     */
     suspend fun updateText(id: String, text: String): VoiceNote {
         val note = notes[id] ?: throw NoSuchElementException("Заметка не найдена: $id")
         val updated = note.copy(text = text, updatedAtMs = clock())
-        files.atomicWrite(updated.markdownPath, renderMarkdown(updated).encodeToByteArray())
-        notes[id] = updated
-        return updated
+        return saveWithOptionalVault(updated, note)
     }
 
     /**
      * Переводит текст на выбранный пользователем язык выбранной
      * моделью/провайдером и дописывает перевод в Markdown. При отказе
      * модели возвращает заметку без изменений — оригинал не теряется.
-     * Вызывается только по явному действию.
+     * Уже синхронизированная заметка обновляется и в vault. Вызывается
+     * только по явному действию.
      */
     suspend fun translate(id: String, translation: VoiceNoteTranslation): VoiceNote {
         val note = notes[id] ?: throw NoSuchElementException("Заметка не найдена: $id")
@@ -178,9 +198,7 @@ class VoiceNoteStore(
         val translated = model.complete(request)?.trim()?.takeIf { it.isNotEmpty() }
             ?: return note
         val updated = note.copy(translatedText = translated, updatedAtMs = clock())
-        files.atomicWrite(updated.markdownPath, renderMarkdown(updated).encodeToByteArray())
-        notes[id] = updated
-        return updated
+        return saveWithOptionalVault(updated, note)
     }
 
     /**
@@ -190,29 +208,73 @@ class VoiceNoteStore(
      */
     suspend fun syncToVault(id: String): VoiceNote {
         val note = notes[id] ?: throw NoSuchElementException("Заметка не найдена: $id")
-        val sink = vault ?: return note
-        val vaultMdPath = "$VOICE_NOTE_VAULT_FOLDER/${note.fileName}.md"
-        val audioBytes = note.audioFileName?.let { files.read("$VOICE_NOTE_DIR/$it") }
-        if (audioBytes != null && note.audioFileName != null) {
-            sink.putAudio(note.audioFileName, audioBytes)
+        if (vault == null) return note
+        return pushToVault(note, includeAudio = true)
+    }
+
+    /**
+     * Локальная запись изменённой заметки + автообновление vault, если
+     * заметка уже была туда синхронизирована ([VoiceNote.vaultPath] не null).
+     * Ошибка vault не откатывает локальный текст: он записывается как
+     * черновик до попытки синка и остаётся в [isDraft] = true.
+     */
+    private suspend fun saveWithOptionalVault(updated: VoiceNote, previous: VoiceNote): VoiceNote {
+        if (vault != null && previous.vaultPath != null) {
+            val pending = updated.copy(isDraft = true)
+            files.atomicWrite(pending.markdownPath, renderMarkdown(pending).encodeToByteArray())
+            notes[pending.id] = pending
+            return pushToVault(pending, includeAudio = false)
         }
-        sink.putMarkdown(vaultMdPath, renderMarkdown(note))
-        val updated = note.copy(isDraft = false, vaultPath = vaultMdPath, updatedAtMs = clock())
         files.atomicWrite(updated.markdownPath, renderMarkdown(updated).encodeToByteArray())
-        notes[id] = updated
+        notes[updated.id] = updated
         return updated
     }
 
     /**
-     * Безопасное парное удаление: сначала Markdown (точка входа), затем аудио.
-     * Если аудио уже удалено кем-то извне, это не ошибка.
+     * Пишет пару в vault и только после успеха отмечает заметку
+     * синхронизированной локально. При исключении sink локальный Markdown
+     * остаётся черновиком, а исключение уходит вызывающему.
+     */
+    private suspend fun pushToVault(note: VoiceNote, includeAudio: Boolean): VoiceNote {
+        val sink = vault ?: return note
+        val vaultMdPath = "$VOICE_NOTE_VAULT_FOLDER/${note.fileName}.md"
+        val audioFileName = note.audioFileName
+        if (includeAudio && audioFileName != null) {
+            val audioPath = "$VOICE_NOTE_DIR/$audioFileName"
+            val audioBytes = files.read(audioPath)
+                ?: throw IllegalStateException("Аудио заметки не найдено: $audioFileName")
+            sink.putAudio(audioFileName, audioBytes)
+        }
+        val synced = note.copy(isDraft = false, vaultPath = vaultMdPath, updatedAtMs = clock())
+        sink.putMarkdown(vaultMdPath, renderMarkdown(synced))
+        files.atomicWrite(synced.markdownPath, renderMarkdown(synced).encodeToByteArray())
+        notes[synced.id] = synced
+        return synced
+    }
+
+    /**
+     * Безопасное парное удаление: сначала копии в vault (если заметка была
+     * синхронизирована), затем локальные Markdown и аудио. Если удаление в
+     * vault сорвалось, локальная пара и запись в индексе сохраняются.
+     * Отсутствие файла у sink или на диске ошибкой не считается; если файл
+     * существует, но файловый слой его не удалил — исключение, запись в
+     * индексе остаётся для повтора.
      */
     suspend fun delete(id: String): Boolean {
-        val note = notes.remove(id) ?: return false
-        vault?.delete(note.vaultPath ?: "$VOICE_NOTE_VAULT_FOLDER/${note.fileName}.md")
-        note.audioFileName?.let { vault?.delete("$VOICE_NOTE_VAULT_FOLDER/$it") }
+        val note = notes[id] ?: return false
+        val sink = vault
+        if (sink != null && note.vaultPath != null) {
+            sink.delete(note.vaultPath)
+            note.audioFileName?.let { sink.delete("$VOICE_NOTE_VAULT_FOLDER/$it") }
+        }
         files.delete(note.markdownPath)
-        note.audioFileName?.let { files.delete("$VOICE_NOTE_DIR/$it") }
+        check(!files.exists(note.markdownPath)) { "Не удалось удалить ${note.markdownPath}" }
+        note.audioFileName?.let { name ->
+            val audioPath = "$VOICE_NOTE_DIR/$name"
+            files.delete(audioPath)
+            check(!files.exists(audioPath)) { "Не удалось удалить $audioPath" }
+        }
+        notes.remove(id)
         return true
     }
 
@@ -241,13 +303,38 @@ class VoiceNoteStore(
         return sb.toString()
     }
 
+    /** Убирает только embed своего аудио в начале тела (renderMarkdown ставит его первым). */
+    private fun stripLeadingAudioEmbed(body: String, audioFileName: String?): String {
+        if (audioFileName == null) return body
+        val embedLine = "![[$audioFileName]]"
+        val trimmed = body.removePrefix("\n")
+        if (!trimmed.startsWith(embedLine)) return body
+        var rest = trimmed.substring(embedLine.length)
+        if (rest.isNotEmpty() && rest[0] != '\n' && rest[0] != '\r') return body
+        repeat(2) {
+            if (rest.startsWith("\r\n")) {
+                rest = rest.substring(2)
+            } else if (rest.startsWith("\n")) {
+                rest = rest.substring(1)
+            }
+        }
+        return rest
+    }
+
     private fun parseMarkdownSidecar(path: String, content: String): VoiceNote? {
+        // Frontmatter — только блок между первой парой `---` в начале файла;
+        // тело заметки может само содержать строки вида `audio:`/`created:`,
+        // и они не должны перекрывать метаданные.
+        if (!content.startsWith("---\n")) return null
+        val close = content.indexOf("\n---", startIndex = 4)
+        if (close < 0) return null
+        val frontmatter = content.substring(4, close).lineSequence()
         var id: String? = null
         var created: Long? = null
         var audio: String? = null
         var vaultPath: String? = null
-        var draft = true
-        for (line in content.lineSequence()) {
+        var draft: Boolean? = null
+        for (line in frontmatter) {
             when {
                 line.startsWith("potsVoiceNote:") -> id = line.substringAfter(':').trim()
                 line.startsWith("created:") -> created = line.substringAfter(':').trim().toLongOrNull()
@@ -256,14 +343,26 @@ class VoiceNoteStore(
                 line.startsWith("draft:") -> draft = line.substringAfter(':').trim() != "false"
             }
         }
-        val noteId = id ?: return null
+        val noteId = id?.takeIf { it.isNotEmpty() } ?: return null
         val fileName = path.substringAfterLast('/').removeSuffix(".md")
-        val body = content.substringAfter("---\n\n", content)
-        // Тело: embed, оригинал, ---, перевод. Перевод отделяем последним ---.
-        val translated = body.substringAfterLast("\n\n---\n\n", "").trim().takeIf { it.isNotEmpty() }
-        val original = (if (translated != null) body.substringBeforeLast("\n\n---\n\n") else body)
-            .replace(Regex("!\\[\\[[^\\]]+]]"), "")
-            .trim()
+        var bodyStart = close + 4 // после строки-закрывающего `---`
+        if (bodyStart < content.length && content[bodyStart] == '\r') bodyStart++
+        if (bodyStart < content.length && content[bodyStart] == '\n') bodyStart++
+        val body = content.substring(bodyStart.coerceAtMost(content.length))
+        // Тело: [embed аудио], оригинал, [---, перевод]. Разделитель перевода —
+        // последний `\n\n---\n\n`, который дописал renderMarkdown. Убираем
+        // только embed своего аудио в начале: embeds внутри текста пользователя
+        // (например `![[картинка.png]]`) — часть заметки.
+        val separator = "\n\n---\n\n"
+        val separatorIndex = body.lastIndexOf(separator)
+        val candidateTranslation = if (separatorIndex >= 0) {
+            body.substring(separatorIndex + separator.length).trim()
+        } else {
+            ""
+        }
+        val translated = candidateTranslation.takeIf { it.isNotEmpty() }
+        val originalBody = if (translated != null) body.substring(0, separatorIndex) else body
+        val original = stripLeadingAudioEmbed(originalBody, audio).trim()
         return VoiceNote(
             id = noteId,
             fileName = fileName,
@@ -272,7 +371,7 @@ class VoiceNoteStore(
             audioFileName = audio,
             markdownPath = path,
             vaultPath = vaultPath,
-            isDraft = draft && vaultPath == null,
+            isDraft = draft ?: (vaultPath == null),
             createdAtMs = created ?: 0L,
             updatedAtMs = created ?: 0L,
         )
