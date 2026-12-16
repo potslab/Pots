@@ -67,13 +67,14 @@ fun potsVoiceSelect(
 
 /**
  * Keeps the platform highlight bound to the controller: when the hands-free
- * loop stops on its own (a spoken goodbye, a stop after the reply), the mode
- * must not stay highlighted while the microphone is closed.
+ * loop stops on its own (a spoken goodbye, a stop after the reply) or dictation
+ * ends with «оставить текст», the mode must not stay highlighted while the
+ * microphone is closed. Every other exit sets the mode to Off before going Idle.
  */
-fun potsVoiceReconcile(state: PotsVoiceState, handsFreeStatus: HandsFreeStatus): PotsVoiceState = if (state.mode == PotsVoiceMode.HandsFree && handsFreeStatus == HandsFreeStatus.Idle) {
-    state.copy(mode = PotsVoiceMode.Off)
-} else {
-    state
+fun potsVoiceReconcile(state: PotsVoiceState, handsFreeStatus: HandsFreeStatus): PotsVoiceState {
+    val closedMic = handsFreeStatus == HandsFreeStatus.Idle &&
+        (state.mode == PotsVoiceMode.HandsFree || state.mode == PotsVoiceMode.Dictation)
+    return if (closedMic) state.copy(mode = PotsVoiceMode.Off) else state
 }
 
 /** A voice-note session updates its draft while recording. */

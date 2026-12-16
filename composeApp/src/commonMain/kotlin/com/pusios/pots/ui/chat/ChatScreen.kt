@@ -1750,7 +1750,11 @@ private fun ChatModeScreen(
                             onQuestionInputTextChange(TextFieldValue(handsFree.dictationDraft))
                             handsFree.restartListening()
                         },
-                        onKeepText = { handsFree.finishListening() },
+                        onKeepText = {
+                            handsFree.finishListening()
+                            // The microphone is closed: the chip goes with it at once.
+                            voiceState = potsVoiceReconcile(voiceState, HandsFreeStatus.Idle)
+                        },
                         onTogglePause = {
                             // Pause closes the microphone and keeps the plate; the
                             // same button resumes into the same dictation.

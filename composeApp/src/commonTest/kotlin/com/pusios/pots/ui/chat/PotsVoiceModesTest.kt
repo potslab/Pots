@@ -69,10 +69,25 @@ class PotsVoiceModesTest {
         val nextTap = potsVoiceSelect(stopped, PotsVoiceMode.HandsFree, noteAvailable = false)
         assertEquals(PotsVoiceMode.HandsFree, nextTap.state.mode)
         assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), nextTap.effects)
+    }
 
-        // Dictation ends through its own Sending effect, not through reconcile.
-        val dictation = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.Dictation), HandsFreeStatus.Idle)
-        assertEquals(PotsVoiceMode.Dictation, dictation.mode)
+    /**
+     * «Оставить текст» ends the session through the same Idle status as a
+     * hands-free goodbye, so dictation gets the same rule: the chip falls with
+     * the microphone and the next tap starts a fresh session in one tap.
+     */
+    @Test
+    fun `keep text from dictation drops the highlight and the next tap starts cleanly`() {
+        val running = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.Dictation), HandsFreeStatus.Listening)
+        assertEquals(PotsVoiceMode.Dictation, running.mode)
+
+        val kept = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.Dictation), HandsFreeStatus.Idle)
+        assertEquals(PotsVoiceMode.Off, kept.mode)
+
+        val nextTap = potsVoiceSelect(kept, PotsVoiceMode.Dictation, noteAvailable = false)
+        assertEquals(PotsVoiceMode.Dictation, nextTap.state.mode)
+        assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), nextTap.effects)
+        assertFalse(PotsVoiceEffect.CloseMicrophone in nextTap.effects)
     }
 
     @Test
