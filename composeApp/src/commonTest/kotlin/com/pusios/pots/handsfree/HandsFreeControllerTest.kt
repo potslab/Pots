@@ -1025,4 +1025,97 @@ class HandsFreeControllerTest {
         assertTrue(sent.isEmpty(), "a paused recording must not send anything: $sent")
         assertEquals(HandsFreeStatus.Paused, controller.status.value)
     }
+
+    /**
+     * «Диктовка» used to run the hands-free loop, so the spoken command
+     * «Выполняй» went straight to `submit`: the dictated phrase flew to the
+     * model and the composer was cleared, and the loop reopened the microphone
+     * as a hands-free dialogue. A dictation session only writes what is said
+     * into the field — it never sends and never ends on its own mid-phrase.
+     */
+    @Test
+    fun aDictationSessionIgnoresTheSendTrigger() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startDictation()
+        runCurrent()
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+
+        stt.lastListener?.onPartial("купить хлеб выполняй")
+        runCurrent()
+        // Nothing may leave later either: no submit window is open in dictation.
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 3)
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "dictation never sends: $submitted")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the hands-free loop must not take over")
+        assertEquals(RecordingPhase.SpeechDetected, controller.recording.value?.phase)
+        assertEquals(
+            "купить хлеб выполняй",
+            controller.transcript.value,
+            "the trigger is ordinary dictated text in a dictation session",
+        )
+    }
+
+    @Test
+    fun aDictationResultEndsInIdleAndLeavesTheTextForEditing() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startDictation()
+        runCurrent()
+
+        stt.lastListener?.onPartial("купить хлеб")
+        runCurrent()
+        stt.lastListener?.onResult("купить хлеб и молоко")
+        runCurrent()
+        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 3)
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "the final phrase stays in the field: $submitted")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+        assertNull(controller.recording.value, "the plate leaves with the microphone")
+        assertEquals("купить хлеб и молоко", controller.transcript.value, "the text is kept for editing")
+    }
+
+    @Test
+    fun aDictationSessionDoesNotSpeakTheAnswer() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts = tts)
+        controller.startDictation()
+        runCurrent()
+
+        // A reply to an earlier typed question may land while the user dictates.
+        // Read aloud it would be transcribed back into the field, and dictation
+        // is not supposed to make the app talk at all.
+        controller.onAssistantReply("reply-1", "Готово, записал.")
+        runCurrent()
+
+        assertTrue(tts.said.isEmpty(), "dictation does not read the answer out: ${tts.said}")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the microphone stays open")
+    }
+
+    @Test
+    fun theNextHandsFreeSessionSendsAfterADictationSession() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startDictation()
+        runCurrent()
+        stt.lastListener?.onPartial("купить хлеб")
+        runCurrent()
+        controller.finishListening()
+        runCurrent()
+
+        // The dictation flag must not leak into the next hands-free session.
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("какая погода выполняй")
+        runCurrent()
+
+        assertEquals(listOf("какая погода"), submitted)
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+    }
 }

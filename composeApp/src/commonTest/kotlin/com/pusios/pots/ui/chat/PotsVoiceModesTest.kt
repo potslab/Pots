@@ -91,6 +91,51 @@ class PotsVoiceModesTest {
     }
 
     @Test
+    fun `dictation never forces the speech output on`() {
+        // Entering hands-free always starts with the voice on; entering dictation
+        // must leave the user's «Озвучка» setting alone — the mode only writes
+        // text and has nothing to say.
+        assertFalse(
+            potsVoiceShouldEnableSpeechOutput(
+                mode = PotsVoiceMode.Dictation,
+                status = HandsFreeStatus.Listening,
+                speechOutputEnabled = false,
+            ),
+            "dictation must not switch the speech setting",
+        )
+        assertTrue(
+            potsVoiceShouldEnableSpeechOutput(
+                mode = PotsVoiceMode.HandsFree,
+                status = HandsFreeStatus.Listening,
+                speechOutputEnabled = false,
+            ),
+        )
+        assertTrue(
+            potsVoiceShouldEnableSpeechOutput(
+                mode = PotsVoiceMode.Off,
+                status = HandsFreeStatus.Listening,
+                speechOutputEnabled = false,
+            ),
+            "a hands-free loop started from the top bar has no chip of its own",
+        )
+        assertFalse(
+            potsVoiceShouldEnableSpeechOutput(
+                mode = PotsVoiceMode.HandsFree,
+                status = HandsFreeStatus.Idle,
+                speechOutputEnabled = false,
+            ),
+            "an idle loop changes nothing",
+        )
+        assertFalse(
+            potsVoiceShouldEnableSpeechOutput(
+                mode = PotsVoiceMode.HandsFree,
+                status = HandsFreeStatus.Listening,
+                speechOutputEnabled = true,
+            ),
+        )
+    }
+
+    @Test
     fun `note mode is refused while its recorder is not wired and keeps state`() {
         val before = PotsVoiceState(mode = PotsVoiceMode.Off, noteDraft = "draft")
         val refused = potsVoiceSelect(before, PotsVoiceMode.Note, noteAvailable = false)

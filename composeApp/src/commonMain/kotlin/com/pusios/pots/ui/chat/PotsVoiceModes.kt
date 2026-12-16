@@ -40,8 +40,9 @@ data class PotsVoiceTransition(
  * Selecting a mode, or tapping the active one to switch it off.
  *
  * The previous mode always closes the microphone first — «микрофоном владеет
- * один режим». Dictation never sends: its transcript is already in the composer
- * field (`applyDictation`), so closing the mode leaves the text editable.
+ * один режим». Dictation never sends: its session only writes the transcript
+ * into the composer field (`applyDictation`), so closing the mode leaves the
+ * text editable and the send stays the user's own action.
  */
 fun potsVoiceSelect(
     state: PotsVoiceState,
@@ -64,6 +65,22 @@ fun potsVoiceSelect(
         effects = closing + PotsVoiceEffect.OpenMicrophone,
     )
 }
+
+/**
+ * Whether opening this voice session has to switch the chat's «Озвучка» on.
+ *
+ * Hands-free always starts with the voice on, so the answer is read out without
+ * a second tap; a loop started from the top bar has no chip of its own, hence
+ * `Off` counts as hands-free. Dictation does the opposite — it only writes text
+ * and has nothing to say — so entering it must never flip a user setting.
+ */
+fun potsVoiceShouldEnableSpeechOutput(
+    mode: PotsVoiceMode,
+    status: HandsFreeStatus,
+    speechOutputEnabled: Boolean,
+): Boolean = status != HandsFreeStatus.Idle &&
+    mode != PotsVoiceMode.Dictation &&
+    !speechOutputEnabled
 
 /**
  * Keeps the platform highlight bound to the controller: when the hands-free

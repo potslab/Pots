@@ -215,6 +215,16 @@ class HandsFreeController(
     private var sessionId = 0
 
     /**
+     * True while the running session only writes what is said into the composer.
+     *
+     * Set by [startDictation] and cleared by every path that ends the session.
+     * A dictation session never sends — neither through the spoken trigger nor
+     * through the submit window — and it does not read answers out loud: the
+     * app's own voice would be transcribed back into the field.
+     */
+    private var dictationOnly: Boolean = false
+
+    /**
      * True once this session's engine has reported speech activity of its own
      * ([SpeechToTextListener.onSpeechStart], [SpeechToTextListener.onSpeechEnd],
      * [SpeechToTextListener.onCalibrating]).
@@ -304,10 +314,28 @@ class HandsFreeController(
      * The microphone permission is requested first — on Android the recognizer is useless
      * without it, and asking at the moment the user opts in is the least surprising moment.
      */
-    fun start() = resume()
+    fun start() {
+        dictationOnly = false
+        resume()
+    }
+
+    /**
+     * Starts a dictation session: the microphone opens, what is said is written
+     * into the composer, and nothing is ever sent.
+     *
+     * Deliberately not [start]. The hands-free loop owns a dialogue — it strips
+     * «Выполняй», sends the phrase and reads the answer out — while dictation
+     * only fills the field, so the text stays editable and leaves by the user's
+     * own hand. The two share one microphone, so only one runs at a time.
+     */
+    fun startDictation() {
+        dictationOnly = true
+        resume()
+    }
 
     /** Stops the loop, silences the agent and releases the microphone. */
     fun stop() {
+        dictationOnly = false
         speakJob?.cancel()
         speakJob = null
         stopSession()
@@ -330,6 +358,7 @@ class HandsFreeController(
      */
     fun finishListening() {
         if (!isActive) return
+        dictationOnly = false
         stopSession()
         elapsedCarryMs = 0L
         _error.value = null
@@ -414,6 +443,7 @@ class HandsFreeController(
      */
     fun sendNow(text: String) {
         if (!isActive) return
+        dictationOnly = false
         stopSession()
         submit(text, appendDraft = false)
     }
@@ -507,6 +537,9 @@ class HandsFreeController(
      */
     fun onAssistantReply(messageId: String, content: String) {
         if (!isActive || messageId == spokenMessageId) return
+        // Dictation has no dialogue to read out: the reply would be picked up by
+        // the microphone and written back into the field.
+        if (dictationOnly) return
         spokenMessageId = messageId
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
@@ -611,17 +644,24 @@ class HandsFreeController(
                     // «Выполняй» ends the phrase: the rest goes out at once,
                     // without waiting for the engine's end of speech. The
                     // session is replaced first, so the engine's own final
-                    // result can no longer race the send.
-                    val rest = stripSendTrigger(text)
-                    if (rest != null && rest.isNotEmpty()) {
-                        stopSession()
-                        submit(rest, appendDraft = true)
+                    // result can no longer race the send. A dictation session
+                    // has no dialogue, so the command is ordinary text there.
+                    if (!dictationOnly) {
+                        val rest = stripSendTrigger(text)
+                        if (rest != null && rest.isNotEmpty()) {
+                            stopSession()
+                            submit(rest, appendDraft = true)
+                        }
                     }
                 }
 
                 override fun onResult(text: String) {
                     if (id != sessionId) return
-                    holdBeforeSend(text)
+                    if (dictationOnly) {
+                        finishDictation(text)
+                    } else {
+                        holdBeforeSend(text)
+                    }
                 }
 
                 override fun onError(error: SpeechToTextError) {
@@ -790,6 +830,31 @@ class HandsFreeController(
         pendingSubmit = null
         _status.value = HandsFreeStatus.Listening
         listen()
+    }
+
+    /**
+     * Ends a dictation session with the final phrase and keeps it in the field.
+     *
+     * The transcript is published for the composer and the session drops to
+     * [HandsFreeStatus.Idle]: nothing is submitted and no submit window opens —
+     * that is the whole difference between dictation and the hands-free loop.
+     * An empty result reopens the microphone instead: there is nothing to keep,
+     * and the user is still in the middle of dictating.
+     */
+    private fun finishDictation(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _status.value = HandsFreeStatus.Listening
+            listen()
+            return
+        }
+        stopSession()
+        elapsedCarryMs = 0L
+        dictationOnly = false
+        _error.value = null
+        _transcript.value = trimmed
+        _recording.value = null
+        _status.value = HandsFreeStatus.Idle
     }
 
     /**

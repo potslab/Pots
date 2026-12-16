@@ -100,7 +100,6 @@ import com.pusios.pots.data.supportsAgenticFlows
 import com.pusios.pots.getBackgroundDispatcher
 import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
-import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.applyDictation
 import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.onDragAndDropEventDropped
@@ -980,6 +979,9 @@ private fun ChatModeScreen(
     // partial replaces exactly it, so text typed meanwhile is not eaten.
     var dictationTail by remember { mutableStateOf("") }
 
+    /** The transcript value already written into the field, in this session. */
+    var appliedTranscript by remember { mutableStateOf("") }
+
     // The composer is the source of truth for dictation: the text that was in the
     // field when a session started is remembered as the draft, and the running
     // transcript is appended to it. Text typed by hand is never replaced by what
@@ -988,10 +990,18 @@ private fun ChatModeScreen(
         if (handsFreeRecording != null) {
             handsFree.dictationDraft = questionInputText.text
             dictationTail = ""
+            // A new session writes its transcript from scratch, even when the
+            // same phrase was dictated before and is still the flow's value.
+            appliedTranscript = ""
         }
     }
+    // Every transcript value is written exactly once. A dictation session ends
+    // with its final phrase still in this flow — the field keeps the text, and a
+    // recomposition must not append the same phrase again.
     LaunchedEffect(handsFreeTranscript) {
-        if (handsFreeRecording == null || handsFreeTranscript.isEmpty()) return@LaunchedEffect
+        if (handsFreeTranscript == appliedTranscript) return@LaunchedEffect
+        appliedTranscript = handsFreeTranscript
+        if (handsFreeTranscript.isEmpty()) return@LaunchedEffect
         val current = questionInputText
         val update = applyDictation(current.text, dictationTail, handsFreeTranscript)
         dictationTail = update.tail
@@ -1031,8 +1041,10 @@ private fun ChatModeScreen(
 
     // Hands-free always starts with speech on, and the loop follows the toggle
     // afterwards — including turning it off in the middle of a sentence.
+    // Dictation never touches the setting: it only writes text (see
+    // [potsVoiceShouldEnableSpeechOutput]).
     LaunchedEffect(handsFreeStatus) {
-        if (handsFreeStatus != HandsFreeStatus.Idle && !uiState.isSpeechOutputEnabled) {
+        if (potsVoiceShouldEnableSpeechOutput(voiceState.mode, handsFreeStatus, uiState.isSpeechOutputEnabled)) {
             uiState.actions.setSpeechOutputEnabled(true)
         }
         // When the loop stops on its own (goodbye, error) the platform must not
@@ -1041,17 +1053,6 @@ private fun ChatModeScreen(
     }
     LaunchedEffect(uiState.isSpeechOutputEnabled) {
         handsFree.setSpeechOutputEnabled(uiState.isSpeechOutputEnabled)
-    }
-
-    // Dictation keeps the editable text: when the engine holds a final phrase
-    // for sending, close the session instead — the transcript is already in the
-    // composer and nothing is submitted.
-    LaunchedEffect(handsFreeRecording?.phase, voiceState.mode) {
-        if (voiceState.mode != PotsVoiceMode.Dictation) return@LaunchedEffect
-        if (handsFreeRecording?.phase == RecordingPhase.Sending) {
-            handsFree.finishListening()
-            voiceState = voiceState.copy(mode = PotsVoiceMode.Off)
-        }
     }
 
     LaunchedEffect(uiState.composerPrefill) {
@@ -1712,7 +1713,13 @@ private fun ChatModeScreen(
                         if (PotsVoiceEffect.OpenMicrophone in transition.effects) {
                             textToSpeech?.stop()
                             uiState.actions.setIsSpeaking(false, "")
-                            handsFree.start()
+                            // Dictation opens its own session: it writes text and
+                            // never sends, unlike the hands-free dialogue.
+                            if (transition.state.mode == PotsVoiceMode.Dictation) {
+                                handsFree.startDictation()
+                            } else {
+                                handsFree.start()
+                            }
                         }
                     }
                 }
