@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.potsik
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,6 +90,70 @@ class PotsikStageTest {
         )
         assertEquals(0.5f, placement.x, 0.001f)
         assertEquals(0.5f, placement.y, 0.001f)
+    }
+
+    @Test
+    fun `a character asked below the composer band stands on its edge`() {
+        val placement = clampPlacement(
+            requested = PotsikPlacement(x = 0.86f, y = 0.92f, scale = 1f),
+            areaWidth = 320f,
+            areaHeight = 640f,
+            baseCharacterSize = 132f,
+            topInset = 56f,
+            bottomInset = 140f,
+        )
+        // Feet on the band's edge, the top of the box still under the bar.
+        assertEquals((640f - 140f) / 640f, placement.y, 0.0001f, "feet are not on the band's edge")
+        assertTrue(
+            placement.y * 640f - placement.scale * 132f >= 56f - 0.01f,
+            "the character rises above the top bar: top=${placement.y * 640f - placement.scale * 132f}",
+        )
+    }
+
+    @Test
+    fun `the character shrinks to the room between the bar and the band`() {
+        val placement = clampPlacement(
+            requested = PotsikPlacement(x = 0.5f, y = 0.5f, scale = 1f),
+            areaWidth = 320f,
+            areaHeight = 400f,
+            baseCharacterSize = 132f,
+            topInset = 52f,
+            bottomInset = 300f,
+        )
+        assertEquals(48f / 132f, placement.scale, 0.0001f, "scale does not fit the 48 px of room")
+        assertEquals((400f - 300f) / 400f, placement.y, 0.0001f, "feet are not on the band's edge")
+    }
+
+    @Test
+    fun `without a band the bottom edge is still the only limit`() {
+        val placement = clampPlacement(
+            requested = PotsikPlacement(x = 0.86f, y = 0.92f, scale = 1f),
+            areaWidth = 320f,
+            areaHeight = 640f,
+            baseCharacterSize = 132f,
+        )
+        assertEquals(0.92f, placement.y, 0.0001f)
+        assertEquals(1f, placement.scale, 0.0001f)
+    }
+
+    @Test
+    fun `the stage keeps the fallback character above the band and frees him when it goes`() {
+        val stage = PotsikStage()
+        stage.setArea(IntSize(320, 640))
+        stage.setAreaOrigin(Offset.Zero)
+        stage.setBaseCharacterSize(132f)
+        stage.setSizePreference(1f)
+        // No anchor (the onboarding wizard): the fallback corner.
+        assertEquals(PotsikPlacement.FALLBACK_Y, stage.placement.value.y, 0.001f)
+
+        // The composer band's top edge is 500 px down the window.
+        stage.setBottomLimit(500f)
+        val placed = stage.placement.value
+        assertTrue(placed.y * 640f <= 500f + 0.01f, "feet at ${placed.y * 640f} are below the band's edge")
+        assertEquals(500f / 640f, placed.y, 0.001f)
+
+        stage.clearBottomLimit()
+        assertEquals(PotsikPlacement.FALLBACK_Y, stage.placement.value.y, 0.001f)
     }
 
     @Test

@@ -144,6 +144,13 @@ class PotsikStage(
     private val _topInset = MutableStateFlow(0f)
 
     /**
+     * The top edge, in window coordinates, of the band at the bottom of the
+     * screen the character has to stay above — the composer field with the
+     * platform chips over it. Null when the screen has no such band.
+     */
+    private val _bottomLimit = MutableStateFlow<Float?>(null)
+
+    /**
      * The character's behaviour — the firmware's engine.
      *
      * It lives here rather than in the composable because the agent's tool
@@ -212,6 +219,9 @@ class PotsikStage(
     /** Pixels from the top of the area that the character may not rise above. */
     val topInset: StateFlow<Float> = _topInset.asStateFlow()
 
+    /** Top edge of the bottom band in window pixels, or null when there is none. */
+    val bottomLimit: StateFlow<Float?> = _bottomLimit.asStateFlow()
+
     /**
      * How big the character is drawn, in pixels.
      *
@@ -272,6 +282,35 @@ class PotsikStage(
         if (_topInset.value == px) return
         _topInset.value = px
         recompute()
+    }
+
+    /**
+     * The screen reports where the bottom band starts — the top edge of the
+     * composer and its chips, in window pixels. The character keeps his feet on
+     * or above that line and shrinks to fit the room that is left, so he never
+     * lands on the controls the user taps (keyboard open or not).
+     */
+    fun setBottomLimit(windowY: Float) {
+        if (_bottomLimit.value == windowY) return
+        _bottomLimit.value = windowY
+        recompute()
+    }
+
+    /** The screen has no bottom band right now (another section is showing). */
+    fun clearBottomLimit() {
+        if (_bottomLimit.value == null) return
+        _bottomLimit.value = null
+        recompute()
+    }
+
+    /**
+     * How many pixels tall the band at the bottom of the area is: the screen
+     * reports its top in window coordinates and the area knows where it starts.
+     */
+    private fun bottomInsetPx(): Float {
+        val limit = _bottomLimit.value ?: return 0f
+        val areaBottom = _areaOrigin.value.y + _area.value.height
+        return (areaBottom - limit).coerceAtLeast(0f)
     }
 
     /**
@@ -414,6 +453,7 @@ class PotsikStage(
             areaHeight = _area.value.height.toFloat(),
             baseCharacterSize = _baseCharacterSize.value,
             topInset = _topInset.value,
+            bottomInset = bottomInsetPx(),
         )
         return PotsikPoint(bounded.x, bounded.y)
     }
@@ -566,6 +606,7 @@ class PotsikStage(
             areaHeight = _area.value.height.toFloat(),
             baseCharacterSize = _baseCharacterSize.value,
             topInset = _topInset.value,
+            bottomInset = bottomInsetPx(),
         )
     }
 
@@ -613,6 +654,7 @@ fun clampPlacement(
     areaHeight: Float,
     baseCharacterSize: Float,
     topInset: Float = 0f,
+    bottomInset: Float = 0f,
 ): PotsikPlacement {
     val scale = requested.scale.coerceIn(PotsikStage.MIN_SCALE, PotsikStage.MAX_SCALE)
     if (areaWidth <= 0f || areaHeight <= 0f || baseCharacterSize <= 0f) {
@@ -625,9 +667,13 @@ fun clampPlacement(
         )
     }
 
-    // A character bigger than the screen cannot be shown whole, so the scale
-    // is capped by the smaller side of the screen.
-    val fitScale = min(areaWidth, areaHeight) / baseCharacterSize
+    // The band at the bottom (composer, chips) and the bar at the top are not
+    // his room: he stands in what is left between them.
+    val usableHeight = (areaHeight - topInset - bottomInset).coerceAtLeast(0f)
+
+    // A character bigger than the room cannot be shown whole, so the scale is
+    // capped by the smaller side of the room he has.
+    val fitScale = min(areaWidth, usableHeight) / baseCharacterSize
     val effectiveScale = scale.coerceAtMost(fitScale.coerceAtLeast(PotsikStage.MIN_SCALE))
 
     val width = baseCharacterSize * effectiveScale
@@ -636,11 +682,20 @@ fun clampPlacement(
     val minX = width / 2f / areaWidth
     val maxX = 1f - minX
     val topLimit = (topInset + height) / areaHeight
-    val minY = maxOf(height / areaHeight, topLimit).coerceAtMost(1f)
+    val minY = maxOf(height / areaHeight, topLimit)
+    val maxY = (1f - bottomInset / areaHeight).coerceIn(0f, 1f)
 
     return PotsikPlacement(
         x = if (minX > maxX) 0.5f else requested.x.coerceIn(minX, maxX),
-        y = if (minY > 1f) 0.5f else requested.y.coerceIn(minY, 1f),
+        y = when {
+            // No room left between the bar and the band: his feet stop on the
+            // band's edge rather than on the controls below it.
+            minY > maxY -> maxY
+
+            minY > 1f -> 0.5f
+
+            else -> requested.y.coerceIn(minY, maxY)
+        },
         scale = effectiveScale,
     )
 }

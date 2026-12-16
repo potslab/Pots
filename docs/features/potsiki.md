@@ -1,6 +1,6 @@
 # Потсик (Potsik)
 
-**Last verified:** 2026-10-28
+**Last verified:** 2026-12-16
 
 Потсик is the animated character that keeps you company in the chat. He is
 drawn entirely in code — no images, no sprite sheets, no animation files — so he
@@ -24,6 +24,12 @@ single overlay over the whole app; the places in the layout below are
 *anchors* — they only say where he belongs, and the highest-priority one on
 screen wins. A section that has no anchor of its own puts him in the corner,
 out of the way of what it is showing.
+
+In the chat the composer band — the platform chips, the recording bars and the
+question field — is reported to the stage as his bottom edge. His feet stand on
+or above that edge and he shrinks to fit the room between the top bar and the
+band, so at 320 dp, at a large font scale or with the keyboard open he never
+lands on the input field or the chips.
 
 Each Pots agent profile has its own Потсик look and behavior. The chat toolbar's
 person button opens a 56 dp profile strip with the small characters; each picks

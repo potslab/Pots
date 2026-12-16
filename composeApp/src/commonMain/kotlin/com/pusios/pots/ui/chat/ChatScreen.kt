@@ -1851,102 +1851,118 @@ private fun ChatModeScreen(
                         }
                     }
                 }
-                // «при открытой клавиатуре площадка сворачивается»
-                if (!layoutPolicy.platformCollapsed) {
-                    PotsPlatform(
-                        look = uiState.potsikLook,
-                        activeMode = voiceState.mode,
-                        scrollable = layoutPolicy.platformScrollable,
-                        minTouchTargetDp = layoutPolicy.minTouchTargetDp,
-                        onTogglePots = {
-                            uiState.actions.setPotsikLook(uiState.potsikLook.copy(isVisible = !uiState.potsikLook.isVisible))
+                // Leaving the composer behind (a full-screen section or another
+                // screen) drops the band, so the character is free again.
+                DisposableEffect(potsikStage) {
+                    onDispose { potsikStage.clearBottomLimit() }
+                }
+                // The composer band — the platform chips, the recording bars and
+                // the field — is what the user taps. Reporting its top edge keeps
+                // the character above it, whatever the width, font scale or IME.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coordinates ->
+                            runCatching { potsikStage.setBottomLimit(coordinates.boundsInWindow().top) }
                         },
-                        onSelectDictation = { selectVoiceMode(PotsVoiceMode.Dictation) },
-                        onSelectHandsFree = { selectVoiceMode(PotsVoiceMode.HandsFree) },
-                        onSelectNote = { selectVoiceMode(PotsVoiceMode.Note) },
-                        onOpenGames = {
+                ) {
+                    // «при открытой клавиатуре площадка сворачивается»
+                    if (!layoutPolicy.platformCollapsed) {
+                        PotsPlatform(
+                            look = uiState.potsikLook,
+                            activeMode = voiceState.mode,
+                            scrollable = layoutPolicy.platformScrollable,
+                            minTouchTargetDp = layoutPolicy.minTouchTargetDp,
+                            onTogglePots = {
+                                uiState.actions.setPotsikLook(uiState.potsikLook.copy(isVisible = !uiState.potsikLook.isVisible))
+                            },
+                            onSelectDictation = { selectVoiceMode(PotsVoiceMode.Dictation) },
+                            onSelectHandsFree = { selectVoiceMode(PotsVoiceMode.HandsFree) },
+                            onSelectNote = { selectVoiceMode(PotsVoiceMode.Note) },
+                            onOpenGames = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus(force = true)
+                                gamesKind = null
+                                gamesOpen = true
+                                onGamesVisibilityChanged(true)
+                            },
+                        )
+                    }
+                    val recording = handsFreeRecording
+                    if (voiceNoteState.active || voiceNoteState.finishing) {
+                        VoiceNoteRecordingBar(
+                            state = voiceNoteState,
+                            onStop = { voiceNotes?.stop() },
+                            onCancel = {
+                                voiceNotes?.cancel()
+                                // Микрофон закрыт вместе с записью: подсветка чипа уходит.
+                                voiceState = potsVoiceSelect(
+                                    voiceState,
+                                    PotsVoiceMode.Off,
+                                    noteAvailable = voiceNotes != null,
+                                ).state
+                            },
+                        )
+                    }
+                    if (recording != null) {
+                        HandsFreeRecordingBar(
+                            recording = recording,
+                            transcript = handsFreeTranscript,
+                            canSend = questionInputText.text.isNotBlank(),
+                            onRestart = {
+                                // «Отменить и начать заново»: only this session's
+                                // dictation is dropped, the draft typed by hand stays.
+                                onQuestionInputTextChange(TextFieldValue(handsFree.dictationDraft))
+                                handsFree.restartListening()
+                            },
+                            onKeepText = {
+                                handsFree.finishListening()
+                                // The microphone is closed: the chip goes with it at once.
+                                voiceState = potsVoiceReconcile(voiceState, HandsFreeStatus.Idle)
+                            },
+                            onTogglePause = {
+                                // Pause closes the microphone and keeps the plate; the
+                                // same button resumes into the same dictation.
+                                if (handsFreeStatus == HandsFreeStatus.Paused) {
+                                    handsFree.resumeListening()
+                                } else {
+                                    handsFree.pauseListening()
+                                }
+                            },
+                            onSendNow = {
+                                val text = questionInputText.text
+                                if (text.isNotBlank()) {
+                                    onQuestionInputTextChange(TextFieldValue(""))
+                                    handsFree.sendNow(text)
+                                }
+                            },
+                            onRetry = { handsFree.resume() },
+                        )
+                    }
+                    QuestionInput(
+                        files = uiState.files,
+                        addFile = uiState.actions.addFile,
+                        removeFile = uiState.actions.removeFile,
+                        ask = { text ->
                             keyboardController?.hide()
                             focusManager.clearFocus(force = true)
-                            gamesKind = null
-                            gamesOpen = true
-                            onGamesVisibilityChanged(true)
+                            // One send path. A direct `ask` left the recognition
+                            // session open, and its final result sent the same
+                            // phrase a second time a few seconds later; while the
+                            // loop runs the controller sends the field text and
+                            // closes the session itself.
+                            handsFree.sendComposerText(text, uiState.actions.ask)
                         },
+                        supportedFileExtensions = uiState.supportedFileExtensions,
+                        textState = questionInputText,
+                        onTextStateChange = onQuestionInputTextChange,
+                        isLoading = uiState.isLoading,
+                        cancel = uiState.actions.cancel,
+                        availableServices = uiState.availableServices,
+                        onSelectService = uiState.actions.selectService,
+                        installedSkills = uiState.installedSkills,
                     )
                 }
-                val recording = handsFreeRecording
-                if (voiceNoteState.active || voiceNoteState.finishing) {
-                    VoiceNoteRecordingBar(
-                        state = voiceNoteState,
-                        onStop = { voiceNotes?.stop() },
-                        onCancel = {
-                            voiceNotes?.cancel()
-                            // Микрофон закрыт вместе с записью: подсветка чипа уходит.
-                            voiceState = potsVoiceSelect(
-                                voiceState,
-                                PotsVoiceMode.Off,
-                                noteAvailable = voiceNotes != null,
-                            ).state
-                        },
-                    )
-                }
-                if (recording != null) {
-                    HandsFreeRecordingBar(
-                        recording = recording,
-                        transcript = handsFreeTranscript,
-                        canSend = questionInputText.text.isNotBlank(),
-                        onRestart = {
-                            // «Отменить и начать заново»: only this session's
-                            // dictation is dropped, the draft typed by hand stays.
-                            onQuestionInputTextChange(TextFieldValue(handsFree.dictationDraft))
-                            handsFree.restartListening()
-                        },
-                        onKeepText = {
-                            handsFree.finishListening()
-                            // The microphone is closed: the chip goes with it at once.
-                            voiceState = potsVoiceReconcile(voiceState, HandsFreeStatus.Idle)
-                        },
-                        onTogglePause = {
-                            // Pause closes the microphone and keeps the plate; the
-                            // same button resumes into the same dictation.
-                            if (handsFreeStatus == HandsFreeStatus.Paused) {
-                                handsFree.resumeListening()
-                            } else {
-                                handsFree.pauseListening()
-                            }
-                        },
-                        onSendNow = {
-                            val text = questionInputText.text
-                            if (text.isNotBlank()) {
-                                onQuestionInputTextChange(TextFieldValue(""))
-                                handsFree.sendNow(text)
-                            }
-                        },
-                        onRetry = { handsFree.resume() },
-                    )
-                }
-                QuestionInput(
-                    files = uiState.files,
-                    addFile = uiState.actions.addFile,
-                    removeFile = uiState.actions.removeFile,
-                    ask = { text ->
-                        keyboardController?.hide()
-                        focusManager.clearFocus(force = true)
-                        // One send path. A direct `ask` left the recognition
-                        // session open, and its final result sent the same
-                        // phrase a second time a few seconds later; while the
-                        // loop runs the controller sends the field text and
-                        // closes the session itself.
-                        handsFree.sendComposerText(text, uiState.actions.ask)
-                    },
-                    supportedFileExtensions = uiState.supportedFileExtensions,
-                    textState = questionInputText,
-                    onTextStateChange = onQuestionInputTextChange,
-                    isLoading = uiState.isLoading,
-                    cancel = uiState.actions.cancel,
-                    availableServices = uiState.availableServices,
-                    onSelectService = uiState.actions.selectService,
-                    installedSkills = uiState.installedSkills,
-                )
             }
         }
         SnackbarHost(

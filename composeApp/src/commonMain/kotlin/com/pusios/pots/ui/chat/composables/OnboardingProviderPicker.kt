@@ -13,10 +13,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -244,6 +247,7 @@ private fun OnboardingProviderStep(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingProviderCard(
     service: Service,
@@ -255,7 +259,7 @@ private fun OnboardingProviderCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(66.dp)
+            .heightIn(min = 66.dp)
             .clip(PickerShape)
             .background(
                 if (selected) {
@@ -274,7 +278,7 @@ private fun OnboardingProviderCard(
                 shape = PickerShape,
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -293,7 +297,15 @@ private fun OnboardingProviderCard(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // The badge is measured before the name: when the row is too narrow
+            // for both, it wraps onto its own line instead of squeezing the name
+            // or breaking the badge one letter per line.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = service.displayName,
                     style = MaterialTheme.typography.titleSmall,
@@ -303,7 +315,6 @@ private fun OnboardingProviderCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (service == Service.PlusVibe) {
-                    Spacer(Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -314,6 +325,8 @@ private fun OnboardingProviderCard(
                             text = stringResource(Res.string.onboarding_provider_default),
                             style = MaterialTheme.typography.labelSmall,
                             color = GuideSuccessColor,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
