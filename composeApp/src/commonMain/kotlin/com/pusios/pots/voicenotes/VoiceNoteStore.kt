@@ -216,7 +216,11 @@ class VoiceNoteStore(
      * Локальная запись изменённой заметки + автообновление vault, если
      * заметка уже была туда синхронизирована ([VoiceNote.vaultPath] не null).
      * Ошибка vault не откатывает локальный текст: он записывается как
-     * черновик до попытки синка и остаётся в [isDraft] = true.
+     * черновик до попытки синка и остаётся в [isDraft] = true. Если заметка
+     * синхронизирована, а vault не настроен (`vault == null`), локальная
+     * правка делает vault-копию устаревшей — заметка тоже помечается
+     * черновиком (`isDraft = true`), [VoiceNote.vaultPath] сохраняется для
+     * удаления/повторного синка.
      */
     private suspend fun saveWithOptionalVault(updated: VoiceNote, previous: VoiceNote): VoiceNote {
         if (vault != null && previous.vaultPath != null) {
@@ -225,9 +229,10 @@ class VoiceNoteStore(
             notes[pending.id] = pending
             return pushToVault(pending, includeAudio = false)
         }
-        files.atomicWrite(updated.markdownPath, renderMarkdown(updated).encodeToByteArray())
-        notes[updated.id] = updated
-        return updated
+        val pending = if (previous.vaultPath != null) updated.copy(isDraft = true) else updated
+        files.atomicWrite(pending.markdownPath, renderMarkdown(pending).encodeToByteArray())
+        notes[pending.id] = pending
+        return pending
     }
 
     /**
@@ -286,6 +291,16 @@ class VoiceNoteStore(
     }
 
     private fun renderMarkdown(note: VoiceNote): String {
+        val original = note.text.trim()
+        val translation = note.translatedText?.trim()?.takeIf { it.isNotEmpty() }
+        val body = buildString {
+            note.audioFileName?.let { append("![[$it]]\n\n") }
+            append(original)
+        }
+        // Позиция разделителя в теле: единственный способ отличить
+        // пользовательский `\n\n---\n\n` и `---` внутри самого перевода от
+        // служебной границы. Хранится вместе с явным флагом translated.
+        val translationStart = if (translation != null) body.length else null
         val sb = StringBuilder()
         sb.append("---\n")
         sb.append("potsVoiceNote: ${note.id}\n")
@@ -293,11 +308,12 @@ class VoiceNoteStore(
         note.audioFileName?.let { sb.append("audio: $it\n") }
         note.vaultPath?.let { sb.append("vaultPath: $it\n") }
         sb.append("draft: ${note.isDraft}\n")
+        sb.append("translated: ${translation != null}\n")
+        translationStart?.let { sb.append("translationStart: $it\n") }
         sb.append("---\n\n")
-        note.audioFileName?.let { sb.append("![[$it]]\n\n") }
-        sb.append(note.text.trim())
-        if (!note.translatedText.isNullOrBlank()) {
-            sb.append("\n\n---\n\n").append(note.translatedText.trim())
+        sb.append(body)
+        if (translation != null) {
+            sb.append(TRANSLATION_SEPARATOR).append(translation)
         }
         sb.append('\n')
         return sb.toString()
@@ -321,6 +337,16 @@ class VoiceNoteStore(
         return rest
     }
 
+    /** Пропускает один перевод строки (`\r\n`, `\n` или `\r`), если он есть. */
+    private fun skipLineTerminator(content: String, index: Int): Int {
+        if (index >= content.length) return index
+        return when (content[index]) {
+            '\r' -> if (index + 1 < content.length && content[index + 1] == '\n') index + 2 else index + 1
+            '\n' -> index + 1
+            else -> index
+        }
+    }
+
     private fun parseMarkdownSidecar(path: String, content: String): VoiceNote? {
         // Frontmatter — только блок между первой парой `---` в начале файла;
         // тело заметки может само содержать строки вида `audio:`/`created:`,
@@ -334,6 +360,8 @@ class VoiceNoteStore(
         var audio: String? = null
         var vaultPath: String? = null
         var draft: Boolean? = null
+        var translatedFlag: Boolean? = null
+        var translationStart: Int? = null
         for (line in frontmatter) {
             when {
                 line.startsWith("potsVoiceNote:") -> id = line.substringAfter(':').trim()
@@ -341,33 +369,52 @@ class VoiceNoteStore(
                 line.startsWith("audio:") -> audio = line.substringAfter(':').trim().takeIf { it.isNotEmpty() }
                 line.startsWith("vaultPath:") -> vaultPath = line.substringAfter(':').trim().takeIf { it.isNotEmpty() }
                 line.startsWith("draft:") -> draft = line.substringAfter(':').trim() != "false"
+                line.startsWith("translated:") -> translatedFlag = line.substringAfter(':').trim() == "true"
+                line.startsWith("translationStart:") -> translationStart = line.substringAfter(':').trim().toIntOrNull()
             }
         }
         val noteId = id?.takeIf { it.isNotEmpty() } ?: return null
         val fileName = path.substringAfterLast('/').removeSuffix(".md")
-        var bodyStart = close + 4 // после строки-закрывающего `---`
-        if (bodyStart < content.length && content[bodyStart] == '\r') bodyStart++
-        if (bodyStart < content.length && content[bodyStart] == '\n') bodyStart++
+        // После закрывающего `---`: конец его строки и пустая строка перед телом.
+        // Оба перевода строки пропускаем, иначе тело получает лишний `\n`, и
+        // позиция `translationStart` (считается от начала тела) съезжает.
+        var bodyStart = close + 4
+        bodyStart = skipLineTerminator(content, bodyStart)
+        bodyStart = skipLineTerminator(content, bodyStart)
         val body = content.substring(bodyStart.coerceAtMost(content.length))
-        // Тело: [embed аудио], оригинал, [---, перевод]. Разделитель перевода —
-        // последний `\n\n---\n\n`, который дописал renderMarkdown. Убираем
-        // только embed своего аудио в начале: embeds внутри текста пользователя
-        // (например `![[картинка.png]]`) — часть заметки.
-        val separator = "\n\n---\n\n"
-        val separatorIndex = body.lastIndexOf(separator)
-        val candidateTranslation = if (separatorIndex >= 0) {
-            body.substring(separatorIndex + separator.length).trim()
-        } else {
-            ""
+        // Тело: [embed аудио], оригинал, [---, перевод]. Разделитель — только
+        // служебная граница перевода и только при явном `translated: true`;
+        // без признака `\n\n---\n\n` в теле — пользовательский markdown.
+        // Позиция разделителя берётся из `translationStart`, поэтому
+        // `---`/`\n\n---\n\n` в оригинале и в переводе не ломают round-trip.
+        // Убираем только embed своего аудио в начале: embeds внутри текста
+        // пользователя (например `![[картинка.png]]`) — часть заметки.
+        var translation: String? = null
+        var originalBody = body
+        if (translatedFlag == true) {
+            val start = translationStart
+            val atStart = start != null && start in 0..body.length && body.startsWith(TRANSLATION_SEPARATOR, start)
+            val separatorIndex = if (atStart) {
+                start!!
+            } else {
+                // Файл поправлен вручную и позиция устарела — лучшая догадка
+                // последняя служебная граница; без неё перевод не выделяем.
+                body.lastIndexOf(TRANSLATION_SEPARATOR).takeIf { it >= 0 } ?: -1
+            }
+            if (separatorIndex >= 0) {
+                val candidate = body.substring(separatorIndex + TRANSLATION_SEPARATOR.length).trim()
+                if (candidate.isNotEmpty()) {
+                    translation = candidate
+                    originalBody = body.substring(0, separatorIndex)
+                }
+            }
         }
-        val translated = candidateTranslation.takeIf { it.isNotEmpty() }
-        val originalBody = if (translated != null) body.substring(0, separatorIndex) else body
         val original = stripLeadingAudioEmbed(originalBody, audio).trim()
         return VoiceNote(
             id = noteId,
             fileName = fileName,
             text = original,
-            translatedText = translated,
+            translatedText = translation,
             audioFileName = audio,
             markdownPath = path,
             vaultPath = vaultPath,
@@ -375,5 +422,10 @@ class VoiceNoteStore(
             createdAtMs = created ?: 0L,
             updatedAtMs = created ?: 0L,
         )
+    }
+
+    private companion object {
+        /** Служебная граница перевода в Markdown; значима только при `translated: true`. */
+        const val TRANSLATION_SEPARATOR = "\n\n---\n\n"
     }
 }

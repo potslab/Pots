@@ -366,6 +366,115 @@ class VoiceNoteStoreTest {
     }
 
     @Test
+    fun restartWithoutTranslationKeepsSeparatorAndUserEmbedsIntact() = runTest {
+        val files = FakeFiles()
+        val s = store(files, uuid = { "plain-note" })
+        val text = "первый абзац ![[картинка.png]]\n\n---\n\nвторой абзац"
+        val note = s.create(VoiceNoteDraft(text = text, audioFileName = "a.wav"))
+
+        val md = files.read(note.markdownPath)!!.decodeToString()
+        assertTrue("translated: false" in md, md)
+
+        val restarted = store(files)
+        val restored = restarted.get(note.id)!!
+
+        assertTrue(
+            text.encodeToByteArray().contentEquals(restored.text.encodeToByteArray()),
+            "тело должно совпасть побайтно, получено: ${restored.text}",
+        )
+        assertNull(restored.translatedText)
+        assertEquals("a.wav", restored.audioFileName)
+    }
+
+    @Test
+    fun sidecarWithoutTranslatedFlagKeepsBodyWhole() = runTest {
+        // Явная позиция по совместимости: sidecar без `translated:` (старый
+        // формат, 3.23 не выпущена) не режется — весь body остаётся текстом.
+        val files = FakeFiles()
+        val raw = "---\n" +
+            "potsVoiceNote: old-1\n" +
+            "created: 1000\n" +
+            "draft: true\n" +
+            "---\n\n" +
+            "старый текст\n\n---\n\nстарый перевод\n"
+        files.atomicWrite("voice-notes/old.md", raw.encodeToByteArray())
+
+        val restored = store(files).get("old-1")!!
+
+        assertEquals("старый текст\n\n---\n\nстарый перевод", restored.text)
+        assertNull(restored.translatedText)
+    }
+
+    @Test
+    fun restartRestoresTranslationContainingSeparator() = runTest {
+        val files = FakeFiles()
+        val model = RecordingModel(answer = "line1\n\n---\n\nline2")
+        val s = store(files, model)
+        val note = s.create(VoiceNoteDraft(text = "оригинал"))
+        val translated = s.translate(note.id, VoiceNoteTranslation(language = "английский"))
+        assertEquals("line1\n\n---\n\nline2", translated.translatedText)
+
+        val md = files.read(note.markdownPath)!!.decodeToString()
+        assertTrue("translated: true" in md, md)
+
+        val restarted = store(files)
+        val restored = restarted.get(note.id)!!
+
+        assertEquals("оригинал", restored.text)
+        assertEquals("line1\n\n---\n\nline2", restored.translatedText)
+    }
+
+    @Test
+    fun restartThenTranslateAndUpdateTextKeepNotesIntact() = runTest {
+        val files = FakeFiles()
+        val model = RecordingModel(answer = "перевод\n\n---\n\nхвост")
+        val s = store(files, model)
+        val text = "тело\n\n---\n\nещё ![[картинка.png]]"
+        val note = s.create(VoiceNoteDraft(text = text))
+
+        val restarted = store(files, model)
+        restarted.translate(note.id, VoiceNoteTranslation(language = "испанский"))
+
+        val afterTranslate = store(files, model).get(note.id)!!
+        assertEquals(text, afterTranslate.text)
+        assertEquals("перевод\n\n---\n\nхвост", afterTranslate.translatedText)
+
+        store(files, model).updateText(note.id, "$text правка")
+
+        val afterEdit = store(files, model).get(note.id)!!
+        assertEquals("$text правка", afterEdit.text)
+        assertEquals("перевод\n\n---\n\nхвост", afterEdit.translatedText)
+    }
+
+    @Test
+    fun offlineEditsOfSyncedNoteAreMarkedDraft() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
+        val vault = MemoryVault()
+        val s = store(files, RecordingModel(answer = "nuevo"), vault = vault)
+        val note = s.create(VoiceNoteDraft(text = "старый", audioFileName = "a.wav"))
+        assertFalse(note.isDraft)
+        val vaultPath = note.vaultPath!!
+
+        // Store без vault (как на платформе без настроенного vault): локальная
+        // правка делает vault-копию устаревшей, заметка снова черновик.
+        val offline = store(files, RecordingModel(answer = "nuevo2"), vault = null)
+        val updated = offline.updateText(note.id, "новый")
+        assertTrue(updated.isDraft)
+        assertEquals(vaultPath, updated.vaultPath)
+        assertTrue("новый" in files.read(note.markdownPath)!!.decodeToString())
+
+        val translated = offline.translate(note.id, VoiceNoteTranslation(language = "испанский"))
+        assertEquals("nuevo2", translated.translatedText)
+        assertTrue(translated.isDraft)
+
+        val restored = store(files, RecordingModel(), vault = null).get(note.id)!!
+        assertEquals("новый", restored.text)
+        assertEquals("nuevo2", restored.translatedText)
+        assertTrue(restored.isDraft)
+    }
+
+    @Test
     fun idsAndTimestampsAreUniqueAcrossCreates() = runTest {
         val files = FakeFiles()
         var seq = 0
