@@ -298,9 +298,9 @@ fun MediaStudioScreenFull(
     }
     // A model/mode switch drops selections the new model does not accept
     // (stale choice silently rolls back, spec §19.4).
-    LaunchedEffect(currentModel?.id, mode) {
+    LaunchedEffect(currentModel?.id, currentModel?.params, mode) {
         val model = currentModel ?: return@LaunchedEffect
-        viewModel.pruneParams(model.params.map { it.key }.toSet())
+        viewModel.pruneParams(model.params)
     }
     val aspectRatioDef: MediaParamDef? = if (mode == MediaMode.Image) {
         currentModel

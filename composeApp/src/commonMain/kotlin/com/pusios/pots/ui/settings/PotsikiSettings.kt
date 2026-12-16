@@ -144,7 +144,7 @@ internal fun PotsikiContent(uiState: SettingsUiState, actions: SettingsActions) 
                         }
                     }
                     PotsikAvatar(
-                        look = look,
+                        look = look.portrait(),
                         phase = PotsikPhase.IDLE,
                         size = 170.dp,
                         animationOverride = PREVIEW_ACTIONS[previewTick % PREVIEW_ACTIONS.size],
@@ -164,6 +164,14 @@ internal fun PotsikiContent(uiState: SettingsUiState, actions: SettingsActions) 
                         description = stringResource(Res.string.potsiki_show_description),
                         checked = look.isVisible,
                         onCheckedChange = { actions.onChangePotsikLook(look.copy(isVisible = it)) },
+                    )
+
+                    val ru = LocalAppLanguageCode.current.startsWith("ru", true)
+                    ToggleableHeadline(
+                        title = if (ru) "Игры в чате" else "Chat games",
+                        description = if (ru) "Показывать игры, когда Потсик виден в чате" else "Show games when Potsik is visible in chat",
+                        checked = look.gamesEnabled,
+                        onCheckedChange = { actions.onChangePotsikLook(look.copy(gamesEnabled = it)) },
                     )
 
                     // The desktop pet (Android only): a system overlay window

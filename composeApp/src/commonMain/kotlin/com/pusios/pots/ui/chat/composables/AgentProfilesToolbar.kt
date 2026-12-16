@@ -123,7 +123,7 @@ private fun ProfilePotsikAvatar(profile: AgentProfile) {
         }
     }
     PotsikAvatar(
-        look = profile.potsikLook,
+        look = profile.potsikLook.portrait(),
         phase = PotsikPhase.IDLE,
         size = 40.dp,
         modifier = Modifier.size(40.dp),

@@ -461,7 +461,7 @@ private fun ProfileCard(
             Spacer(Modifier.height(10.dp))
             Box(contentAlignment = Alignment.Center) {
                 com.pusios.pots.ui.potsik.PotsikAvatar(
-                    look = profile.potsikLook,
+                    look = profile.potsikLook.portrait(),
                     phase = com.pusios.pots.ui.potsik.PotsikPhase.IDLE,
                     size = 58.dp,
                     modifier = Modifier.size(58.dp),

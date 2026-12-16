@@ -107,7 +107,13 @@ data class PotsikLook(
      * questions.
      */
     val overlayEnabled: Boolean = false,
+    val gamesEnabled: Boolean = true,
 ) {
+    val showChatGames: Boolean get() = isVisible && gamesEnabled
+
+    /** Chat visibility must never blank an avatar in a profile picker. */
+    fun portrait(): PotsikLook = if (isVisible) this else copy(isVisible = true)
+
     /**
      * The behaviour settings, as the engine wants them.
      *

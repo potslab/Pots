@@ -265,10 +265,14 @@ internal class PotsikPainter(
             outfit == PotsikOutfit.CAPTAIN
 
         // The keyline round the head and the torso.
-        if (outfit != PotsikOutfit.VOIDEYE) {
+        // keyRR adds its own rim. Base shapes already include a one-unit rim.
+        if (outfit == PotsikOutfit.NONE) {
+            fillRoundRect(cx2 - S(13), hy + frame.headDrop + actHead - S(1), S(26), S(26), S(5), keyCol)
+            fillRoundRect(cx2 - S(torsoHalf() + 1), hy + S(22), S(2 * torsoHalf() + 2), S(20), S(6), keyCol)
+        } else if (outfit != PotsikOutfit.VOIDEYE) {
             keyRR(cx2 - S(13), hy + frame.headDrop + actHead - S(1), S(26), S(26), S(5))
         }
-        if (robeEnd < hy + S(42)) {
+        if (outfit != PotsikOutfit.NONE && robeEnd < hy + S(42)) {
             keyRR(cx2 - S(torsoHalf() + 1), hy + S(22), S(2 * torsoHalf() + 2), S(20), S(6))
         }
 

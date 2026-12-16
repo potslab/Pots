@@ -1456,4 +1456,27 @@
     <string name="tool_adb_install_description">Install an APK from a URL or a path on the device</string>
     <string name="tool_adb_uninstall_name">ADB: uninstall</string>
     <string name="tool_adb_uninstall_description">Uninstall a package from the device</string>
+    <string name="pots_platform_pots">Pots</string>
+    <string name="pots_platform_dictation">Dictation</string>
+    <string name="pots_platform_handsfree">HandsFree</string>
+    <string name="pots_platform_note">Note</string>
+    <string name="pots_platform_games">Games</string>
+    <string name="pots_games_title">Games with Pots</string>
+    <string name="pots_games_exit">Back to chat</string>
+    <string name="pots_games_restart">Restart</string>
+    <string name="pots_games_close">Close</string>
+    <string name="pots_games_runner">Runner</string>
+    <string name="pots_games_pong">Pong</string>
+    <string name="pots_games_slingshot">Slingshot</string>
+    <string name="pots_games_platformer">Platformer</string>
+    <string name="pots_games_win">You won!</string>
+    <string name="pots_games_loss">Game over</string>
+    <string name="pots_games_runner_hint">Tap to jump</string>
+    <string name="pots_games_pong_hint">Drag to move the paddle</string>
+    <string name="pots_games_slingshot_hint">Pull back and release to shoot</string>
+    <string name="pots_games_platformer_left">Move left</string>
+    <string name="pots_games_platformer_right">Move right</string>
+    <string name="pots_games_platformer_jump">Jump</string>
+    <string name="pots_games_score">%1$d</string>
+    <string name="pots_voice_note_unavailable">Voice notes are not connected in this build</string>
 </resources>

@@ -48,6 +48,7 @@ import com.pusios.pots.media.applyMediaOptDefaults
 import com.pusios.pots.media.audioFlow
 import com.pusios.pots.media.audioFlowModels
 import com.pusios.pots.media.audioFlowModelsWithLocal
+import com.pusios.pots.media.compatibleMediaOptions
 import com.pusios.pots.media.compressReferenceToLimit
 import com.pusios.pots.media.createLocalTtsSynthesizer
 import com.pusios.pots.media.decodeMediaProject
@@ -269,8 +270,8 @@ class MediaStudioViewModel(
     }
 
     /** Drops selections the current model does not accept (spec §19.4 silent rollback). */
-    fun pruneParams(acceptedKeys: Set<String>) = _params.update { current ->
-        if (current.keys.any { it !in acceptedKeys }) current.filterKeys { it in acceptedKeys } else current
+    fun pruneParams(definitions: List<com.pusios.pots.media.MediaParamDef>) = _params.update { current ->
+        compatibleMediaOptions(current, definitions)
     }
 
     // -- Projects (spec §12): autosave, manual save, import, export ------------
@@ -787,6 +788,12 @@ class MediaStudioViewModel(
         if (_audioFlow.value == flow) return
         appSettings.setMediaAudioFlow(flow)
         _audioFlow.value = flow
+        // A flow switch changes the model schema. Do not carry option values
+        // from the previous audio model into the next generation.
+        val candidates = audioFlowModelsWithLocal(_models.value, flow, hasSunoHistory())
+        val selected = if (flow == AudioFlow.Tts) _selectedTtsModelId.value else _selectedMusicModelId.value
+        val model = candidates.firstOrNull { it.id == selected } ?: candidates.firstOrNull()
+        _params.update { current -> compatibleMediaOptions(current, model?.params.orEmpty()) }
         MediaLog.i("Audio flow selected: ${flow.storageKey}")
     }
 

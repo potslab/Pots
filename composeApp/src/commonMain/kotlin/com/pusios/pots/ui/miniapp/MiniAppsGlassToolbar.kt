@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -72,17 +73,17 @@ fun MiniAppsGlassToolbar(
             modifier = Modifier
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .horizontalScroll(rememberScrollState())
-                .shadow(10.dp, shape)
+                .shadow(3.dp, shape)
                 .clip(shape)
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
-                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f),
+                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                            MaterialTheme.colorScheme.surfaceContainer,
                         ),
                     ),
                 )
-                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)), shape)
+                .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shape)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -95,15 +96,15 @@ fun MiniAppsGlassToolbar(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
+            GlassChip(
+                label = stringResource(Res.string.mini_app_toolbar_configure),
+                onClick = onOpenLibrary,
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+            }
             if (apps.isNotEmpty()) {
                 pinned.forEach { app ->
                     AppIcon(app = app, onClick = { onOpenApp(app.id) })
-                }
-                GlassChip(
-                    label = stringResource(Res.string.mini_app_toolbar_configure),
-                    onClick = onOpenLibrary,
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
@@ -114,14 +115,14 @@ fun MiniAppsGlassToolbar(
 private fun AppIcon(app: MiniAppSummary, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Surface(
-        modifier = Modifier.size(46.dp).clip(shape).semantics { contentDescription = app.name }.handCursor(),
+        modifier = Modifier.size(48.dp).clip(shape).semantics { contentDescription = app.name }.handCursor(),
         shape = shape,
         color = accentColor(app.accent).copy(alpha = 0.22f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
         onClick = onClick,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(app.icon.ifBlank { "🧩" }, style = MaterialTheme.typography.titleMedium)
+            Icon(Icons.Default.Widgets, contentDescription = null, tint = accentColor(app.accent))
         }
     }
 }
@@ -139,7 +140,7 @@ private fun GlassIconButton(
 ) {
     Surface(
         modifier = Modifier
-            .size(46.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .semantics { this.contentDescription = contentDescription }
             .handCursor(),

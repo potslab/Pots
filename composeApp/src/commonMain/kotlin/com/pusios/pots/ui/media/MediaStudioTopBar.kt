@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -51,9 +55,9 @@ import com.pusios.pots.ui.handCursor
 internal val MediaStudioToolbarButtonSize = 36.dp
 
 /**
- * Потсик's size in the studio: twice a toolbar button. He stands left of the
- * top toolbar (the [MediaStudioScreenFull] anchor reports the spot), so he
- * does not cover the canvas.
+ * Потсик's size in the studio: twice the size of a toolbar button. He stands left of the
+ * top toolbar (his anchor is at TopStart, twice
+ * a button wide). The capsule is centred in the space to his right.
  */
 internal val MediaStudioPotsikSize = MediaStudioToolbarButtonSize * 2
 
@@ -94,6 +98,7 @@ internal fun MediaStudioTopBar(
     onOpenSequence: () -> Unit = {},
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        var expanded by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             // Потсик stands in the left margin (his anchor is at TopStart, twice
             // a button wide). The capsule is centred in the space to his right,
@@ -106,15 +111,22 @@ internal fun MediaStudioTopBar(
                 shadowElevation = 4.dp,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    TopBarIconButton(
+                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        if (expanded) "Скрыть инструменты" else "Показать инструменты",
+                        { expanded = !expanded },
+                    )
                     TopBarIconButton(Icons.Filled.AddPhotoAlternate, "Импортировать файл", onImport)
-                    TopBarIconButton(Icons.Filled.Brush, "Рисовать на канвасе", onDraw)
-                    TopBarIconButton(Icons.Filled.TextFields, "Добавить текст", onAddText)
-                    TopBarIconButton(Icons.Filled.Tune, "Выбрать модель", onOpenModels)
-                    TopBarIconButton(Icons.Filled.History, "Журнал генераций", onOpenHistory, badge = historyBadge)
-                    TopBarIconButton(Icons.Filled.FolderOpen, "Проекты медиа-студии", onOpenProjects)
+                    if (expanded) {
+                        TopBarIconButton(Icons.Filled.Brush, "Рисовать на канвасе", onDraw)
+                        TopBarIconButton(Icons.Filled.TextFields, "Добавить текст", onAddText)
+                        TopBarIconButton(Icons.Filled.Tune, "Выбрать модель", onOpenModels)
+                        TopBarIconButton(Icons.Filled.History, "Журнал генераций", onOpenHistory, badge = historyBadge)
+                        TopBarIconButton(Icons.Filled.FolderOpen, "Проекты медиа-студии", onOpenProjects)
+                    }
                     // The §12 save mark: an unobtrusive note that appears and fades.
                     AnimatedVisibility(
                         visible = projectSaved,
@@ -137,7 +149,7 @@ internal fun MediaStudioTopBar(
 
         Spacer(Modifier.size(6.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             var showFlowMenu by remember { mutableStateOf(false) }
             Box {
                 ModeSegment(

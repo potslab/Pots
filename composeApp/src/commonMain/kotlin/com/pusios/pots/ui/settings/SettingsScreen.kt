@@ -31,12 +31,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -461,73 +465,63 @@ private fun SettingsTabSelector(
     currentTab: SettingsTab,
     onSelectTab: (SettingsTab) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
-    // The strip is wider than the screen at large font scales, and the default tab
-    // (Services) sits far enough along that it opens half off the right edge. Track
-    // each pill's bounds so the selected one can be scrolled into view.
-    var viewportWidth by remember { mutableStateOf(0) }
-    val tabBounds = remember { mutableStateMapOf<SettingsTab, IntRange>() }
-
-    LaunchedEffect(currentTab, viewportWidth, tabBounds[currentTab]) {
-        val bounds = tabBounds[currentTab] ?: return@LaunchedEffect
-        if (viewportWidth == 0) return@LaunchedEffect
-        val target = when {
-            bounds.first < scrollState.value -> bounds.first
-            bounds.last > scrollState.value + viewportWidth -> bounds.last - viewportWidth
-            else -> return@LaunchedEffect
+    val ru = com.pusios.pots.LocalAppLanguageCode.current.startsWith("ru", true)
+    var expanded by remember { mutableStateOf(false) }
+    val labels = tabs.associateWith { tab ->
+        when (tab) {
+            SettingsTab.General -> stringResource(Res.string.settings_tab_general)
+            SettingsTab.Agent -> stringResource(Res.string.settings_tab_agent)
+            SettingsTab.Services -> stringResource(Res.string.settings_tab_services)
+            SettingsTab.Tools -> stringResource(Res.string.settings_tab_tools)
+            SettingsTab.Vault -> stringResource(Res.string.settings_tab_vault)
+            SettingsTab.Adb -> stringResource(Res.string.settings_tab_adb)
+            SettingsTab.Sandbox -> stringResource(Res.string.settings_tab_sandbox)
+            SettingsTab.Integrations -> stringResource(Res.string.settings_tab_integrations)
+            SettingsTab.Potsiki -> stringResource(Res.string.settings_tab_potsiki)
+            SettingsTab.Companion -> "Companion"
         }
-        scrollState.animateScrollTo(target.coerceIn(0, scrollState.maxValue))
     }
-
     Surface(
-        modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth().padding(vertical = 8.dp),
-        color = Color.Transparent,
+        onClick = { expanded = true },
+        modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).handCursor(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .padding(4.dp)
-                .onSizeChanged { viewportWidth = it.width }
-                .horizontalScroll(scrollState),
-        ) {
-            tabs.forEach { tab ->
-                val isSelected = currentTab == tab
-                Surface(
-                    modifier = Modifier
-                        .onGloballyPositioned { coordinates ->
-                            val start = coordinates.positionInParent().x.toInt()
-                            tabBounds[tab] = start..(start + coordinates.size.width)
-                        }
-                        .handCursor()
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onSelectTab(tab) },
-                    shape = RoundedCornerShape(50),
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                    } else {
-                        Color.Transparent
-                    },
-                ) {
-                    Text(
-                        text = when (tab) {
-                            SettingsTab.General -> stringResource(Res.string.settings_tab_general)
-                            SettingsTab.Agent -> stringResource(Res.string.settings_tab_agent)
-                            SettingsTab.Services -> stringResource(Res.string.settings_tab_services)
-                            SettingsTab.Tools -> stringResource(Res.string.settings_tab_tools)
-                            SettingsTab.Vault -> stringResource(Res.string.settings_tab_vault)
-                            SettingsTab.Adb -> stringResource(Res.string.settings_tab_adb)
-                            SettingsTab.Sandbox -> stringResource(Res.string.settings_tab_sandbox)
-                            SettingsTab.Integrations -> stringResource(Res.string.settings_tab_integrations)
-                            SettingsTab.Potsiki -> stringResource(Res.string.settings_tab_potsiki)
-                            SettingsTab.Companion -> "Сompanion"
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                    )
-                }
-            }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(labels[currentTab].orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Icon(Icons.Default.ExpandMore, if (ru) "Все разделы" else "All sections", tint = MaterialTheme.colorScheme.primary)
         }
+    }
+    if (expanded) {
+        var filter by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            confirmButton = { TextButton(onClick = { expanded = false }) { Text(if (ru) "Закрыть" else "Close") } },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        singleLine = true,
+                        label = { Text(if (ru) "Найти раздел" else "Find a section") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        val matches = labels.filterValues { it.contains(filter.trim(), ignoreCase = true) }
+                        if (matches.isEmpty()) Text(if (ru) "Нет совпадений" else "No matches", Modifier.padding(16.dp))
+                        matches.forEach { (tab, label) ->
+                            TextButton(onClick = {
+                                expanded = false
+                                onSelectTab(tab)
+                            }, modifier = Modifier.fillMaxWidth().handCursor()) {
+                                Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                                if (tab == currentTab) Icon(Icons.Default.Check, if (ru) "Выбрано" else "Selected")
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

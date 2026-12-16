@@ -3,28 +3,38 @@ package com.pusios.pots.ui.chat.composables
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,68 +92,78 @@ internal fun TopBar(
     mediaOpen: Boolean = false,
     onToggleMedia: (() -> Unit)? = null,
 ) {
-    if (navigationTabBar != null) {
-        Box(
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp),
-        ) {
-            Row(modifier = Modifier.align(Alignment.CenterStart)) {
-                LeadingButtons(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions, isChatHistoryEmpty, hasSavedConversations, onShowHistory, isSandboxAvailable, isSandboxOpen, isShellExecuting, onToggleSandbox)
+    val tools = remember { mutableStateOf(false) }
+    val ru = com.pusios.pots.LocalAppLanguageCode.current.startsWith("ru", true)
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            LeadingButtons(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions, isChatHistoryEmpty, hasSavedConversations, onShowHistory, isSandboxAvailable, isSandboxOpen, isShellExecuting, onToggleSandbox)
+        }
+        if (navigationTabBar != null) {
+            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { navigationTabBar() }
+        }
+        if (companionStatus != null) CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
+        if (handsFreeStatus != null && onToggleHandsFree != null) {
+            HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
+        }
+        Box {
+            FilledTonalIconButton(onClick = { tools.value = true }, modifier = Modifier.handCursor()) {
+                Icon(Icons.Default.MoreHoriz, if (ru) "Инструменты" else "Tools")
             }
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                navigationTabBar()
-            }
-            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
-                if (textToSpeech != null) {
-                    SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
-                }
-                if (companionStatus != null) {
-                    CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
-                }
-                if (handsFreeStatus != null && onToggleHandsFree != null) {
-                    HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
-                }
+            DropdownMenu(expanded = tools.value, onDismissRequest = { tools.value = false }) {
                 if (onToggleProfiles != null) {
-                    AgentProfilesButton(open = profilesOpen, onClick = onToggleProfiles)
+                    DropdownMenuItem(
+                        text = { Text(if (ru) "Агенты" else "Agents") },
+                        leadingIcon = { Icon(Icons.Default.Person, null) },
+                        onClick = {
+                            tools.value = false
+                            onToggleProfiles()
+                        },
+                    )
                 }
                 if (onToggleMiniApps != null) {
-                    MiniAppsButton(open = miniAppsOpen, onClick = onToggleMiniApps)
+                    DropdownMenuItem(
+                        text = { Text(if (ru) "Миниаппы" else "Mini apps") },
+                        leadingIcon = { Icon(Icons.Default.Widgets, null) },
+                        onClick = {
+                            tools.value = false
+                            onToggleMiniApps()
+                        },
+                    )
                 }
                 if (onToggleMedia != null) {
-                    MediaStudioButton(open = mediaOpen, onClick = onToggleMedia)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (mediaOpen) {
+                                    if (ru) "Вернуться в чат" else "Back to chat"
+                                } else if (ru) {
+                                    "Медиастудия"
+                                } else {
+                                    "Media studio"
+                                },
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Default.Brush, null) },
+                        onClick = {
+                            tools.value = false
+                            onToggleMedia()
+                        },
+                    )
                 }
-            }
-        }
-    } else {
-        Row {
-            LeadingButtons(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions, isChatHistoryEmpty, hasSavedConversations, onShowHistory, isSandboxAvailable, isSandboxOpen, isShellExecuting, onToggleSandbox)
-            Spacer(Modifier.weight(1f))
-            if (textToSpeech != null) {
-                SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
-            }
-            if (companionStatus != null) {
-                CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
-            }
-            if (handsFreeStatus != null && onToggleHandsFree != null) {
-                HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
-            }
-            IconButton(
-                modifier = Modifier.handCursor(),
-                onClick = onNavigateToSettings,
-            ) {
-                Icon(
-                    imageVector = vectorResource(Res.drawable.ic_settings),
-                    contentDescription = stringResource(Res.string.settings_content_description),
-                    tint = MaterialTheme.colorScheme.onBackground,
+                if (textToSpeech != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
+                        Text(if (ru) "Озвучка" else "Read aloud")
+                    }
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.settings_content_description)) },
+                    leadingIcon = { Icon(vectorResource(Res.drawable.ic_settings), null) },
+                    onClick = {
+                        tools.value = false
+                        onNavigateToSettings()
+                    },
                 )
-            }
-            if (onToggleProfiles != null) {
-                AgentProfilesButton(open = profilesOpen, onClick = onToggleProfiles)
-            }
-            if (onToggleMiniApps != null) {
-                MiniAppsButton(open = miniAppsOpen, onClick = onToggleMiniApps)
-            }
-            if (onToggleMedia != null) {
-                MediaStudioButton(open = mediaOpen, onClick = onToggleMedia)
             }
         }
     }

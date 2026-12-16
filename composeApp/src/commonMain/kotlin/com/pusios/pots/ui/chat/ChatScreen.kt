@@ -18,16 +18,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,13 +80,13 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pusios.pots.BackIcon
 import com.pusios.pots.TerminalLine
@@ -98,6 +100,7 @@ import com.pusios.pots.data.supportsAgenticFlows
 import com.pusios.pots.getBackgroundDispatcher
 import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
+import com.pusios.pots.handsfree.RecordingPhase
 import com.pusios.pots.handsfree.applyDictation
 import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.onDragAndDropEventDropped
@@ -119,6 +122,7 @@ import com.pusios.pots.ui.chat.composables.OnboardingFinalCard
 import com.pusios.pots.ui.chat.composables.OnboardingSuccessCard
 import com.pusios.pots.ui.chat.composables.OnboardingWizardCard
 import com.pusios.pots.ui.chat.composables.PendingSmsBanners
+import com.pusios.pots.ui.chat.composables.PotsPlatform
 import com.pusios.pots.ui.chat.composables.QuestionInput
 import com.pusios.pots.ui.chat.composables.ServiceSelector
 import com.pusios.pots.ui.chat.composables.TokenStatsDialog
@@ -133,6 +137,8 @@ import com.pusios.pots.ui.dynamicui.FrozenSubmission
 import com.pusios.pots.ui.dynamicui.LocalMiniAppRuntime
 import com.pusios.pots.ui.dynamicui.PotsUiRenderer
 import com.pusios.pots.ui.dynamicui.toSpeakableText
+import com.pusios.pots.ui.games.PotsGameKind
+import com.pusios.pots.ui.games.PotsGamesOverlay
 import com.pusios.pots.ui.handCursor
 import com.pusios.pots.ui.markdown.PotsUiBlock
 import com.pusios.pots.ui.markdown.parseMarkdown
@@ -194,7 +200,9 @@ import pots.composeapp.generated.resources.mini_app_save_backend_title
 import pots.composeapp.generated.resources.mini_app_save_content_description
 import pots.composeapp.generated.resources.mini_app_save_pin
 import pots.composeapp.generated.resources.mini_app_save_title
+import pots.composeapp.generated.resources.pots_voice_note_unavailable
 import pots.composeapp.generated.resources.scroll_to_bottom_content_description
+import kotlin.math.roundToInt
 
 @Composable
 fun ChatScreen(
@@ -243,6 +251,9 @@ fun ChatScreenContent(
     var questionInputText by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(""))
     }
+    // While a game is open the character steps aside: the game canvas is the
+    // active surface and he must not float over it.
+    var gamesVisible by remember { mutableStateOf(false) }
 
     // The character's stage. The app hands in the one the agent's tool writes
     // to; a preview that has no app behind it gets its own.
@@ -360,6 +371,7 @@ fun ChatScreenContent(
                     previewSandboxState = previewSandboxState,
                     previewSandboxLines = previewSandboxLines,
                     onOpenMiniApp = { runningMiniAppId = it },
+                    onGamesVisibilityChanged = { gamesVisible = it },
                     onSelectAgentProfile = { incoming ->
                         if (incoming.id == uiState.activeAgentProfileId || profileHandoff != null) return@ChatModeScreen
                         val outgoing = uiState.agentProfiles.firstOrNull { it.id == uiState.activeAgentProfileId }
@@ -377,7 +389,7 @@ fun ChatScreenContent(
             // the corner, which is what the sections outside the chat want.
             PotsikOverlay(
                 stage = stage,
-                look = if (profileHandoff == null) uiState.potsikLook else uiState.potsikLook.copy(isVisible = false),
+                look = if (profileHandoff == null && !gamesVisible) uiState.potsikLook else uiState.potsikLook.copy(isVisible = false),
                 phase = potsikPhase,
                 toolName = runningTool,
                 // A pinch is the only size dial there is: it ends on a size,
@@ -931,16 +943,20 @@ private fun ChatModeScreen(
     previewSandboxLines: ImmutableList<TerminalLine> = persistentListOf(),
     onOpenMiniApp: (String) -> Unit = {},
     onSelectAgentProfile: (AgentProfile) -> Unit = {},
+    onGamesVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val potsikStage = LocalPotsikStage.current
     var showHistorySheet by remember { mutableStateOf(false) }
     var showAgentProfilesToolbar by remember { mutableStateOf(false) }
-    var topBarHeightPx by remember { mutableStateOf(0) }
     var showMiniAppsToolbar by rememberSaveable { mutableStateOf(false) }
     var showMiniAppsSheet by remember { mutableStateOf(false) }
     var showTokenStats by remember { mutableStateOf(false) }
     var isSandboxOpen by rememberSaveable { mutableStateOf(initialSandboxOpen) }
     var isMediaOpen by rememberSaveable { mutableStateOf(false) }
+    var gamesOpen by remember { mutableStateOf(false) }
+    var gamesKind by remember { mutableStateOf<PotsGameKind?>(null) }
+    var voiceState by remember { mutableStateOf(PotsVoiceState()) }
+    val platformScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1024,6 +1040,19 @@ private fun ChatModeScreen(
         handsFree.setSpeechOutputEnabled(uiState.isSpeechOutputEnabled)
     }
 
+    // Dictation keeps the editable text: when the engine holds a final phrase
+    // for sending, close the session instead — the transcript is already in the
+    // composer and nothing is submitted.
+    LaunchedEffect(handsFreeRecording?.phase, voiceState.mode) {
+        if (voiceState.mode != PotsVoiceMode.Dictation) return@LaunchedEffect
+        if (handsFreeRecording?.phase == RecordingPhase.Sending) {
+            handsFree.finishListening()
+            voiceState = potsVoiceDictationHeld(voiceState, questionInputText.text).state
+        } else if (handsFreeRecording != null) {
+            voiceState = potsVoiceDictationTranscript(voiceState, handsFreeTranscript).state
+        }
+    }
+
     LaunchedEffect(uiState.composerPrefill) {
         val prefill = uiState.composerPrefill ?: return@LaunchedEffect
         onQuestionInputTextChange(
@@ -1098,11 +1127,15 @@ private fun ChatModeScreen(
     }
     val companionStatus by companionController.status.collectAsStateWithLifecycle()
     val companionEnabled by companionController.enabled.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize().screenBackground().navigationBarsPadding().statusBarsPadding().imePadding()) {
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    BoxWithConstraints(
+        Modifier.fillMaxSize().screenBackground().navigationBarsPadding().statusBarsPadding().imePadding(),
+    ) {
+        val layoutPolicy = potsLayoutPolicy(maxWidth.value.roundToInt(), density.fontScale, imeVisible)
         Column(Modifier.fillMaxSize()) {
             Box(
                 Modifier.onGloballyPositioned { coords ->
-                    topBarHeightPx = coords.size.height
                     runCatching { potsikStage.setTopInset(coords.boundsInWindow().bottom - potsikStage.areaOrigin.value.y) }
                 },
             ) {
@@ -1123,7 +1156,7 @@ private fun ChatModeScreen(
                         showHistorySheet = true
                     },
                     navigationTabBar = navigationTabBar,
-                    handsFreeStatus = handsFreeStatus.takeIf { handsFree.isSupported && (uiState.history.isNotEmpty() || handsFreeStatus != HandsFreeStatus.Idle) },
+                    handsFreeStatus = handsFreeStatus.takeIf { handsFree.isSupported },
                     onToggleHandsFree = {
                         when (handsFreeStatus) {
                             // While the agent talks, the button interrupts it instead of stopping
@@ -1140,21 +1173,74 @@ private fun ChatModeScreen(
                                 // The loop owns the voice while it runs: silence any
                                 // regular reply already being read out before the
                                 // microphone opens.
+                                val wasActive = handsFreeStatus != HandsFreeStatus.Idle
                                 textToSpeech?.stop()
                                 uiState.actions.setIsSpeaking(false, "")
                                 handsFree.toggle()
+                                // Keep the platform's active-mode highlight in step
+                                // with the top bar button.
+                                voiceState = if (wasActive) {
+                                    voiceState.copy(
+                                        mode = PotsVoiceMode.Off,
+                                        dictationDraft = if (voiceState.mode == PotsVoiceMode.Dictation) {
+                                            questionInputText.text.ifBlank { voiceState.dictationDraft }
+                                        } else {
+                                            voiceState.dictationDraft
+                                        },
+                                    )
+                                } else {
+                                    voiceState.copy(mode = PotsVoiceMode.HandsFree)
+                                }
                             }
                         }
                     },
                     companionStatus = companionStatus.takeIf { companionEnabled },
                     miniAppsOpen = showMiniAppsToolbar,
-                    onToggleMiniApps = { showMiniAppsToolbar = !showMiniAppsToolbar },
+                    onToggleMiniApps = {
+                        showAgentProfilesToolbar = false
+                        showMiniAppsToolbar = !showMiniAppsToolbar
+                    },
                     profilesOpen = showAgentProfilesToolbar,
-                    onToggleProfiles = { showAgentProfilesToolbar = !showAgentProfilesToolbar },
+                    onToggleProfiles = {
+                        showMiniAppsToolbar = false
+                        showAgentProfilesToolbar = !showAgentProfilesToolbar
+                    },
                     mediaOpen = isMediaOpen,
-                    onToggleMedia = { isMediaOpen = !isMediaOpen },
+                    onToggleMedia = {
+                        showMiniAppsToolbar = false
+                        showAgentProfilesToolbar = false
+                        isMediaOpen = !isMediaOpen
+                    },
                 )
             }
+
+            AgentProfilesToolbar(
+                visible = showAgentProfilesToolbar,
+                profiles = uiState.agentProfiles,
+                activeProfileId = uiState.activeAgentProfileId,
+                onSelectProfile = { profile ->
+                    showAgentProfilesToolbar = false
+                    onSelectAgentProfile(profile)
+                },
+            )
+
+            MiniAppsGlassToolbar(
+                visible = showMiniAppsToolbar,
+                apps = uiState.miniApps,
+                pinned = uiState.pinnedMiniApps,
+                onOpenApp = { id ->
+                    showMiniAppsToolbar = false
+                    onOpenMiniApp(id)
+                },
+                onOpenLibrary = {
+                    showMiniAppsToolbar = false
+                    showMiniAppsSheet = true
+                },
+                onNewApp = {
+                    showMiniAppsToolbar = false
+                    uiState.actions.newMiniAppSession()
+                },
+            )
 
             HeartbeatBanner(
                 visible = uiState.hasUnreadHeartbeat,
@@ -1185,7 +1271,18 @@ private fun ChatModeScreen(
                 )
             }
 
-            if (isMediaOpen) {
+            if (gamesOpen) {
+                PotsGamesOverlay(
+                    kind = gamesKind,
+                    onSelect = { gamesKind = it },
+                    onExit = {
+                        gamesOpen = false
+                        gamesKind = null
+                        onGamesVisibilityChanged(false)
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            } else if (isMediaOpen) {
                 val isPreview = LocalInspectionMode.current
                 val mediaViewModel = if (!isPreview) koinViewModel<com.pusios.pots.ui.media.MediaStudioViewModel>() else null
                 if (mediaViewModel != null) {
@@ -1600,7 +1697,54 @@ private fun ChatModeScreen(
             }
 
             // The media studio has its own single prompt field; the chat input stays hidden.
-            if (!isSandboxOpen && !isMediaOpen) {
+            if (!isSandboxOpen && !isMediaOpen && !gamesOpen) {
+                val selectVoiceMode: (PotsVoiceMode) -> Unit = { target ->
+                    keyboardController?.hide()
+                    val previous = voiceState
+                    val next = if (previous.mode == target) PotsVoiceMode.Off else target
+                    val transition = potsVoiceSelect(previous, next, noteAvailable = false)
+                    if (PotsVoiceEffect.UnavailableNoteRecorder in transition.effects) {
+                        platformScope.launch {
+                            snackbarHostState.showSnackbar(getString(Res.string.pots_voice_note_unavailable))
+                        }
+                    } else {
+                        voiceState = transition.state
+                        if (PotsVoiceEffect.CloseMicrophone in transition.effects) {
+                            if (previous.mode == PotsVoiceMode.Dictation) {
+                                handsFree.finishListening()
+                                voiceState = voiceState.copy(dictationDraft = questionInputText.text.ifBlank { previous.dictationDraft })
+                            } else {
+                                handsFree.stop()
+                            }
+                        }
+                        if (PotsVoiceEffect.OpenMicrophone in transition.effects) {
+                            textToSpeech?.stop()
+                            uiState.actions.setIsSpeaking(false, "")
+                            handsFree.start()
+                        }
+                    }
+                }
+                // «при открытой клавиатуре площадка сворачивается»
+                if (!layoutPolicy.platformCollapsed) {
+                    PotsPlatform(
+                        look = uiState.potsikLook,
+                        activeMode = voiceState.mode,
+                        scrollable = layoutPolicy.platformScrollable,
+                        onTogglePots = {
+                            uiState.actions.setPotsikLook(uiState.potsikLook.copy(isVisible = !uiState.potsikLook.isVisible))
+                        },
+                        onSelectDictation = { selectVoiceMode(PotsVoiceMode.Dictation) },
+                        onSelectHandsFree = { selectVoiceMode(PotsVoiceMode.HandsFree) },
+                        onSelectNote = { selectVoiceMode(PotsVoiceMode.Note) },
+                        onOpenGames = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus(force = true)
+                            gamesKind = null
+                            gamesOpen = true
+                            onGamesVisibilityChanged(true)
+                        },
+                    )
+                }
                 val recording = handsFreeRecording
                 if (recording != null) {
                     HandsFreeRecordingBar(
@@ -1660,37 +1804,6 @@ private fun ChatModeScreen(
                     installedSkills = uiState.installedSkills,
                 )
             }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset(0, topBarHeightPx) }
-                .zIndex(20f),
-        ) {
-            AgentProfilesToolbar(
-                visible = showAgentProfilesToolbar,
-                profiles = uiState.agentProfiles,
-                activeProfileId = uiState.activeAgentProfileId,
-                onSelectProfile = { profile ->
-                    showAgentProfilesToolbar = false
-                    onSelectAgentProfile(profile)
-                },
-            )
-
-            MiniAppsGlassToolbar(
-                visible = showMiniAppsToolbar,
-                apps = uiState.miniApps,
-                pinned = uiState.pinnedMiniApps,
-                onOpenApp = { id ->
-                    showMiniAppsToolbar = false
-                    onOpenMiniApp(id)
-                },
-                onOpenLibrary = { showMiniAppsSheet = true },
-                onNewApp = {
-                    showMiniAppsToolbar = false
-                    uiState.actions.newMiniAppSession()
-                },
-            )
         }
         SnackbarHost(
             hostState = snackbarHostState,

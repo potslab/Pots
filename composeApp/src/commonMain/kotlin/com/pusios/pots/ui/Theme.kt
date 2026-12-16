@@ -50,12 +50,32 @@ val gradientMagenta = Color(0xFFE040FB)
 fun Modifier.handCursor() = pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true)
 
 val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFBB86FC),
-    onPrimary = Color(0xFF000000),
-    surface = Color(0xFF1E1E1E),
-    background = Color(0xFF121212),
-    onBackground = Color(0xFFFFFFFF),
-    onSurface = Color(0xFFFFFFFF),
+    primary = Color(0xFFFFD54A),
+    onPrimary = Color(0xFF262006),
+    primaryContainer = Color(0xFF544314),
+    onPrimaryContainer = Color(0xFFFFE798),
+    secondary = Color(0xFF62E7D7),
+    onSecondary = Color(0xFF042E2C),
+    secondaryContainer = Color(0xFF124942),
+    onSecondaryContainer = Color(0xFF98FFF1),
+    tertiary = Color(0xFFBCAEFF),
+    onTertiary = Color(0xFF271851),
+    tertiaryContainer = Color(0xFF40346B),
+    onTertiaryContainer = Color(0xFFEAE3FF),
+    background = Color(0xFF0C111B),
+    surface = Color(0xFF151D2B),
+    onSurface = Color(0xFFF1F5FC),
+    onBackground = Color(0xFFF1F5FC),
+    surfaceVariant = Color(0xFF253245),
+    onSurfaceVariant = Color(0xFFC2CCDC),
+    surfaceContainerLowest = Color(0xFF090E16),
+    surfaceContainerLow = Color(0xFF111925),
+    surfaceContainer = Color(0xFF192331),
+    surfaceContainerHigh = Color(0xFF202D40),
+    surfaceContainerHighest = Color(0xFF28374B),
+    outline = Color(0xFF8E9EB4),
+    outlineVariant = Color(0xFF36455B),
+    error = Color(0xFFFF918B),
 )
 
 fun ColorScheme.withBlackBackground(): ColorScheme = copy(

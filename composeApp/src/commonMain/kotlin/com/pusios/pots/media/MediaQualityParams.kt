@@ -110,9 +110,17 @@ internal fun mediaToolbarParams(model: MediaModel?): List<MediaToolbarChip> {
  * The sound toggle rides its catalog default until the user flips it.
  * Explicit user selections are never overridden.
  */
+internal fun compatibleMediaOptions(opts: Map<String, String>, definitions: List<MediaParamDef>): Map<String, String> {
+    val byKey = definitions.associateBy { it.key }
+    return opts.filter { (key, value) ->
+        val definition = byKey[key]
+        definition != null && (definition.options.isEmpty() || definition.options.any { it.value == value })
+    }
+}
+
 internal fun applyMediaOptDefaults(opts: Map<String, String>, model: MediaModel?, savedQuality: String? = null): Map<String, String> {
     model ?: return opts
-    var result = opts
+    var result = compatibleMediaOptions(opts, model.params)
     val qualityAxis = model.qualitySelectorAxis()
     if (qualityAxis != null && "quality" !in result) {
         val values = qualityAxis.options.map { it.value }
