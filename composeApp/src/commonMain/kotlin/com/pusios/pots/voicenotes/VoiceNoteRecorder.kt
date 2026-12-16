@@ -52,6 +52,15 @@ class VoiceNoteRecorder(private val files: VoiceNoteFiles) {
     }
 
     /**
+     * Отменяет запись: удаляет недописанный WAV и забывает сессию. Отмена
+     * пользователем не должна оставлять осиротевший файл в хранилище.
+     */
+    fun abort(session: Session) {
+        states.remove(session.id)
+        files.delete(session.path)
+    }
+
+    /**
      * Переписывает 44-байтный заголовок в начале файла фактической длиной
      * данных из файла и возвращает число сэмплов.
      */

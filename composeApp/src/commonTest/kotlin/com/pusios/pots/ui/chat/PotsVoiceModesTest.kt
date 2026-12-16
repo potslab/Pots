@@ -158,4 +158,55 @@ class PotsVoiceModesTest {
         assertEquals("нет места", failed.state.noteError)
         assertTrue(PotsVoiceEffect.CloseMicrophone in failed.effects)
     }
+
+    @Test
+    fun `connected note mode shares the microphone like every other mode`() {
+        val started = potsVoiceSelect(PotsVoiceState(), PotsVoiceMode.Note, noteAvailable = true)
+        assertEquals(PotsVoiceMode.Note, started.state.mode)
+        assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), started.effects)
+
+        // Tapping the active note chip closes it without reopening the mic.
+        val closed = potsVoiceSelect(started.state, PotsVoiceMode.Note, noteAvailable = true)
+        assertEquals(PotsVoiceMode.Off, closed.state.mode)
+        assertEquals(listOf(PotsVoiceEffect.CloseMicrophone), closed.effects)
+
+        // Switching note -> dictation closes the note recorder before opening the mic.
+        val toDictation = potsVoiceSelect(started.state, PotsVoiceMode.Dictation, noteAvailable = true)
+        assertEquals(PotsVoiceMode.Dictation, toDictation.state.mode)
+        assertEquals(
+            listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.OpenMicrophone),
+            toDictation.effects,
+        )
+
+        // Entering note from another mode follows the same close-then-open order.
+        val fromHandsFree = potsVoiceSelect(
+            PotsVoiceState(mode = PotsVoiceMode.HandsFree),
+            PotsVoiceMode.Note,
+            noteAvailable = true,
+        )
+        assertEquals(PotsVoiceMode.Note, fromHandsFree.state.mode)
+        assertEquals(
+            listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.OpenMicrophone),
+            fromHandsFree.effects,
+        )
+    }
+
+    @Test
+    fun `saved voice note turns the mode off and keeps the text without starting a microphone`() {
+        var state = potsVoiceSelect(PotsVoiceState(), PotsVoiceMode.Note, noteAvailable = true).state
+        state = potsVoiceNoteUpdated(state, "черновик").state
+        val saved = potsVoiceNoteSaved(state, "купить хлеб")
+        assertEquals(PotsVoiceMode.Off, saved.state.mode)
+        assertEquals("купить хлеб", saved.state.noteDraft)
+        assertEquals(null, saved.state.noteError)
+        assertFalse(PotsVoiceEffect.OpenMicrophone in saved.effects)
+    }
+
+    @Test
+    fun `note transcript updates are ignored once the mode is no longer note`() {
+        val off = PotsVoiceState(mode = PotsVoiceMode.Off, noteDraft = "старое")
+        val update = potsVoiceNoteUpdated(off, "новое")
+        assertEquals(off, update.state)
+        assertTrue(update.effects.isEmpty())
+    }
 }

@@ -62,6 +62,7 @@ import pots.composeapp.generated.resources.ic_volume_off
 import pots.composeapp.generated.resources.ic_volume_up
 import pots.composeapp.generated.resources.mini_app_toolbar_content_description
 import pots.composeapp.generated.resources.new_chat_content_description
+import pots.composeapp.generated.resources.pots_voice_notes_title
 import pots.composeapp.generated.resources.sandbox_content_description
 import pots.composeapp.generated.resources.settings_content_description
 import pots.composeapp.generated.resources.toggle_speech_output_content_description
@@ -91,6 +92,7 @@ internal fun TopBar(
     onToggleProfiles: (() -> Unit)? = null,
     mediaOpen: Boolean = false,
     onToggleMedia: (() -> Unit)? = null,
+    onOpenVoiceNotes: (() -> Unit)? = null,
 ) {
     val tools = remember { mutableStateOf(false) }
     val ru = com.pusios.pots.LocalAppLanguageCode.current.startsWith("ru", true)
@@ -147,6 +149,16 @@ internal fun TopBar(
                         onClick = {
                             tools.value = false
                             onToggleMedia()
+                        },
+                    )
+                }
+                if (onOpenVoiceNotes != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.pots_voice_notes_title)) },
+                        leadingIcon = { Icon(Icons.Filled.Mic, null) },
+                        onClick = {
+                            tools.value = false
+                            onOpenVoiceNotes()
                         },
                     )
                 }

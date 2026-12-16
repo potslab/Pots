@@ -36,6 +36,13 @@ class PcmChunkRecorder {
     private var finished = false
     private var totalBytes = 0L
 
+    /**
+     * Необязательный приёмник принятых чанков — потоковая запись WAV диктофона.
+     * Зовётся вне [lock] с копией чанка, поэтому медленный диск не блокирует
+     * read-loop распознавания; перекрытые/отброшенные чанки сюда не попадают.
+     */
+    var chunkSink: ((ByteArray) -> Unit)? = null
+
     fun begin() = synchronized(lock) {
         chunks.clear()
         totalBytes = 0L
@@ -43,13 +50,18 @@ class PcmChunkRecorder {
         finished = false
     }
 
-    fun offer(chunk: ByteArray, sessionByteOffset: Long) = synchronized(lock) {
-        if (!active || finished) return@synchronized
-        if (chunk.isEmpty()) return@synchronized
-        // Дубли от перекрытия окна не дублируем: offset уже покрыт.
-        if (sessionByteOffset < totalBytes) return@synchronized
-        chunks += chunk.copyOf()
-        totalBytes = sessionByteOffset + chunk.size
+    fun offer(chunk: ByteArray, sessionByteOffset: Long) {
+        val accepted = synchronized(lock) {
+            if (!active || finished) return
+            if (chunk.isEmpty()) return
+            // Дубли от перекрытия окна не дублируем: offset уже покрыт.
+            if (sessionByteOffset < totalBytes) return
+            val copy = chunk.copyOf()
+            chunks += copy
+            totalBytes = sessionByteOffset + copy.size
+            copy
+        }
+        chunkSink?.invoke(accepted)
     }
 
     /** Оставляет PCM пользователю; дальнейшие offer игнорируются до следующего [begin]. */

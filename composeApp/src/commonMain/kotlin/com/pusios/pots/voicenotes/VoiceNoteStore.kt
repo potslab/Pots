@@ -117,8 +117,18 @@ class VoiceNoteStore(
     private val clock: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
     private val uuid: () -> String = { kotlin.uuid.Uuid.random().toString() },
     private val vault: VoiceNoteSink? = null,
+    /**
+     * Настроен ли сейчас vault. Sink создаётся платформой один раз, а
+     * пользователь может указать или очистить путь в настройках по ходу
+     * сессии; без настроенного vault заметка молча остаётся черновиком,
+     * а не падает на записи в vault.
+     */
+    private val vaultConfigured: () -> Boolean = { true },
 ) {
     private val notes = linkedMapOf<String, VoiceNote>()
+
+    /** Vault, если он и настроен, и передан; иначе null — локальный черновик. */
+    private fun activeVault(): VoiceNoteSink? = vault?.takeIf { vaultConfigured() }
 
     init {
         // Восстанавливаем список из локальных Markdown заметок при старте:
@@ -161,7 +171,7 @@ class VoiceNoteStore(
         )
         files.atomicWrite(note.markdownPath, renderMarkdown(note).encodeToByteArray())
         notes[note.id] = note
-        if (vault == null) return note
+        if (activeVault() == null) return note
         return pushToVault(note, includeAudio = true)
     }
 
@@ -208,7 +218,7 @@ class VoiceNoteStore(
      */
     suspend fun syncToVault(id: String): VoiceNote {
         val note = notes[id] ?: throw NoSuchElementException("Заметка не найдена: $id")
-        if (vault == null) return note
+        if (activeVault() == null) return note
         return pushToVault(note, includeAudio = true)
     }
 
@@ -223,7 +233,8 @@ class VoiceNoteStore(
      * удаления/повторного синка.
      */
     private suspend fun saveWithOptionalVault(updated: VoiceNote, previous: VoiceNote): VoiceNote {
-        if (vault != null && previous.vaultPath != null) {
+        val sink = activeVault()
+        if (sink != null && previous.vaultPath != null) {
             val pending = updated.copy(isDraft = true)
             files.atomicWrite(pending.markdownPath, renderMarkdown(pending).encodeToByteArray())
             notes[pending.id] = pending
@@ -241,7 +252,7 @@ class VoiceNoteStore(
      * остаётся черновиком, а исключение уходит вызывающему.
      */
     private suspend fun pushToVault(note: VoiceNote, includeAudio: Boolean): VoiceNote {
-        val sink = vault ?: return note
+        val sink = activeVault() ?: return note
         val vaultMdPath = "$VOICE_NOTE_VAULT_FOLDER/${note.fileName}.md"
         val audioFileName = note.audioFileName
         if (includeAudio && audioFileName != null) {
@@ -267,7 +278,7 @@ class VoiceNoteStore(
      */
     suspend fun delete(id: String): Boolean {
         val note = notes[id] ?: return false
-        val sink = vault
+        val sink = activeVault()
         if (sink != null && note.vaultPath != null) {
             sink.delete(note.vaultPath)
             note.audioFileName?.let { sink.delete("$VOICE_NOTE_VAULT_FOLDER/$it") }

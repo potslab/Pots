@@ -21,3 +21,10 @@ interface VoiceNoteSink {
 
 /** Каталог внутри vault, куда падают диктофонные заметки. */
 const val VOICE_NOTE_VAULT_FOLDER = "Voice Notes"
+
+/**
+ * Платформенный приёмник Obsidian vault по настройкам приложения или null,
+ * когда платформа его не поддерживает. Настроен ли vault прямо сейчас,
+ * решает [VoiceNoteStore] через `vaultConfigured`.
+ */
+expect fun createVoiceNoteVaultSink(appSettings: com.pusios.pots.data.AppSettings): VoiceNoteSink?

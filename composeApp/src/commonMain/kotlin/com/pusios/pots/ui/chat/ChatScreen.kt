@@ -53,8 +53,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,9 +91,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pusios.pots.BackIcon
+import com.pusios.pots.Platform
 import com.pusios.pots.TerminalLine
 import com.pusios.pots.companion.CompanionController
 import com.pusios.pots.companion.CompanionStatus
+import com.pusios.pots.currentPlatform
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.Service
@@ -128,6 +132,7 @@ import com.pusios.pots.ui.chat.composables.TokenStatsDialog
 import com.pusios.pots.ui.chat.composables.TopBar
 import com.pusios.pots.ui.chat.composables.TrailingIcon
 import com.pusios.pots.ui.chat.composables.UserMessage
+import com.pusios.pots.ui.chat.composables.VoiceNoteRecordingBar
 import com.pusios.pots.ui.chat.composables.WaitingResponseRow
 import com.pusios.pots.ui.chat.composables.uiErrorText
 import com.pusios.pots.ui.components.VerticalScrollbarForList
@@ -158,6 +163,12 @@ import com.pusios.pots.ui.settings.SandboxUiState
 import com.pusios.pots.ui.settings.SandboxViewModel
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import com.pusios.pots.ui.tts.sayChunked
+import com.pusios.pots.ui.voicenotes.VoiceNoteSheet
+import com.pusios.pots.voicenotes.VoiceNoteController
+import com.pusios.pots.voicenotes.VoiceNoteNotice
+import com.pusios.pots.voicenotes.VoiceNoteRecorder
+import com.pusios.pots.voicenotes.VoiceNoteStore
+import com.pusios.pots.voicenotes.VoiceNoteUiState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -199,7 +210,18 @@ import pots.composeapp.generated.resources.mini_app_save_backend_title
 import pots.composeapp.generated.resources.mini_app_save_content_description
 import pots.composeapp.generated.resources.mini_app_save_pin
 import pots.composeapp.generated.resources.mini_app_save_title
-import pots.composeapp.generated.resources.pots_voice_note_unavailable
+import pots.composeapp.generated.resources.pots_voice_note_deleted
+import pots.composeapp.generated.resources.pots_voice_note_draft_saved
+import pots.composeapp.generated.resources.pots_voice_note_failed
+import pots.composeapp.generated.resources.pots_voice_note_failed_kept
+import pots.composeapp.generated.resources.pots_voice_note_not_supported
+import pots.composeapp.generated.resources.pots_voice_note_operation_failed
+import pots.composeapp.generated.resources.pots_voice_note_saved
+import pots.composeapp.generated.resources.pots_voice_note_synced
+import pots.composeapp.generated.resources.pots_voice_note_translate_failed
+import pots.composeapp.generated.resources.pots_voice_note_translated_done
+import pots.composeapp.generated.resources.pots_voice_note_updated
+import pots.composeapp.generated.resources.pots_voice_notes_open
 import pots.composeapp.generated.resources.scroll_to_bottom_content_description
 import kotlin.math.roundToInt
 
@@ -311,6 +333,32 @@ fun ChatScreenContent(
         }
     }
 
+    // Голосовые заметки: те же STT/микрофон, что у диктовки, но отдельный
+    // ручной диктофон с потоковой записью WAV. На платформах без файлового
+    // хранилища заметок (iOS/wasm) режим честно недоступен.
+    val voiceNotesSupported = !isPreview &&
+        currentPlatform !is Platform.Web &&
+        currentPlatform !is Platform.Mobile.Ios
+    val voiceNoteStore: VoiceNoteStore? = if (voiceNotesSupported) koinInject<VoiceNoteStore>() else null
+    val voiceNoteRecorder: VoiceNoteRecorder? = if (voiceNotesSupported) koinInject<VoiceNoteRecorder>() else null
+    val voiceNotes = remember(speechToText, voiceNoteStore, voiceNoteRecorder) {
+        if (voiceNoteStore != null && voiceNoteRecorder != null) {
+            VoiceNoteController(
+                scope = handsFreeScope,
+                speechToText = speechToText,
+                recorder = voiceNoteRecorder,
+                store = voiceNoteStore,
+            )
+        } else {
+            null
+        }
+    }
+    val fallbackVoiceNoteState = remember { MutableStateFlow(VoiceNoteUiState()) }
+    val voiceNoteState by (voiceNotes?.state ?: fallbackVoiceNoteState).collectAsStateWithLifecycle()
+    DisposableEffect(voiceNotes) {
+        onDispose { voiceNotes?.cancel() }
+    }
+
     // Shared text opens a new chat; leave Pots Build so the composer is visible.
     LaunchedEffect(uiState.composerPrefill) {
         if (uiState.composerPrefill != null && isPotsBuildOpen) {
@@ -371,6 +419,8 @@ fun ChatScreenContent(
                     previewSandboxLines = previewSandboxLines,
                     onOpenMiniApp = { runningMiniAppId = it },
                     onGamesVisibilityChanged = { gamesVisible = it },
+                    voiceNotes = voiceNotes,
+                    voiceNoteState = voiceNoteState,
                     onSelectAgentProfile = { incoming ->
                         if (incoming.id == uiState.activeAgentProfileId || profileHandoff != null) return@ChatModeScreen
                         val outgoing = uiState.agentProfiles.firstOrNull { it.id == uiState.activeAgentProfileId }
@@ -943,9 +993,12 @@ private fun ChatModeScreen(
     onOpenMiniApp: (String) -> Unit = {},
     onSelectAgentProfile: (AgentProfile) -> Unit = {},
     onGamesVisibilityChanged: (Boolean) -> Unit = {},
+    voiceNotes: VoiceNoteController? = null,
+    voiceNoteState: VoiceNoteUiState = VoiceNoteUiState(),
 ) {
     val potsikStage = LocalPotsikStage.current
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showVoiceNotes by remember { mutableStateOf(false) }
     var showAgentProfilesToolbar by remember { mutableStateOf(false) }
     var showMiniAppsToolbar by rememberSaveable { mutableStateOf(false) }
     var showMiniAppsSheet by remember { mutableStateOf(false) }
@@ -1046,6 +1099,75 @@ private fun ChatModeScreen(
     }
     LaunchedEffect(uiState.isSpeechOutputEnabled) {
         handsFree.setSpeechOutputEnabled(uiState.isSpeechOutputEnabled)
+    }
+
+    // Живой текст диктофонной заметки держит платформу и черновик в одном
+    // состоянии (`potsVoiceNoteUpdated`), пока идёт запись.
+    LaunchedEffect(voiceNoteState.active, voiceNoteState.transcript) {
+        if (voiceNoteState.active) {
+            voiceState = potsVoiceNoteUpdated(voiceState, voiceNoteState.transcript).state
+        }
+    }
+
+    // Итог сессии заметки или CRUD-операции: snackbar, платформа и черновик.
+    LaunchedEffect(voiceNoteState.notice) {
+        val notice = voiceNoteState.notice ?: return@LaunchedEffect
+        when (notice) {
+            is VoiceNoteNotice.Saved -> {
+                // Если пользователь уже переключил режим (например, Note →
+                // Dictation), поздний итог заметки не должен гасить новый чип.
+                if (voiceState.mode == PotsVoiceMode.Note) {
+                    voiceState = potsVoiceNoteSaved(voiceState, voiceNoteState.transcript).state
+                }
+                val message = getString(
+                    if (notice.isDraft) Res.string.pots_voice_note_draft_saved else Res.string.pots_voice_note_saved,
+                )
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = getString(Res.string.pots_voice_notes_open),
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) showVoiceNotes = true
+            }
+
+            is VoiceNoteNotice.Failed -> {
+                if (voiceState.mode == PotsVoiceMode.Note) {
+                    voiceState = potsVoiceNoteFailed(voiceState, notice.reason).state
+                }
+                val message = getString(
+                    if (notice.draftKept) Res.string.pots_voice_note_failed_kept else Res.string.pots_voice_note_failed,
+                )
+                snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Long)
+            }
+
+            is VoiceNoteNotice.Updated -> snackbarHostState.showSnackbar(
+                message = getString(Res.string.pots_voice_note_updated),
+                duration = SnackbarDuration.Short,
+            )
+
+            is VoiceNoteNotice.Deleted -> snackbarHostState.showSnackbar(
+                message = getString(Res.string.pots_voice_note_deleted),
+                duration = SnackbarDuration.Short,
+            )
+
+            is VoiceNoteNotice.Translated -> snackbarHostState.showSnackbar(
+                message = getString(
+                    if (notice.translated) Res.string.pots_voice_note_translated_done else Res.string.pots_voice_note_translate_failed,
+                ),
+                duration = SnackbarDuration.Short,
+            )
+
+            is VoiceNoteNotice.Synced -> snackbarHostState.showSnackbar(
+                message = getString(Res.string.pots_voice_note_synced),
+                duration = SnackbarDuration.Short,
+            )
+
+            is VoiceNoteNotice.OperationFailed -> snackbarHostState.showSnackbar(
+                message = getString(Res.string.pots_voice_note_operation_failed),
+                duration = SnackbarDuration.Short,
+            )
+        }
+        voiceNotes?.clearNotice()
     }
 
     LaunchedEffect(uiState.composerPrefill) {
@@ -1196,6 +1318,14 @@ private fun ChatModeScreen(
                         showMiniAppsToolbar = false
                         showAgentProfilesToolbar = false
                         isMediaOpen = !isMediaOpen
+                    },
+                    onOpenVoiceNotes = if (voiceNotes != null) {
+                        {
+                            keyboardController?.hide()
+                            showVoiceNotes = true
+                        }
+                    } else {
+                        null
                     },
                 )
             }
@@ -1689,30 +1819,34 @@ private fun ChatModeScreen(
                     val previous = voiceState
                     // potsVoiceSelect toggles the active mode off; passing the
                     // tapped target keeps one convention for every chip.
-                    val transition = potsVoiceSelect(previous, target, noteAvailable = false)
+                    val transition = potsVoiceSelect(previous, target, noteAvailable = voiceNotes != null)
                     if (PotsVoiceEffect.UnavailableNoteRecorder in transition.effects) {
                         platformScope.launch {
-                            snackbarHostState.showSnackbar(getString(Res.string.pots_voice_note_unavailable))
+                            snackbarHostState.showSnackbar(getString(Res.string.pots_voice_note_not_supported))
                         }
                     } else {
                         voiceState = transition.state
                         if (PotsVoiceEffect.CloseMicrophone in transition.effects) {
-                            if (previous.mode == PotsVoiceMode.Dictation) {
-                                handsFree.finishListening()
-                            } else {
-                                handsFree.stop()
+                            when (previous.mode) {
+                                // Закрытие заметки сохраняет запись и пару файлов;
+                                // голосовые режимы закрываются как раньше.
+                                PotsVoiceMode.Note -> voiceNotes?.stop()
+
+                                PotsVoiceMode.Dictation -> handsFree.finishListening()
+
+                                else -> handsFree.stop()
                             }
                         }
                         if (PotsVoiceEffect.OpenMicrophone in transition.effects) {
                             textToSpeech?.stop()
                             uiState.actions.setIsSpeaking(false, "")
-                            // Dictation opens the controller's manual session: it
-                            // writes text and never sends, unlike the hands-free
-                            // dialogue.
-                            if (transition.state.mode == PotsVoiceMode.Dictation) {
-                                handsFree.startManual()
-                            } else {
-                                handsFree.start()
+                            // Each mode opens its own session: the note recorder
+                            // streams PCM to WAV + STT, dictation writes text and
+                            // never sends, hands-free runs the dialogue loop.
+                            when (transition.state.mode) {
+                                PotsVoiceMode.Note -> voiceNotes?.start()
+                                PotsVoiceMode.Dictation -> handsFree.startManual()
+                                else -> handsFree.start()
                             }
                         }
                     }
@@ -1740,6 +1874,21 @@ private fun ChatModeScreen(
                     )
                 }
                 val recording = handsFreeRecording
+                if (voiceNoteState.active || voiceNoteState.finishing) {
+                    VoiceNoteRecordingBar(
+                        state = voiceNoteState,
+                        onStop = { voiceNotes?.stop() },
+                        onCancel = {
+                            voiceNotes?.cancel()
+                            // Микрофон закрыт вместе с записью: подсветка чипа уходит.
+                            voiceState = potsVoiceSelect(
+                                voiceState,
+                                PotsVoiceMode.Off,
+                                noteAvailable = voiceNotes != null,
+                            ).state
+                        },
+                    )
+                }
                 if (recording != null) {
                     HandsFreeRecordingBar(
                         recording = recording,
@@ -1830,6 +1979,21 @@ private fun ChatModeScreen(
             actions = uiState.actions,
             onDismiss = { showHistorySheet = false },
             onConversationSelected = { isSandboxOpen = false },
+        )
+    }
+
+    if (showVoiceNotes && voiceNotes != null) {
+        VoiceNoteSheet(
+            state = voiceNoteState,
+            services = uiState.availableServices,
+            onDismiss = { showVoiceNotes = false },
+            onEditText = { id, text -> voiceNotes.saveTextEdit(id, text) },
+            onDelete = { id -> voiceNotes.deleteNote(id) },
+            onTranslate = { id, language, instanceId, modelId ->
+                voiceNotes.translate(id, language, instanceId, modelId)
+            },
+            onSync = { id -> voiceNotes.syncNote(id) },
+            onPlay = { id -> voiceNotes.playbackBytes(id) },
         )
     }
 

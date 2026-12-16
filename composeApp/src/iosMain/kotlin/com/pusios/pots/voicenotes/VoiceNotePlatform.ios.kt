@@ -5,6 +5,8 @@ actual fun createVoiceNoteFiles(): VoiceNoteFiles = throw UnsupportedOperationEx
     "Voice notes are not available on iOS yet.",
 )
 
+actual fun createVoiceNoteVaultSink(appSettings: com.pusios.pots.data.AppSettings): VoiceNoteSink? = null
+
 actual fun createVoiceNotePlayer(): VoiceNotePlayer = UnsupportedVoiceNotePlayer
 
 private object UnsupportedVoiceNotePlayer : VoiceNotePlayer {

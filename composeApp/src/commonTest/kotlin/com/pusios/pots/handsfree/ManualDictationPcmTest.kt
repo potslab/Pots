@@ -263,4 +263,21 @@ class ManualDictationPcmTest {
         recorder.offer(ByteArray(50), 100)
         assertEquals(150L, recorder.byteCount())
     }
+
+    @Test
+    fun acceptedChunksAreForwardedToTheStreamingSinkOnce() {
+        val recorder = PcmChunkRecorder()
+        val forwarded = mutableListOf<List<Byte>>()
+        recorder.chunkSink = { chunk -> forwarded += chunk.toList() }
+        recorder.begin()
+        recorder.offer(byteArrayOf(1, 2, 3), 0)
+        recorder.offer(byteArrayOf(4, 5, 6), 1) // перекрытие — не дублируем
+        recorder.offer(byteArrayOf(4, 5), 3)
+        assertEquals(2, forwarded.size, "в потоковый WAV уходят только принятые чанки")
+        assertEquals(listOf<Byte>(1, 2, 3), forwarded[0])
+        assertEquals(listOf<Byte>(4, 5), forwarded[1])
+        recorder.finish()
+        recorder.offer(byteArrayOf(9), 5)
+        assertEquals(2, forwarded.size, "после finish чанки не пишутся")
+    }
 }

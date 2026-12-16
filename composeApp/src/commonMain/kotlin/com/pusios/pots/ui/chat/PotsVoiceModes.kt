@@ -100,6 +100,12 @@ fun potsVoiceNoteUpdated(state: PotsVoiceState, text: String): PotsVoiceTransiti
     return PotsVoiceTransition(state.copy(noteDraft = text), emptyList())
 }
 
+/** A saved voice-note session turns the platform off and keeps the saved text. */
+fun potsVoiceNoteSaved(state: PotsVoiceState, text: String): PotsVoiceTransition = PotsVoiceTransition(
+    state = state.copy(mode = PotsVoiceMode.Off, noteDraft = text, noteError = null),
+    effects = emptyList(),
+)
+
 /** A failed voice-note session keeps its draft and reports the error. */
 fun potsVoiceNoteFailed(state: PotsVoiceState, reason: String): PotsVoiceTransition = PotsVoiceTransition(
     state = state.copy(mode = PotsVoiceMode.Off, noteError = reason),

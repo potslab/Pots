@@ -208,6 +208,25 @@ val appModule = module {
         )
     }
     single<DataRepository> { get<RemoteDataRepository>() }
+    single<com.pusios.pots.voicenotes.VoiceNoteFiles> { com.pusios.pots.voicenotes.createVoiceNoteFiles() }
+    single { com.pusios.pots.voicenotes.VoiceNoteRecorder(get()) }
+    single {
+        val settings = get<AppSettings>()
+        val repository = get<DataRepository>()
+        com.pusios.pots.voicenotes.VoiceNoteStore(
+            files = get(),
+            model = com.pusios.pots.voicenotes.VoiceNoteModel { request ->
+                repository.askOnce(
+                    system = request.system,
+                    user = request.user,
+                    instanceId = request.instanceId,
+                    modelIdOverride = request.modelIdOverride,
+                )
+            },
+            vault = com.pusios.pots.voicenotes.createVoiceNoteVaultSink(settings),
+            vaultConfigured = { settings.getObsidianVaultUri().isNotBlank() },
+        )
+    }
     single<SplinterlandsBattleRunner> {
         SplinterlandsBattleRunner(get(), get(), get<DataRepository>(), get<DaemonController>())
     }

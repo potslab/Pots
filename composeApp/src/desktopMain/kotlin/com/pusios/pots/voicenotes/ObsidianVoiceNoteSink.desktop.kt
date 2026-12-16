@@ -6,6 +6,8 @@ import java.io.File
 /** Vault на Desktop — обычный каталог из настроек (`KEY_OBSIDIAN_VAULT_URI`). */
 fun createObsidianVoiceNoteSink(appSettings: AppSettings): VoiceNoteSink = DesktopObsidianVoiceNoteSink(appSettings)
 
+actual fun createVoiceNoteVaultSink(appSettings: AppSettings): VoiceNoteSink? = createObsidianVoiceNoteSink(appSettings)
+
 private class DesktopObsidianVoiceNoteSink(
     private val appSettings: AppSettings,
 ) : VoiceNoteSink {

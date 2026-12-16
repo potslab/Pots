@@ -220,6 +220,33 @@ class VoiceNoteStoreTest {
     }
 
     @Test
+    fun unconfiguredVaultKeepsLocalDraftWithoutTouchingTheSink() = runTest {
+        val files = FakeFiles()
+        files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2, 3))
+        val vault = MemoryVault()
+        val s = VoiceNoteStore(
+            files = files,
+            model = RecordingModel(),
+            clock = { 1_760_000_000_000L },
+            uuid = { "note-local" },
+            vault = vault,
+            vaultConfigured = { false },
+        )
+
+        val note = s.create(VoiceNoteDraft(text = "локально", audioFileName = "a.wav"))
+
+        assertTrue(note.isDraft)
+        assertNull(note.vaultPath)
+        assertTrue(vault.markdown.isEmpty())
+        assertTrue(vault.audio.isEmpty())
+        assertTrue("draft: true" in files.read(note.markdownPath)!!.decodeToString())
+        // Sync is a no-op while no vault is configured.
+        val synced = s.syncToVault(note.id)
+        assertTrue(synced.isDraft)
+        assertTrue(vault.markdown.isEmpty())
+    }
+
+    @Test
     fun updatedAndTranslatedSyncedNoteAutoRefreshVaultCopy() = runTest {
         val files = FakeFiles()
         files.atomicWrite("voice-notes/a.wav", byteArrayOf(1, 2))
