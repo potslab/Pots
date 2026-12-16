@@ -33,7 +33,6 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.onboarding_button_next
 import pots.composeapp.generated.resources.onboarding_provider_default
 import pots.composeapp.generated.resources.pots_platform_dictation
-import pots.composeapp.generated.resources.pots_platform_games
 import pots.composeapp.generated.resources.pots_platform_handsfree
 import pots.composeapp.generated.resources.pots_platform_note
 import pots.composeapp.generated.resources.pots_platform_pots
@@ -81,7 +80,6 @@ class PotsAdaptiveChatTest {
         Res.string.pots_platform_dictation,
         Res.string.pots_platform_handsfree,
         Res.string.pots_platform_note,
-        Res.string.pots_platform_games,
     )
 
     private fun onboardingState() = OnboardingState(phase = OnboardingPhase.Active, step = 1)

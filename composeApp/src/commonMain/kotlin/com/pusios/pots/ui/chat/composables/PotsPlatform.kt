@@ -13,7 +13,6 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,7 +28,6 @@ import com.pusios.pots.ui.potsik.PotsikLook
 import org.jetbrains.compose.resources.stringResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.pots_platform_dictation
-import pots.composeapp.generated.resources.pots_platform_games
 import pots.composeapp.generated.resources.pots_platform_handsfree
 import pots.composeapp.generated.resources.pots_platform_note
 import pots.composeapp.generated.resources.pots_platform_pots
@@ -37,11 +35,9 @@ import pots.composeapp.generated.resources.pots_platform_pots
 /**
  * «Нижняя площадка Потса»: the row of modes above the composer.
  *
- * [Потс] toggles the character, the three voice chips share one microphone, and
- * [Игры] is offered only while both the character and games are switched on
- * (`PotsikLook.showChatGames`). Only the active voice mode is highlighted —
- * both its shape and its text — so a glance at the row says who owns the
- * microphone.
+ * [Потс] toggles the character, the three voice chips share one microphone.
+ * Only the active voice mode is highlighted — both its shape and its text — so
+ * a glance at the row says who owns the microphone.
  */
 @Composable
 fun PotsPlatform(
@@ -51,7 +47,6 @@ fun PotsPlatform(
     onSelectDictation: () -> Unit,
     onSelectHandsFree: () -> Unit,
     onSelectNote: () -> Unit,
-    onOpenGames: () -> Unit,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
     minTouchTargetDp: Int = 48,
@@ -96,14 +91,6 @@ fun PotsPlatform(
             onClick = onSelectNote,
             minTouchTargetDp = minTouchTargetDp,
         )
-        PlatformChip(
-            label = stringResource(Res.string.pots_platform_games),
-            icon = Icons.Default.SportsEsports,
-            active = false,
-            enabled = look.showChatGames,
-            onClick = onOpenGames,
-            minTouchTargetDp = minTouchTargetDp,
-        )
     }
 }
 
@@ -113,22 +100,12 @@ private fun PlatformChip(
     icon: ImageVector,
     active: Boolean,
     onClick: () -> Unit,
-    enabled: Boolean = true,
     minTouchTargetDp: Int = 48,
 ) {
-    val container = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
-        active -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val content = when {
-        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        active -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
+    val container = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val content = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
     Surface(
         onClick = onClick,
-        enabled = enabled,
         shape = RoundedCornerShape(16.dp),
         color = container,
         contentColor = content,

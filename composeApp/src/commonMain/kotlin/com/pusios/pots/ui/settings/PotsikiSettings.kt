@@ -166,14 +166,6 @@ internal fun PotsikiContent(uiState: SettingsUiState, actions: SettingsActions) 
                         onCheckedChange = { actions.onChangePotsikLook(look.copy(isVisible = it)) },
                     )
 
-                    val ru = LocalAppLanguageCode.current.startsWith("ru", true)
-                    ToggleableHeadline(
-                        title = if (ru) "Игры в чате" else "Chat games",
-                        description = if (ru) "Показывать игры, когда Потсик виден в чате" else "Show games when Potsik is visible in chat",
-                        checked = look.gamesEnabled,
-                        onCheckedChange = { actions.onChangePotsikLook(look.copy(gamesEnabled = it)) },
-                    )
-
                     // The desktop pet (Android only): a system overlay window
                     // keeps the character on the desktop while the app is
                     // minimized, and opening the app brings him back inside —

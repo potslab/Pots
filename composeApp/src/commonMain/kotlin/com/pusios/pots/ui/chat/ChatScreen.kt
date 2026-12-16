@@ -141,8 +141,6 @@ import com.pusios.pots.ui.dynamicui.FrozenSubmission
 import com.pusios.pots.ui.dynamicui.LocalMiniAppRuntime
 import com.pusios.pots.ui.dynamicui.PotsUiRenderer
 import com.pusios.pots.ui.dynamicui.toSpeakableText
-import com.pusios.pots.ui.games.PotsGameKind
-import com.pusios.pots.ui.games.PotsGamesOverlay
 import com.pusios.pots.ui.handCursor
 import com.pusios.pots.ui.markdown.PotsUiBlock
 import com.pusios.pots.ui.markdown.parseMarkdown
@@ -273,10 +271,6 @@ fun ChatScreenContent(
     var questionInputText by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(""))
     }
-    // While a game is open the character steps aside: the game canvas is the
-    // active surface and he must not float over it.
-    var gamesVisible by remember { mutableStateOf(false) }
-
     // The character's stage. The app hands in the one the agent's tool writes
     // to; a preview that has no app behind it gets its own.
     val screenKeyboardController = LocalSoftwareKeyboardController.current
@@ -419,7 +413,6 @@ fun ChatScreenContent(
                     previewSandboxState = previewSandboxState,
                     previewSandboxLines = previewSandboxLines,
                     onOpenMiniApp = { runningMiniAppId = it },
-                    onGamesVisibilityChanged = { gamesVisible = it },
                     voiceNotes = voiceNotes,
                     voiceNoteState = voiceNoteState,
                     onSelectAgentProfile = { incoming ->
@@ -439,7 +432,7 @@ fun ChatScreenContent(
             // the corner, which is what the sections outside the chat want.
             PotsikOverlay(
                 stage = stage,
-                look = if (profileHandoff == null && !gamesVisible) uiState.potsikLook else uiState.potsikLook.copy(isVisible = false),
+                look = if (profileHandoff == null) uiState.potsikLook else uiState.potsikLook.copy(isVisible = false),
                 phase = potsikPhase,
                 toolName = runningTool,
                 // A pinch is the only size dial there is: it ends on a size,
@@ -993,7 +986,6 @@ private fun ChatModeScreen(
     previewSandboxLines: ImmutableList<TerminalLine> = persistentListOf(),
     onOpenMiniApp: (String) -> Unit = {},
     onSelectAgentProfile: (AgentProfile) -> Unit = {},
-    onGamesVisibilityChanged: (Boolean) -> Unit = {},
     voiceNotes: VoiceNoteController? = null,
     voiceNoteState: VoiceNoteUiState = VoiceNoteUiState(),
 ) {
@@ -1006,8 +998,6 @@ private fun ChatModeScreen(
     var showTokenStats by remember { mutableStateOf(false) }
     var isSandboxOpen by rememberSaveable { mutableStateOf(initialSandboxOpen) }
     var isMediaOpen by rememberSaveable { mutableStateOf(false) }
-    var gamesOpen by remember { mutableStateOf(false) }
-    var gamesKind by remember { mutableStateOf<PotsGameKind?>(null) }
     var voiceState by remember { mutableStateOf(PotsVoiceState()) }
     val platformScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1388,18 +1378,7 @@ private fun ChatModeScreen(
                 )
             }
 
-            if (gamesOpen) {
-                PotsGamesOverlay(
-                    kind = gamesKind,
-                    onSelect = { gamesKind = it },
-                    onExit = {
-                        gamesOpen = false
-                        gamesKind = null
-                        onGamesVisibilityChanged(false)
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            } else if (isMediaOpen) {
+            if (isMediaOpen) {
                 val isPreview = LocalInspectionMode.current
                 val mediaViewModel = if (!isPreview) koinViewModel<com.pusios.pots.ui.media.MediaStudioViewModel>() else null
                 if (mediaViewModel != null) {
@@ -1838,7 +1817,7 @@ private fun ChatModeScreen(
             }
 
             // The media studio has its own single prompt field; the chat input stays hidden.
-            if (!isSandboxOpen && !isMediaOpen && !gamesOpen) {
+            if (!isSandboxOpen && !isMediaOpen) {
                 val selectVoiceMode: (PotsVoiceMode) -> Unit = { target ->
                     keyboardController?.hide()
                     val previous = voiceState
@@ -1904,13 +1883,6 @@ private fun ChatModeScreen(
                             onSelectDictation = { selectVoiceMode(PotsVoiceMode.Dictation) },
                             onSelectHandsFree = { selectVoiceMode(PotsVoiceMode.HandsFree) },
                             onSelectNote = { selectVoiceMode(PotsVoiceMode.Note) },
-                            onOpenGames = {
-                                keyboardController?.hide()
-                                focusManager.clearFocus(force = true)
-                                gamesKind = null
-                                gamesOpen = true
-                                onGamesVisibilityChanged(true)
-                            },
                         )
                     }
                     val recording = handsFreeRecording
