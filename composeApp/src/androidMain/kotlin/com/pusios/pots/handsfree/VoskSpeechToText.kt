@@ -133,6 +133,8 @@ class VoskSpeechToText(
                     return
                 }
                 if (n == 0) continue
+                // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
+                session.postPcmChunk(buffer.copyOf(n), n, sessionBytes)
                 sessionBytes += n
 
                 val rawLevel = audioLevelOf(buffer, n)
@@ -196,7 +198,7 @@ class VoskSpeechToText(
                     silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
                 val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
                     silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
-                val capped = sessionBytes >= profile.maxSessionMs * BYTES_PER_MS
+                val capped = sessionCapReached(profile, sessionBytes, BYTES_PER_MS)
                 if (endOfSpeech || noSpeech || capped) {
                     finalise(session, recognizer, accumulated, segmentStartBytes, sessionBytes)
                     return

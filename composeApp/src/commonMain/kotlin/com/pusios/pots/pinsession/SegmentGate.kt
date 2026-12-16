@@ -98,20 +98,23 @@ class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
         recent.clear()
     }
 
+    /**
+     * Judges one fragment. A fragment that continues the previous sentence is
+     * glued first: the short/brief thresholds ask «is this a sentence on its
+     * own?», and a one-word streaming delta inside a sentence is not. The filler
+     * filter runs before the glue — a fragment made only of fillers is junk even
+     * inside the continuation window. A fragment that starts fresh still has to
+     * pass every filter.
+     */
     fun offer(raw: RawSegment): GateVerdict {
         val text = collapseRepeats(raw.text, rules.maxWordRepeat).trim()
         if (text.isEmpty()) return GateVerdict.Drop(GateDrop.Empty)
 
         val words = text.split(WHITESPACE).filter { it.isNotBlank() }
-        if (words.size < rules.minWords || text.length < rules.minChars) {
-            return GateVerdict.Drop(GateDrop.TooShort)
-        }
-        if (raw.endMs - raw.startMs < rules.minSpeechMs) return GateVerdict.Drop(GateDrop.TooBrief)
-
         val normalized = normalizeForCompare(text)
-        if (normalized.isEmpty()) return GateVerdict.Drop(GateDrop.Empty)
-        if (isOnlyStopWords(words)) return GateVerdict.Drop(GateDrop.StopWords)
-        if (isDuplicate(normalized, raw.endMs)) return GateVerdict.Drop(GateDrop.Duplicate)
+        if (normalized.isNotEmpty() && isDuplicate(normalized, raw.endMs)) {
+            return GateVerdict.Drop(GateDrop.Duplicate)
+        }
 
         val shaky = raw.meanConf?.let { it < rules.lowConfidence } == true
         if (shaky && words.size <= rules.lowConfidenceMaxWords) {
@@ -119,7 +122,10 @@ class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
         }
 
         val previous = lastKept
-        if (previous != null && continuesPrevious(previous, raw)) {
+        if (normalized.isNotEmpty() && previous != null && continuesPrevious(previous, raw)) {
+            // A filler-only fragment never glues: «ну» after a kept phrase is still junk.
+            // (Checked here rather than before TooShort so a fresh «да» stays TooShort.)
+            if (isOnlyStopWords(words)) return GateVerdict.Drop(GateDrop.StopWords)
             val merged = previous.copy(
                 endMs = raw.endMs,
                 text = "${previous.text} ${text.trimEnd('.', ',', ';', ':')}".trim(),
@@ -130,6 +136,12 @@ class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
             remember(normalized, raw.endMs)
             return GateVerdict.Keep(merged, merged = true)
         }
+
+        if (words.size < rules.minWords || text.length < rules.minChars) {
+            return GateVerdict.Drop(GateDrop.TooShort)
+        }
+        if (raw.endMs - raw.startMs < rules.minSpeechMs) return GateVerdict.Drop(GateDrop.TooBrief)
+        if (isOnlyStopWords(words)) return GateVerdict.Drop(GateDrop.StopWords)
 
         val segment = PinSegment(
             index = nextIndex++,
@@ -185,8 +197,9 @@ class SegmentGate(private val rules: SegmentGateRules = SegmentGateRules()) {
 
         /**
          * Fillers a continuous session hears all day. The list is deliberately
-         * short: a word here is thrown away whenever it is the *whole* fragment,
-         * so a false positive costs the user a sentence.
+         * short: a word here is thrown away whenever it is the *whole* fragment —
+         * even when it follows a kept fragment inside the merge window — so a
+         * false positive costs the user a sentence.
          */
         val STOP_WORDS = setOf(
             "а", "ага", "бы", "вот", "да", "давай", "же", "и", "как", "короче",

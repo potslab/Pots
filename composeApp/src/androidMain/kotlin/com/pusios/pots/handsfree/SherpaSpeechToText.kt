@@ -9,9 +9,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.pusios.pots.speech.sherpa.SherpaSttModels
-import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 
 /**
@@ -19,11 +17,12 @@ import kotlin.concurrent.thread
  * neural model (GigaAM v3 by default).
  *
  * Fully offline once the model is downloaded, and the most accurate of the
- * three engines on Russian — but it is an **offline** recognizer: it transcribes
- * a phrase that has already ended, so there are no word-by-word partials. The
- * session therefore listens exactly like [VoskSpeechToText] does (same
- * end-of-speech rules, same level reporting), keeps the PCM of the current
- * phrase, and decodes it once the phrase is over.
+ * three engines on Russian. It is an **offline** (window) recognizer — no
+ * true streaming transducer in this build — so the session feeds it bounded
+ * PCM windows with overlap every ~1 s of speech via
+ * [StreamingDictationSession]: first hypothesis within 1–2 s, stable prefix
+ * only, tail finalised without duplicates. End-of-speech, levels and the
+ * room gate run exactly like [VoskSpeechToText].
  *
  * The model is not in the APK: [SherpaSttModels] downloads and verifies it on
  * first use, and a missing model is a routing fallback (see [routeSttEngine]),
@@ -56,9 +55,12 @@ class SherpaSpeechToText(
         get() = true
 
     /**
-     * The profile is accepted and only its cap is honoured: this engine decodes
-     * after a phrase, so it has no fragments to report on the way, and the
-     * continuous session is run on Vosk instead (`createSpeechToText(SttEngine.Vosk, …)`).
+     * Профиль исполняется целиком: окно декода каждые ~1 с непрерывной речи
+     * (первая гипотеза за 1–2 с, а не после паузы), тишина/initial silence
+     * закрывают диалог, а maxSessionMs — страховка «забыл выключить»:
+     * по её достижении движок финализирует сессию и присылает результат.
+     * ContinuousSession получает сегменты через
+     * StreamingDictationSession.emitSegments.
      */
     override fun start(
         listener: SpeechToTextListener,
@@ -77,7 +79,7 @@ class SherpaSpeechToText(
         stopRequested = false
         cancelRequested = false
         worker = thread(name = "sherpa-stt", isDaemon = true) {
-            runSession(listener)
+            runSession(listener, profile)
         }
     }
 
@@ -95,7 +97,7 @@ class SherpaSpeechToText(
         worker = null
     }
 
-    private fun runSession(listener: SpeechToTextListener) {
+    private fun runSession(listener: SpeechToTextListener, profile: RecognitionProfile) {
         val recognizer = SherpaSttModels.recognizer(context, modelId)
         if (recognizer == null) {
             if (!cancelRequested) post { listener.onError(SpeechToTextError.Failed) }
@@ -124,9 +126,23 @@ class SherpaSpeechToText(
             recorder.startRecording()
 
             var accumulated = ""
-            // The PCM of the phrase being spoken right now: an offline model
-            // needs the whole phrase, so it is kept until the phrase ends.
-            val phrase = ByteArrayOutputStream()
+            // Потоковая сессия: декод окна каждые ~1 с речи через общий
+            // StreamingDictationSession (стабильный префикс, хвост без дублей).
+            // PCM фразы больше не копится целиком до паузы.
+            val streaming = StreamingDictationSession(
+                decodeWindow = { pcm ->
+                    if (pcm.isEmpty()) {
+                        ""
+                    } else {
+                        runCatching {
+                            SherpaSttModels.transcribe(recognizer, pcm16ToFloats(pcm))
+                        }.getOrDefault("")
+                    }
+                },
+                emitSegments = profile.emitSegments,
+                onPartial = { text -> post { listener.onPartial(text) } },
+                onSegment = { text, startMs, endMs -> post { listener.onSegment(text, startMs, endMs) } },
+            )
             // Counted in bytes rather than wall-clock milliseconds: the read loop
             // already knows how much audio it consumed, and the device clock is
             // not what the user's silence is measured in.
@@ -147,8 +163,15 @@ class SherpaSpeechToText(
                     return
                 }
                 if (n == 0) continue
+                // Тот же захват в диктофон: PCM-чанк уходит слушателю до декода.
+                // Копия и абсолютный offset снимаются здесь, до Handler.post:
+                // buffer переиспользуется, sessionBytes растёт на следующем кадре.
+                enqueuePcmChunk(buffer, n, sessionBytes) { pcm, length, offset ->
+                    post { listener.onPcmChunk(pcm, length, offset) }
+                }
                 sessionBytes += n
-                phrase.write(buffer, 0, n)
+                // Поток: гипотеза обновляется каждые ~1 с речи, не ждёт паузы.
+                streaming.onPcm(buffer, n)
 
                 val rawLevel = audioLevelOf(buffer, n)
                 val speaking = gate.observe(rawLevel)
@@ -179,35 +202,39 @@ class SherpaSpeechToText(
                     }
                 }
 
-                val endOfSpeech = speechStarted && silentBytes >= END_OF_SPEECH_SILENCE_MS * BYTES_PER_MS
-                val noSpeech = !speechStarted && silentBytes >= INITIAL_SILENCE_MS * BYTES_PER_MS
-                val capped = sessionBytes >= MAX_SESSION_MS * BYTES_PER_MS
-                if (endOfSpeech || capped) {
-                    // The phrase is over: decode it, grow the transcript and
-                    // keep listening — the sentence may go on after the pause.
-                    val segment = decodeSegment(recognizer, phrase)
-                    if (segment.isNotEmpty()) {
-                        accumulated = combine(accumulated, segment)
-                        val partial = accumulated
-                        post { listener.onPartial(partial) }
-                    }
-                    silentBytes = 0
-                    speechStarted = false
+                val endOfSpeech = profile.endOfSpeechSilenceMs > 0 && speechStarted &&
+                    silentBytes >= profile.endOfSpeechSilenceMs * BYTES_PER_MS
+                val noSpeech = profile.initialSilenceMs > 0 && !speechStarted &&
+                    silentBytes >= profile.initialSilenceMs * BYTES_PER_MS
+                // sessionBytes — абсолютное смещение от старта сессии для
+                // onPcmChunk/сегментов; на maxSessionMs его не сбрасываем:
+                // cap завершает сессию, а offsets внутри неё остаются сквозными.
+                val capped = sessionCapReached(profile, sessionBytes, BYTES_PER_MS)
+                if (capped) {
+                    val result = streaming.onFinalPcm()
+                    finaliseStreaming(streaming, listener, alreadyFinal = result)
+                    return
+                }
+                if (endOfSpeech) {
+                    // Тишина после слов закрывает сессию ровно один раз. Даже
+                    // пустой финал завершает её: streaming уже finalized, и
+                    // продолжать цикл значит слушать движок, который больше не
+                    // отдаёт onPcm — следующее слово потерялось бы.
+                    val result = streaming.onFinalPcm()
+                    finaliseStreaming(streaming, listener, alreadyFinal = result)
+                    return
                 }
                 if (noSpeech) {
                     post { listener.onFinalising() }
                     post { listener.onError(SpeechToTextError.NoMatch) }
                     return
                 }
-                if (capped) {
-                    finalise(recognizer, phrase, accumulated, listener)
-                    return
-                }
             }
 
             if (cancelRequested) return
             // stop(): decode whatever is still buffered and report the transcript.
-            finalise(recognizer, phrase, accumulated, listener)
+            accumulated = streaming.onFinalPcm()
+            finaliseStreaming(streaming, listener, alreadyFinal = accumulated)
         } catch (t: Throwable) {
             if (!cancelRequested) post { listener.onError(SpeechToTextError.Failed) }
         } finally {
@@ -222,27 +249,18 @@ class SherpaSpeechToText(
         }
     }
 
-    /** Decodes and empties the buffered phrase; a decode failure is not a session failure. */
-    private fun decodeSegment(recognizer: OfflineRecognizer, phrase: ByteArrayOutputStream): String {
-        val bytes = phrase.toByteArray()
-        phrase.reset()
-        if (bytes.isEmpty()) return ""
-        return runCatching { SherpaSttModels.transcribe(recognizer, pcm16ToFloats(bytes)) }.getOrDefault("")
-    }
-
     /**
-     * Ends the session: reports the final transcript, or «nothing heard» when
-     * there is none. [SpeechToTextListener.onFinalising] goes out first so the
-     * indicator freezes before the result arrives.
+     * Ends the session from the streaming session: reports the final
+     * transcript, or «nothing heard». [alreadyFinal] avoids a second decode
+     * when the caller already finalised the tail (stop path).
      */
-    private fun finalise(
-        recognizer: OfflineRecognizer,
-        phrase: ByteArrayOutputStream,
-        accumulated: String,
+    private fun finaliseStreaming(
+        streaming: StreamingDictationSession,
         listener: SpeechToTextListener,
+        alreadyFinal: String? = null,
     ) {
         post { listener.onFinalising() }
-        val result = combine(accumulated, decodeSegment(recognizer, phrase))
+        val result = alreadyFinal ?: streaming.onFinalPcm()
         if (result.isEmpty()) {
             post { listener.onError(SpeechToTextError.NoMatch) }
         } else {
@@ -278,9 +296,6 @@ class SherpaSpeechToText(
 
         /** Silence before the first word: «ничего не расслышал», then listen again. */
         const val INITIAL_SILENCE_MS = 8_000L
-
-        /** Upper bound on one session, so the microphone is not held forever. */
-        const val MAX_SESSION_MS = 120_000L
 
         /** Long enough for one buffer read plus cleanup to finish. */
         const val SESSION_JOIN_TIMEOUT_MS = 1500L

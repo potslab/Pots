@@ -42,6 +42,15 @@ class PinSegmentGateTest {
     }
 
     @Test
+    fun `filler after a kept fragment is still dropped`() {
+        // A filler is junk even inside the continuation window: it must not be glued
+        // into the previous sentence, or the transcript quietly keeps every «ну».
+        val gate = SegmentGate()
+        keep(gate.offer(RawSegment(0, 2_000, "привет мир")))
+        assertEquals(GateDrop.StopWords, drop(gate.offer(RawSegment(2_200, 2_600, "ну"))))
+    }
+
+    @Test
     fun `a decoder stutter is not five words`() {
         // «ну ну ну ну ну ну» collapses to three, and three fillers are still a filler.
         assertEquals(GateDrop.StopWords, drop(SegmentGate().offer(RawSegment(0, 2_000, "ну ну ну ну ну ну"))))

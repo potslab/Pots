@@ -979,9 +979,6 @@ private fun ChatModeScreen(
     // partial replaces exactly it, so text typed meanwhile is not eaten.
     var dictationTail by remember { mutableStateOf("") }
 
-    /** The transcript value already written into the field, in this session. */
-    var appliedTranscript by remember { mutableStateOf("") }
-
     // The composer is the source of truth for dictation: the text that was in the
     // field when a session started is remembered as the draft, and the running
     // transcript is appended to it. Text typed by hand is never replaced by what
@@ -990,17 +987,13 @@ private fun ChatModeScreen(
         if (handsFreeRecording != null) {
             handsFree.dictationDraft = questionInputText.text
             dictationTail = ""
-            // A new session writes its transcript from scratch, even when the
-            // same phrase was dictated before and is still the flow's value.
-            appliedTranscript = ""
         }
     }
-    // Every transcript value is written exactly once. A dictation session ends
-    // with its final phrase still in this flow — the field keeps the text, and a
-    // recomposition must not append the same phrase again.
     LaunchedEffect(handsFreeTranscript) {
-        if (handsFreeTranscript == appliedTranscript) return@LaunchedEffect
-        appliedTranscript = handsFreeTranscript
+        // The transcript can also gain its final tail after finishListening()
+        // (async engine stop) when the plate is already gone: the field must
+        // still receive it. Empty transcripts are the session reset and are
+        // skipped.
         if (handsFreeTranscript.isEmpty()) return@LaunchedEffect
         val current = questionInputText
         val update = applyDictation(current.text, dictationTail, handsFreeTranscript)
@@ -1713,10 +1706,11 @@ private fun ChatModeScreen(
                         if (PotsVoiceEffect.OpenMicrophone in transition.effects) {
                             textToSpeech?.stop()
                             uiState.actions.setIsSpeaking(false, "")
-                            // Dictation opens its own session: it writes text and
-                            // never sends, unlike the hands-free dialogue.
+                            // Dictation opens the controller's manual session: it
+                            // writes text and never sends, unlike the hands-free
+                            // dialogue.
                             if (transition.state.mode == PotsVoiceMode.Dictation) {
-                                handsFree.startDictation()
+                                handsFree.startManual()
                             } else {
                                 handsFree.start()
                             }
@@ -1798,9 +1792,6 @@ private fun ChatModeScreen(
                     supportedFileExtensions = uiState.supportedFileExtensions,
                     textState = questionInputText,
                     onTextStateChange = onQuestionInputTextChange,
-                    // A tap on the field takes over the phrase the loop is about
-                    // to send: it stays in the field as a draft to edit.
-                    onFieldTap = { handsFree.cancelPendingSubmit() },
                     isLoading = uiState.isLoading,
                     cancel = uiState.actions.cancel,
                     availableServices = uiState.availableServices,

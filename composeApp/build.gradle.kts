@@ -209,6 +209,10 @@ kotlin {
                 implementation(libs.nanohttpd)
                 // MP3 decoding for the studio audio player (WAV uses javax.sound).
                 implementation(libs.jlayer)
+                // Desktop local STT (Linux/Windows): JVM Vosk + JNA natives.
+                // Модель скачивается в user-data dir лениво, как на Android.
+                implementation("com.alphacephei:vosk:0.3.45")
+                implementation("net.java.dev.jna:jna:5.13.0")
             }
         }
         iosMain.dependencies {

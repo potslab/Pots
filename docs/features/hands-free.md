@@ -1,6 +1,6 @@
 # Hands-Free Voice Mode
 
-**Last verified:** 2026-11-29
+**Last verified:** 2026-12-15
 
 Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it heard, waits for the agent, speaks the answer and listens again. The user never has to touch the screen for the whole round trip.
 
@@ -60,7 +60,9 @@ The loop is a small state machine with six states:
 
 The cycle is: listen → send → wait → speak → listen. The transition back to *Listening* happens when the speech has finished, so the microphone is open again the moment the agent stops talking. Long replies are split into platform-sized chunks (under 3,000 characters) and spoken in order; this avoids the Android TTS input limit that previously cut long answers short and dropped the loop back to listening mid-reply.
 
-**The two-second window.** The final transcript is not sent the moment the engine hands it over: the loop holds it for `SUBMIT_WINDOW_MS` (2 s), and the strip says «Отправлю — тап отменит» with the phrase already in the composer. A tap on the composer inside that window takes the phrase over: nothing is sent for it, the text stays in the field as an ordinary draft to edit and send by hand, and the loop goes back to listening. A second final result replaces the window instead of queueing a second send; stop, switching the mode off, «Отменить и начать заново» and leaving the screen cancel it. The delay exists because a misheard phrase used to be a request before the user could read it.
+**No hold-back window (3.23, archi).** The final transcript is sent the moment the engine hands it over — once. The 3,000 ms budget is entirely the engine's end-of-speech silence (`RecognitionProfile.endOfSpeechSilenceMs`); there is no extra `SUBMIT_WINDOW_MS` hold. A late second `onResult` from the closed session is dropped by the session-id guard, so one session sends exactly once. `startManual()` opens the microphone with `RecognitionProfile.ManualDictation` (no end-of-silence, no auto-send, no inactivity watchdog): the engine's result only updates the transcript, and only an explicit `sendNow` sends. `finishListening()` (both dialogue and manual) stops the engine gracefully (`stop()`, not `cancel()`), so the held last word is decoded and lands in the transcript asynchronously, and leaves the text in the field without sending. `ManualDictationController.stopAndKeep()` returns the transcript known at stop time; `stopAndKeepAndAwait()` waits for the engine's final `onResult` (or returns the accumulated transcript on timeout) when the caller needs the guaranteed tail.
+
+**Streaming local STT.** Offline window decoders (Sherpa/GigaAM, Vosk) feed `StreamingDictationSession`: PCM is kept in a bounded `windowMs` window and decoded every `stepMs` of new speech, so the first stable-prefix hypothesis appears within 1–2 s of continuous speech. When the window fills, its head is dropped but the last `overlapMs` stay as the start of the next window, and `mergeOverlappingText` removes the repeated words. The last (unclosed) word is held back, and tail finalisation closes it exactly once. Segments for the continuous recorder are deltas only (new stable text with its own span), never the accumulated transcript, so `SegmentGate` does not glue duplicates. A delta shorter than the gate's sentence thresholds (2 words / 8 characters) is accumulated until it is gate-compatible; the final tail goes out as a delta too and a short one is glued into the previous sentence by the gate's continuation rule (a filler-only fragment is dropped before the glue). Engines that read the profile honour `maxSessionMs` as the «забыл выключить» cap: Sherpa, Vosk Android and Desktop Vosk finalise the session when the captured audio reaches it (0 disables the cap).
 
 ### The recording indicator
 
@@ -162,7 +164,7 @@ The same controller drives the capsule that opens on a double tap on Потси�
 - A recognition session that ends without a result («no match») is not an error: the loop announces `HandsFreeStatus.NoMatch` for two seconds and then reopens the microphone on its own. It is a status of its own rather than *Error* on purpose — the chat pauses the loop on *Error*, and a missed phrase must not pause anything; a tap on the button during the notice skips the wait instead of stopping the mode
 - A real failure (no recognition service, denied permission, a recognizer that stops answering) pauses the loop in the *Error* state; the recording indicator shows the reason and «Повторить», and the recognised text stays in the composer
 - Every recognition session carries an id, so a late callback from a session that was already replaced — because the user interrupted, or because a new session started — is ignored and cannot derail the loop
-- Leaving the chat screen (the interactive mode, Pots Build, a mini-app) stops the loop with it: the recognition session is cancelled, the recognizer released, and a phrase still waiting in the two-second window goes with it, so neither a request nor the microphone can outlive the screen. The mode has to be switched on again when the chat comes back
+- Leaving the chat screen (the interactive mode, Pots Build, a mini-app) stops the loop with it: the recognition session is cancelled and the recognizer released. The mode has to be switched on again when the chat comes back
 - On Android 10+, the system assist gesture (long-press Home or power) and the Quick Settings tile «Pots» start a fresh chat and turn this loop on. The role cannot be requested in code — Settings → General sends the user to default apps. There is no always-on «hey pots» wake word.
 
 ## UI strings
@@ -191,13 +193,16 @@ The same controller drives the capsule that opens on a double tap on Потси�
 | File | Purpose |
 |---|---|
 | `composeApp/src/commonMain/.../handsfree/HandsFreeController.kt` | The listen → send → speak state machine, inactivity watchdog, silence-based end of utterance, barge-in handling and session bookkeeping |
+| `composeApp/src/commonMain/.../handsfree/StreamingDictation.kt` | Bounded overlapping PCM windows with a 1 s decode step; stable-prefix hypotheses within 1–2 s, single-shot tail finalisation without duplicates |
+| `composeApp/src/commonMain/.../handsfree/ManualDictationController.kt` | Manual dictation without auto-stop/auto-send (`startManual`/`stopAndKeep`/`sendNow`) |
+| `composeApp/src/desktopMain/.../handsfree/DesktopVoskSpeechToText.kt` | Desktop (Linux/Windows) capture via `javax.sound` + JVM Vosk; model in `~/.pots/stt/` |
 | `composeApp/src/commonMain/.../handsfree/SpeechToText.kt` | Platform-independent speech recognition interface (including the microphone level) and the platform factory |
 | `composeApp/src/androidMain/.../handsfree/AndroidSpeechToText.kt` | Android implementation on top of `SpeechRecognizer` |
 | `composeApp/src/androidMain/.../handsfree/VoskSpeechToText.kt` | Offline Vosk implementation (bundled Russian model), own end-of-speech detection and level metering |
 | `composeApp/src/jvmShared/.../handsfree/VoskSession.kt` | State of one recognition attempt (`VoskSession`) plus the host that keeps at most one live session (`VoskSessionHost`) and the load-then-listen runner; a superseded attempt keeps its own cancellation and never opens a second microphone |
 | `composeApp/src/androidMain/.../speech/vosk/VoskModels.kt` | Shared Vosk model install/load (assets first, download fallback) |
 | `composeApp/src/androidMain/.../handsfree/SpeechToText.android.kt` | Android factory (picks the engine from settings) |
-| `composeApp/src/desktopMain/.../handsfree/SpeechToText.desktopMain.kt` | No recognizer on desktop — the button is hidden |
+| `composeApp/src/desktopMain/.../handsfree/SpeechToText.desktopMain.kt` | Desktop factory: Vosk local capture; Neural falls back to Vosk with `ModelMissing`; System is absent (null) |
 | `composeApp/src/iosMain/.../handsfree/SpeechToText.iosMain.kt` | No recognizer on iOS — the button is hidden |
 | `composeApp/src/wasmJsMain/.../handsfree/SpeechToText.wasmJsMain.kt` | No recognizer on the web — the button is hidden |
 | `composeApp/src/commonMain/.../ui/chat/ChatScreen.kt` | Creates the controller, feeds assistant replies into it, wires the top-bar button and the recording strip to the composer |

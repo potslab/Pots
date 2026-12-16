@@ -51,14 +51,21 @@ class HandsFreeControllerTest {
         override val isAvailable: Boolean = true
         var cancelCalls = 0
         var startCalls = 0
+        var stopCalls = 0
         var lastListener: SpeechToTextListener? = null
+
+        /** Если задано, stop() как реальный движок синхронно отдаёт финальный хвост. */
+        var stopResult: String? = null
 
         override fun start(listener: SpeechToTextListener, profile: RecognitionProfile) {
             startCalls++
             lastListener = listener
         }
 
-        override fun stop() = Unit
+        override fun stop() {
+            stopCalls++
+            stopResult?.let { lastListener?.onResult(it) }
+        }
 
         override fun cancel() {
             cancelCalls++
@@ -72,7 +79,11 @@ class HandsFreeControllerTest {
         /** Every chunk handed to the synthesizer, in order: «что сказано». */
         val said = mutableListOf<String>()
 
+        /** Если задано, say() падает как сломанный TTS. */
+        var failure: Throwable? = null
+
         override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
+            failure?.let { throw it }
             said += text
         }
 
@@ -388,18 +399,10 @@ class HandsFreeControllerTest {
         assertEquals(RecordingPhase.Finalising, controller.recording.value?.phase)
 
         stt.lastListener?.onResult("готово")
-        assertEquals(
-            RecordingPhase.Sending,
-            controller.recording.value?.phase,
-            "the strip says the send is coming while the window runs",
-        )
-        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop has not left listening yet")
-
-        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS)
-        runCurrent()
-
-        assertEquals(listOf<RecordingPhase?>(RecordingPhase.Sending), phases, "the strip says «отправляю» while the text is handed over")
+        // Финал уходит сразу (3000 мс суммарно — тишина движка, без окна):
+        // фаза Sending видна только в момент передачи в onSubmit.
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+        assertEquals(listOf<RecordingPhase?>(RecordingPhase.Sending), phases, "the strip says «отправляю» while the text is handed over")
         assertNull(controller.recording.value)
     }
 
@@ -593,10 +596,10 @@ class HandsFreeControllerTest {
         assertEquals(2, stt.startCalls)
     }
 
-    // --- 3.21.8: the two-second window, and speech for the answer only ---
+    // --- 3.23 (archi): 3000 мс суммарно без окна, ручной режим без автоотправки ---
 
     @Test
-    fun aFinalPhraseIsSentOnlyAfterTheWindow() = runTest(testDispatcher) {
+    fun aFinalPhraseIsSentImmediatelyOnce() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
@@ -606,72 +609,12 @@ class HandsFreeControllerTest {
         stt.lastListener?.onResult("как дела")
         runCurrent()
 
-        assertEquals(emptyList(), submitted, "the phrase must not reach the chat the instant the engine finalises")
-        assertEquals(
-            RecordingPhase.Sending,
-            controller.recording.value?.phase,
-            "while the window runs the strip says the send is coming",
-        )
-
-        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS - 1)
-        runCurrent()
-        assertEquals(emptyList(), submitted, "a millisecond short of the window is still no send")
-
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf("как дела"), submitted, "the phrase leaves once the window has passed")
+        assertEquals(listOf("как дела"), submitted, "финал уходит сразу: 3000 мс суммарно — тишина движка, окна SUBMIT_WINDOW нет")
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
     }
 
     @Test
-    fun aTapOnTheComposerTakesThePhraseOverInsteadOfSending() = runTest(testDispatcher) {
-        val stt = FakeStt()
-        val submitted = mutableListOf<String>()
-        val controller = controller(stt, onSubmit = { submitted += it })
-        controller.start()
-        runCurrent()
-
-        // The composer as ChatModeScreen keeps it: every transcript the loop
-        // publishes is dictated into the field by the same function the screen
-        // uses. The phrase a tap takes over is therefore the one the loop put
-        // there, not one the test wrote into a variable of its own.
-        var field = ""
-        var tail = ""
-        backgroundScope.launch {
-            controller.transcript.collect { spoken ->
-                if (spoken.isEmpty()) return@collect
-                val update = applyDictation(field, tail, spoken)
-                field = update.text
-                tail = update.tail
-                controller.dictationDraft = update.draft
-            }
-        }
-        runCurrent()
-
-        stt.lastListener?.onResult("как дела и молока")
-        runCurrent()
-        assertEquals(
-            "как дела и молока",
-            field,
-            "while the window runs the phrase is in the composer — that is what a tap takes over",
-        )
-
-        advanceTimeBy(500)
-        controller.cancelPendingSubmit()
-        runCurrent()
-
-        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 2)
-        runCurrent()
-
-        assertTrue(submitted.isEmpty(), "a tap inside the window sends nothing")
-        assertEquals("", controller.transcript.value, "the loop drops its own copy: the phrase is the composer's now")
-        assertEquals("как дела и молока", field, "the phrase stays in the field as an ordinary draft")
-        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop goes back to listening")
-        assertEquals(2, stt.startCalls, "the taken-over session is replaced by a listening one")
-    }
-
-    @Test
-    fun aSecondFinalResultReplacesTheOpenWindow() = runTest(testDispatcher) {
+    fun aSecondFinalResultOfTheSameSessionDoesNotSendTwice() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
@@ -679,40 +622,193 @@ class HandsFreeControllerTest {
         runCurrent()
 
         stt.lastListener?.onResult("первая")
-        advanceTimeBy(1_000)
-        // The engine corrects itself before the window closes.
+        runCurrent()
+        // Поздний onResult уже закрытой сессии не должен отправить вторую копию.
         stt.lastListener?.onResult("вторая")
-
-        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS - 1)
         runCurrent()
-        assertEquals(emptyList(), submitted, "the first window was replaced, not queued")
 
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf("вторая"), submitted, "only the latest phrase is sent, and once")
+        assertEquals(listOf("первая"), submitted, "одна сессия — одна отправка")
     }
 
     @Test
-    fun leavingTheScreenStopsTheLoopAndDropsTheOpenWindow() = runTest(testDispatcher) {
+    fun manualModeNeverAutoSubmitsAndKeepsTheText() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        assertTrue(controller.isManualMode)
+
+        stt.lastListener?.onPartial("как дела")
+        stt.lastListener?.onResult("как дела и молока")
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        assertTrue(submitted.isEmpty(), "ручной режим: финал движка не отправляет")
+        assertEquals("как дела и молока", controller.transcript.value)
+
+        controller.finishListening()
+        runCurrent()
+        assertTrue(submitted.isEmpty(), "finishListening оставляет текст, не отправляет")
+        assertEquals("как дела и молока", controller.transcript.value)
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun manualFinishListeningFinalisesEngineTailWithoutSending() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        stt.stopResult = "привет мир"
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(1, stt.stopCalls, "ручное завершение — stop(), а не cancel(): движок финализирует хвост")
+        assertEquals("привет мир", controller.transcript.value, "финальный хвост дошёл до transcript")
+        assertTrue(submitted.isEmpty(), "финал ручной сессии не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun manualFinishedSessionAcceptsLateFinalTailWithoutSending() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+        // Асинхронный движок отдаёт финал после finishListening — сессия та же.
+        stt.lastListener?.onResult("привет мир")
+        // Запоздалый partial той же закрытой сессии не должен перетереть финал.
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "поздний финал завершённой ручной сессии не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun finishListeningFinalisesEngineTailWithoutSendingInDialogueMode() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        stt.stopResult = "привет мир"
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+        runCurrent()
+
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(1, stt.stopCalls, "finishListening — stop(), не cancel(): хвост последнего слова не теряется")
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "финал, закрытый кнопкой «остановить», не отправляется")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun dialogueFinishAcceptsDelayedEngineFinalWithoutSubmitting() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onPartial("привет ми")
+
+        controller.finishListening()
+        runCurrent()
+        // Android Handler.post отдаёт onResult позже, когда статус уже Idle.
+        stt.lastListener?.onResult("привет мир")
+        runCurrent()
+
+        assertEquals("привет мир", controller.transcript.value)
+        assertTrue(submitted.isEmpty(), "поздний финал закрытой сессии не уходит в чат")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun manualRestartKeepsManualModeAndNeverAutoSends() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("лишнее")
+
+        controller.restartListening()
+        runCurrent()
+
+        assertTrue(controller.isManualMode, "повтор прослушивания в ручном режиме остаётся ручным")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        stt.lastListener?.onResult("новое")
+        runCurrent()
+        assertTrue(submitted.isEmpty())
+        assertEquals("новое", controller.transcript.value)
+    }
+
+    @Test
+    fun manualModeSurvivesTwentySecondsOfSilenceWithoutTimeout() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.startManual()
+        runCurrent()
+
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "ручной режим без автостопа: 20 с тишины не Error")
+        assertNull(controller.error.value)
+        assertEquals(RecordingPhase.Listening, controller.recording.value?.phase)
+    }
+
+    @Test
+    fun manualModeSendsOnlyViaExplicitSendNow() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        controller.dictationDraft = ""
+
+        stt.lastListener?.onResult("привет")
+        runCurrent()
+        assertTrue(submitted.isEmpty())
+
+        controller.sendNow("привет")
+        runCurrent()
+        assertEquals(listOf("привет"), submitted, "отправляет только явное действие пользователя")
+    }
+
+    @Test
+    fun leavingTheScreenStopsTheLoop() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
         controller.start()
         runCurrent()
         stt.lastListener?.onResult("не отправляй")
+        runCurrent()
 
-        // What ChatModeScreen's onDispose does when the user leaves for the
-        // interactive mode, Pots Build or a mini-app: the loop ends with the
-        // screen. Reopening a session here — the tap path — left the microphone
-        // listening to a screen that no longer exists, and the phrase it heard
-        // there went to the chat.
+        // onDispose экрана: петля умирает. Финал уже ушёл один раз синхронно
+        // (без окна), stop не должен открыть вторую сессию и не должен дублировать.
         controller.stop()
         runCurrent()
         advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 2)
         runCurrent()
 
-        assertTrue(submitted.isEmpty(), "a window cancelled by the stop must not fire afterwards")
-        assertEquals(1, stt.startCalls, "no recognition session is opened after the screen is gone")
+        assertEquals(listOf("не отправляй"), submitted, "один финал — одна отправка")
         assertEquals(HandsFreeStatus.Idle, controller.status.value)
     }
 
@@ -796,6 +892,23 @@ class HandsFreeControllerTest {
         controller.onAssistantReply("m1", "Привет!")
         runCurrent()
         assertEquals(listOf("Привет!"), tts.said, "one answer — one reading")
+    }
+
+    @Test
+    fun aSpeechFailureStillReopensTheMicrophone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts().apply { failure = IllegalStateException("tts broken") }
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("привет")
+        runCurrent()
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "сбой TTS не ломает петлю прослушивания")
+        assertEquals(2, stt.startCalls, "после сбоя TTS микрофон снова открывается")
     }
 
     @Test
@@ -1011,11 +1124,10 @@ class HandsFreeControllerTest {
         val sent = mutableListOf<String>()
         val stt = FakeStt()
         val controller = controller(stt, onSubmit = { sent += it })
-        controller.start()
+        controller.startManual()
         runCurrent()
 
-        // The engine produced the final phrase: it is held for a couple of
-        // seconds before it leaves, and the user pauses inside that window.
+        // Ручной режим: финал движка — только текст, пауза его не отправляет.
         stt.lastListener?.onResult("привет")
         runCurrent()
         controller.pauseListening()
@@ -1027,89 +1139,50 @@ class HandsFreeControllerTest {
     }
 
     /**
-     * «Диктовка» used to run the hands-free loop, so the spoken command
-     * «Выполняй» went straight to `submit`: the dictated phrase flew to the
-     * model and the composer was cleared, and the loop reopened the microphone
-     * as a hands-free dialogue. A dictation session only writes what is said
-     * into the field — it never sends and never ends on its own mid-phrase.
+     * Ручная сессия (кнопка «Диктовка») не разбирает команду «Выполняй».
+     *
+     * Раунд 3 ревью 3.23: режим «Диктовка» запускал hands-free цикл, и триггер
+     * уходил прямо в `submit` — фраза летела модели, а поле очищалось. В ручном
+     * режиме триггер — обычный текст: ни отправки, ни окна ожидания, микрофон
+     * остаётся открыт.
      */
     @Test
-    fun aDictationSessionIgnoresTheSendTrigger() = runTest(testDispatcher) {
+    fun aManualSessionIgnoresTheSendTrigger() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
-        controller.startDictation()
+        controller.startManual()
         runCurrent()
-        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        assertTrue(controller.isManualMode)
 
         stt.lastListener?.onPartial("купить хлеб выполняй")
         runCurrent()
-        // Nothing may leave later either: no submit window is open in dictation.
+        stt.lastListener?.onResult("купить хлеб выполняй")
         advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 3)
         runCurrent()
 
-        assertTrue(submitted.isEmpty(), "dictation never sends: $submitted")
-        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the hands-free loop must not take over")
-        assertEquals(RecordingPhase.SpeechDetected, controller.recording.value?.phase)
+        assertTrue(submitted.isEmpty(), "ручная сессия ничего не отправляет: $submitted")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "hands-free цикл не подхватывает")
         assertEquals(
             "купить хлеб выполняй",
             controller.transcript.value,
-            "the trigger is ordinary dictated text in a dictation session",
+            "в ручном режиме триггер — обычный распознанный текст",
         )
     }
 
     @Test
-    fun aDictationResultEndsInIdleAndLeavesTheTextForEditing() = runTest(testDispatcher) {
+    fun theNextHandsFreeSessionSendsAfterAManualOne() = runTest(testDispatcher) {
         val stt = FakeStt()
         val submitted = mutableListOf<String>()
         val controller = controller(stt, onSubmit = { submitted += it })
-        controller.startDictation()
-        runCurrent()
-
-        stt.lastListener?.onPartial("купить хлеб")
-        runCurrent()
-        stt.lastListener?.onResult("купить хлеб и молоко")
-        runCurrent()
-        advanceTimeBy(HandsFreeController.SUBMIT_WINDOW_MS * 3)
-        runCurrent()
-
-        assertTrue(submitted.isEmpty(), "the final phrase stays in the field: $submitted")
-        assertEquals(HandsFreeStatus.Idle, controller.status.value)
-        assertNull(controller.recording.value, "the plate leaves with the microphone")
-        assertEquals("купить хлеб и молоко", controller.transcript.value, "the text is kept for editing")
-    }
-
-    @Test
-    fun aDictationSessionDoesNotSpeakTheAnswer() = runTest(testDispatcher) {
-        val stt = FakeStt()
-        val tts = FakeTts()
-        val controller = controller(stt, tts = tts)
-        controller.startDictation()
-        runCurrent()
-
-        // A reply to an earlier typed question may land while the user dictates.
-        // Read aloud it would be transcribed back into the field, and dictation
-        // is not supposed to make the app talk at all.
-        controller.onAssistantReply("reply-1", "Готово, записал.")
-        runCurrent()
-
-        assertTrue(tts.said.isEmpty(), "dictation does not read the answer out: ${tts.said}")
-        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the microphone stays open")
-    }
-
-    @Test
-    fun theNextHandsFreeSessionSendsAfterADictationSession() = runTest(testDispatcher) {
-        val stt = FakeStt()
-        val submitted = mutableListOf<String>()
-        val controller = controller(stt, onSubmit = { submitted += it })
-        controller.startDictation()
+        controller.startManual()
         runCurrent()
         stt.lastListener?.onPartial("купить хлеб")
         runCurrent()
         controller.finishListening()
         runCurrent()
 
-        // The dictation flag must not leak into the next hands-free session.
+        // Ручной режим не должен протекать в следующую hands-free сессию.
         controller.start()
         runCurrent()
         stt.lastListener?.onPartial("какая погода выполняй")

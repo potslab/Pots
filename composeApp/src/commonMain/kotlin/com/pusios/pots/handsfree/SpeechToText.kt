@@ -77,6 +77,17 @@ interface SpeechToTextListener {
      * for the end of a session that never comes.
      */
     fun onSegment(text: String, startMs: Long, endMs: Long) = Unit
+
+    /**
+     * Один PCM-чанк того же захвата, что кормит распознавание (16 кГц mono
+     * PCM16LE) — production-путь в отдельный диктофон без второго микрофона.
+     *
+     * Вызывается из read-loop движка на каждый прочитанный буфер, до декода.
+     * Только двигатели с собственным захватом (Sherpa/Vosk Android, Desktop
+     * Vosk) это шлют; системный распознаватель PCM не отдаёт и метод не зовёт.
+     * [sessionByteOffset] — смещение чанка от старта сессии в байтах.
+     */
+    fun onPcmChunk(pcm: ByteArray, length: Int, sessionByteOffset: Long) = Unit
 }
 
 /**
@@ -93,7 +104,7 @@ data class RecognitionProfile(
     val endOfSpeechSilenceMs: Long = 3_000,
     /** Silence before the first word; 0 disables the rule. */
     val initialSilenceMs: Long = 8_000,
-    /** Upper bound on one session. */
+    /** Upper bound on one session; 0 disables the cap. Engines that read the profile finalise the session once the captured audio reaches it. */
     val maxSessionMs: Long = 120_000,
     /** Report every finished fragment through [SpeechToTextListener.onSegment]. */
     val emitSegments: Boolean = false,
@@ -113,6 +124,20 @@ data class RecognitionProfile(
             initialSilenceMs = 0,
             maxSessionMs = 2 * 60 * 60 * 1_000L,
             emitSegments = true,
+        )
+
+        /**
+         * Ручная диктовка без автостопа и автоотправки: никакой тишины-конца,
+         * никакой верхней границы фразы внутри движка — сессия живёт до явного
+         * stop()/cancel() от ManualDictationController. maxSessionMs здесь
+         * только «забыл выключить»-страховка на уровне движка: по её
+         * достижении движок финализирует сессию и присылает результат.
+         */
+        val ManualDictation = RecognitionProfile(
+            endOfSpeechSilenceMs = 0,
+            initialSilenceMs = 0,
+            maxSessionMs = 2 * 60 * 60 * 1_000L,
+            emitSegments = false,
         )
     }
 }
@@ -156,6 +181,17 @@ interface SpeechToText {
      */
     fun release() = Unit
 }
+
+/**
+ * True when the session captured past its profile's [RecognitionProfile.maxSessionMs].
+ * One predicate for every engine that reads the profile, so the «забыл выключить»
+ * cap means the same thing in Sherpa, Vosk Android and Desktop Vosk. `0` disables it.
+ */
+internal fun sessionCapReached(
+    profile: RecognitionProfile,
+    sessionBytes: Long,
+    bytesPerMs: Int,
+): Boolean = profile.maxSessionMs > 0 && sessionBytes >= profile.maxSessionMs * bytesPerMs
 
 /**
  * Microphone level (0..1) above which a frame counts as speech.

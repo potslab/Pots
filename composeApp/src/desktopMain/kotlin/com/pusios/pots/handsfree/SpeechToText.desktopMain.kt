@@ -3,14 +3,22 @@ package com.pusios.pots.handsfree
 import com.pusios.pots.data.SttEngine
 
 /**
- * No speech recognizer on this platform.
+ * Desktop (Linux/Windows/macOS) локальный STT: Vosk выбранный в настройках
+ * (`~/.pots/stt/<id>`, ленивая установка), захват — javax.sound.
  *
- * The hands-free button is hidden when the factory returns null, so the rest of the app is
- * unaffected by the missing capability.
+ * Маршрут идёт через [routeSttEngine], как на Android, но честно по фактам
+ * платформы: sherpa-onnx на desktop не поставляется
+ * ([sttRuntimeFacts] возвращает neuralModelInstalled = false), поэтому
+ * запрошенный Neural уходит в Vosk с флагом [SttFallback.ModelMissing].
+ * System (сетевой/системный распознаватель) на desktop отсутствует —
+ * возвращается null, кнопка скрыта, молчаливой подмены на Vosk нет.
  */
-actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? = null
+actual fun createSpeechToText(engine: SttEngine, voskModelId: String, neuralModelId: String): SpeechToText? = when (routeSttEngine(engine, sttRuntimeFacts(neuralModelId)).engine) {
+    SttEngine.Vosk -> DesktopVoskSpeechToText(voskModelId)
+    SttEngine.Neural, SttEngine.System -> null
+}
 
-/** No neural engine either: nothing can be installed, so nothing is. */
+/** На desktop нет sherpa-рантайма и его модели: Neural всегда фолбэк на Vosk. */
 actual fun sttRuntimeFacts(neuralModelId: String): SttRuntimeFacts = SttRuntimeFacts(
     neuralModelInstalled = false,
     availableMemoryMb = null,

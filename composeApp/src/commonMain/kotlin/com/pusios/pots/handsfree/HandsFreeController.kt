@@ -73,9 +73,9 @@ enum class RecordingPhase {
     Finalising,
 
     /**
-     * The transcript is final and the loop is holding it before sending it
-     * ([HandsFreeController.SUBMIT_WINDOW_MS]). The composer already shows the
-     * phrase, and a tap on it takes the phrase over instead of sending it.
+     * The transcript is final and the loop is handing it over to be sent
+     * right away — there is no hold-back window: 3000 ms is the engine's own
+     * end-of-speech silence. The composer already shows the phrase.
      */
     Sending,
 
@@ -171,9 +171,10 @@ internal fun stripSendTrigger(text: String): String? {
  *   results and microphone levels while the user talks, and every such report re-arms it; a
  *   dead service reports nothing and is failed after [LISTEN_TIMEOUT_MS]. A phrase of any
  *   length is recognised in full.
- * * A final transcript is not sent the moment the engine hands it over: the loop holds it for
- *   [SUBMIT_WINDOW_MS] first, and a tap on the composer takes the phrase over as a draft.
- *   Misheard words used to fly to the model before the user could read them.
+ * * A final transcript is sent the moment the engine hands it over (the 3000 ms
+ *   budget is the engine's own end-of-speech silence, not an extra hold), and
+ *   exactly once per session: the session is closed before submitting, so a
+ *   late second result of the same session is dropped by the session id.
  */
 @Stable
 class HandsFreeController(
@@ -209,20 +210,18 @@ class HandsFreeController(
 
     private var speakJob: Job? = null
     private var listenWatchdog: Job? = null
-    private var pendingSubmit: Job? = null
     private var spokenMessageId: String? = null
     private var stopAfterReply: Boolean = false
     private var sessionId = 0
 
     /**
-     * True while the running session only writes what is said into the composer.
-     *
-     * Set by [startDictation] and cleared by every path that ends the session.
-     * A dictation session never sends — neither through the spoken trigger nor
-     * through the submit window — and it does not read answers out loud: the
-     * app's own voice would be transcribed back into the field.
+     * Ручной режим: микрофон открыт, автоотправки нет. Финал движка только
+     * обновляет transcript; отправка — явный [sendNow]. Признак живёт на
+     * контроллере, а не в профиле: профиль ManualDictation может прийти и
+     * через отдельный [ManualDictationController].
      */
-    private var dictationOnly: Boolean = false
+    private var manualMode: Boolean = false
+    val isManualMode: Boolean get() = manualMode
 
     /**
      * True once this session's engine has reported speech activity of its own
@@ -273,15 +272,15 @@ class HandsFreeController(
         internal const val NO_MATCH_NOTICE_MS = 2_000L
 
         /**
-         * How long a final transcript is held before it is sent.
-         *
-         * An owner's UX requirement, not a tuning knob: the recognizer's final
-         * text used to go to the model the instant it arrived, so a misheard
-         * word was already a request by the time the user read it. Two seconds
-         * is long enough to see the phrase and tap the composer to take it over,
-         * and short enough that the dialogue does not feel stalled.
+         * DEPRECATED: окно удержания финала перед отправкой снято уточнением
+         * archi (HandsFree 3000 мс суммарно — тишина движка, без ещё 2 с).
+         * Константа сохранена только чтобы не ломать существующие тесты/ссылки;
+         * holdBeforeSend больше её не использует.
          */
         internal const val SUBMIT_WINDOW_MS = 2_000L
+
+        /** Суммарная тишина HandsFree: 3000 мс без речи после слов — одна отправка, без доп. окна. */
+        internal const val END_OF_SPEECH_SILENCE_MS = 3_000L
     }
 
     /**
@@ -314,37 +313,41 @@ class HandsFreeController(
      * The microphone permission is requested first — on Android the recognizer is useless
      * without it, and asking at the moment the user opts in is the least surprising moment.
      */
-    fun start() {
-        dictationOnly = false
+    fun start() = resume()
+
+    /**
+     * Отдельная точка входа ручного режима: микрофон + потоковая гипотеза,
+     * БЕЗ автоотправки. Финал движка ([SpeechToTextListener.onResult]) только
+     * обновляет [transcript]; отправляет только пользователь — [sendNow].
+     * Остановка — [finishListening] (текст остаётся в поле) или [stop].
+     *
+     * Сигнатуры: `fun startManual()`, `fun finishListening()`, `fun sendNow(text: String)`.
+     */
+    fun startManual() {
+        manualMode = true
         resume()
     }
 
-    /**
-     * Starts a dictation session: the microphone opens, what is said is written
-     * into the composer, and nothing is ever sent.
-     *
-     * Deliberately not [start]. The hands-free loop owns a dialogue — it strips
-     * «Выполняй», sends the phrase and reads the answer out — while dictation
-     * only fills the field, so the text stays editable and leaves by the user's
-     * own hand. The two share one microphone, so only one runs at a time.
-     */
-    fun startDictation() {
-        dictationOnly = true
-        resume()
+    /** Снимает ручной режим (следующий [start] — обычный HandsFree). */
+    fun exitManualMode() {
+        manualMode = false
     }
 
     /** Stops the loop, silences the agent and releases the microphone. */
     fun stop() {
-        dictationOnly = false
+        manualMode = false
         speakJob?.cancel()
         speakJob = null
-        stopSession()
         elapsedCarryMs = 0L
         // The transcript is deliberately kept: the recognised text is already in
         // the composer, and the next session resets the flow anyway.
         _error.value = null
         _recording.value = null
         _status.value = HandsFreeStatus.Idle
+        // Закрываем сессию через stop(), не cancel(): движок успевает
+        // декодировать удержанный хвост последнего слова, и поздний onResult
+        // (Idle) ложится в transcript, не отправляясь.
+        finishSession()
     }
 
     /**
@@ -352,18 +355,20 @@ class HandsFreeController(
      *
      * «Остановить и вставить текст в поле»: the transcript is already in the
      * composer, so the loop only has to let go of the microphone. Nothing is
-     * dropped and [onSubmit] is not called. The plate disappears with it — the
-     * user is now editing the field, and a recording panel above it would claim
-     * the microphone is still open.
+     * dropped and [onSubmit] is not called. Движок останавливается через stop(),
+     * а не cancel(), чтобы удержанный хвост последнего слова успел попасть в
+     * transcript. The plate disappears with it — the user is now editing the
+     * field, and a recording panel above it would claim the microphone is still
+     * open.
      */
     fun finishListening() {
         if (!isActive) return
-        dictationOnly = false
-        stopSession()
+        manualMode = false
         elapsedCarryMs = 0L
         _error.value = null
         _recording.value = null
         _status.value = HandsFreeStatus.Idle
+        finishSession()
     }
 
     /**
@@ -380,15 +385,12 @@ class HandsFreeController(
         val current = _recording.value ?: return
         if (_status.value == HandsFreeStatus.Paused) return
         // Only a session that is doing something has something to pause: the
-        // microphone is open (live) or a finished phrase is waiting out its
-        // two-second window. Finalising and Error have neither.
+        // microphone is open (live) or a final phrase is being handed over (Sending).
+        // Finalising and Error have neither.
         if (!current.phase.isLive && current.phase != RecordingPhase.Sending) return
         elapsedCarryMs = current.elapsedOffsetMs + current.startedAt.elapsedNow().inWholeMilliseconds
-        // A phrase waiting in the two-second window would be sent while the user
-        // believes they just stopped the microphone: take it back into the field,
-        // where it stays for editing like everything else that was said.
-        pendingSubmit?.cancel()
-        pendingSubmit = null
+        // A tap on pause hands the final phrase over as a draft: nothing is sent
+        // while the user believes the microphone is closed.
         listenWatchdog?.cancel()
         listenWatchdog = null
         sessionId++
@@ -443,7 +445,6 @@ class HandsFreeController(
      */
     fun sendNow(text: String) {
         if (!isActive) return
-        dictationOnly = false
         stopSession()
         submit(text, appendDraft = false)
     }
@@ -537,9 +538,6 @@ class HandsFreeController(
      */
     fun onAssistantReply(messageId: String, content: String) {
         if (!isActive || messageId == spokenMessageId) return
-        // Dictation has no dialogue to read out: the reply would be picked up by
-        // the microphone and written back into the field.
-        if (dictationOnly) return
         spokenMessageId = messageId
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
@@ -633,39 +631,50 @@ class HandsFreeController(
             elapsedOffsetMs = elapsedCarryMs,
         )
         elapsedCarryMs = 0L
-        startListenWatchdog(id)
+        // Ручной режим живёт до явного stop/finish: watchdog «тишина = сбой»
+        // выключен, иначе пауза «думаю, что сказать» убивала бы сессию.
+        val isManual = manualMode
+        if (!isManual) startListenWatchdog(id)
+        val profile = if (isManual) RecognitionProfile.ManualDictation else RecognitionProfile.Dialogue
         recognizer.start(
             object : SpeechToTextListener {
                 override fun onPartial(text: String) {
                     if (id != sessionId) return
+                    // Поздний partial закрытой сессии (finishListening/stop без
+                    // сдвига id, чтобы принять финальный хвост) не должен
+                    // перетирать финал или воскрешать запись.
+                    if (_status.value == HandsFreeStatus.Idle) return
                     noteActivity()
                     _transcript.value = text
                     updateRecording { it.copy(phase = RecordingPhase.SpeechDetected) }
                     // «Выполняй» ends the phrase: the rest goes out at once,
                     // without waiting for the engine's end of speech. The
                     // session is replaced first, so the engine's own final
-                    // result can no longer race the send. A dictation session
-                    // has no dialogue, so the command is ordinary text there.
-                    if (!dictationOnly) {
-                        val rest = stripSendTrigger(text)
-                        if (rest != null && rest.isNotEmpty()) {
-                            stopSession()
-                            submit(rest, appendDraft = true)
-                        }
+                    // result can no longer race the send. В ручном режиме
+                    // автоотправки нет — триггер игнорируется.
+                    if (isManual) return
+                    val rest = stripSendTrigger(text)
+                    if (rest != null && rest.isNotEmpty()) {
+                        stopSession()
+                        submit(rest, appendDraft = true)
                     }
                 }
 
                 override fun onResult(text: String) {
                     if (id != sessionId) return
-                    if (dictationOnly) {
-                        finishDictation(text)
-                    } else {
-                        holdBeforeSend(text)
+                    if (isManual || _status.value == HandsFreeStatus.Idle) {
+                        // Ручной режим/явно завершённая сессия: финал — только
+                        // текст в поле, без автоотправки.
+                        _transcript.value = text.trim()
+                        return
                     }
+                    holdBeforeSend(text)
                 }
 
                 override fun onError(error: SpeechToTextError) {
                     if (id != sessionId) return
+                    // Хвост закрытой явно сессии не должен возвращать Error.
+                    if (_status.value == HandsFreeStatus.Idle) return
                     failSession(error)
                 }
 
@@ -734,6 +743,7 @@ class HandsFreeController(
                     updateRecording { it.copy(phase = RecordingPhase.Finalising, level = 0f) }
                 }
             },
+            profile,
         )
     }
 
@@ -798,14 +808,25 @@ class HandsFreeController(
     }
 
     private fun stopSession() {
-        pendingSubmit?.cancel()
-        pendingSubmit = null
         listenWatchdog?.cancel()
         listenWatchdog = null
         sessionId++
         // A dead recognition service throws from cancel() (block 8: the mode
         // could not be switched off) — reaching Idle must not depend on it.
         runCatching { speechToText?.cancel() }
+    }
+
+    /**
+     * Закрывает текущую сессию без cancel: движок останавливается через
+     * [SpeechToText.stop], успевает декодировать удержанный хвост и отдать
+     * финальный onResult. sessionId не сдвигается — этот финал ложится в
+     * [transcript], не отправляясь (статус уже Idle). Следующий [listen]
+     * или [stopSession] сдвинет id и отрежет поздние хвосты.
+     */
+    private fun finishSession() {
+        listenWatchdog?.cancel()
+        listenWatchdog = null
+        runCatching { speechToText?.stop() }
     }
 
     private fun noteActivity() {
@@ -818,85 +839,31 @@ class HandsFreeController(
     }
 
     /**
-     * Takes the phrase that is waiting to be sent over as an ordinary draft.
+     * Финал движка отправляется сразу: суммарные 3000 мс — это тишина движка
+     * (RecognitionProfile.endOfSpeechSilenceMs), дополнительного окна нет.
+     * Одна сессия = одна отправка: сессия закрывается до submit, поздний
+     * onResult той же сессии игнорируется сменой sessionId.
      *
-     * A tap on the composer: nothing is sent for this phrase, the text stays in
-     * the field the user is now editing, and the loop goes back to listening.
-     * A tap at any other moment does nothing.
+     * Ручной режим ([startManual]) сюда не попадает: его onResult только
+     * обновляет transcript, отправка — явный sendNow() пользователя.
      */
-    fun cancelPendingSubmit() {
-        val pending = pendingSubmit ?: return
-        pending.cancel()
-        pendingSubmit = null
-        _status.value = HandsFreeStatus.Listening
-        listen()
-    }
-
-    /**
-     * Ends a dictation session with the final phrase and keeps it in the field.
-     *
-     * The transcript is published for the composer and the session drops to
-     * [HandsFreeStatus.Idle]: nothing is submitted and no submit window opens —
-     * that is the whole difference between dictation and the hands-free loop.
-     * An empty result reopens the microphone instead: there is nothing to keep,
-     * and the user is still in the middle of dictating.
-     */
-    private fun finishDictation(text: String) {
+    private fun holdBeforeSend(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
+            _status.value = HandsFreeStatus.Listening
+            listen()
+            return
+        }
+        val rest = stripSendTrigger(trimmed)
+        _transcript.value = trimmed
+        updateRecording { it.copy(phase = RecordingPhase.Sending, level = 0f) }
+        if (rest != null && rest.isEmpty()) {
             _status.value = HandsFreeStatus.Listening
             listen()
             return
         }
         stopSession()
-        elapsedCarryMs = 0L
-        dictationOnly = false
-        _error.value = null
-        _transcript.value = trimmed
-        _recording.value = null
-        _status.value = HandsFreeStatus.Idle
-    }
-
-    /**
-     * Holds the final transcript for [SUBMIT_WINDOW_MS] and then sends it.
-     *
-     * The phrase goes into [transcript] first, so the composer shows what is
-     * about to be sent and the user can tap it to take it over. A second final
-     * result replaces the window rather than queueing a second send.
-     */
-    private fun holdBeforeSend(text: String) {
-        pendingSubmit?.cancel()
-        pendingSubmit = null
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) {
-            // Nothing to send: keep listening instead of ending the mode.
-            _status.value = HandsFreeStatus.Listening
-            listen()
-            return
-        }
-        // A final result that names the trigger is already the whole request:
-        // the rest goes out now instead of holding for the window.
-        val rest = stripSendTrigger(trimmed)
-        if (rest != null) {
-            _transcript.value = trimmed
-            if (rest.isEmpty()) {
-                _status.value = HandsFreeStatus.Listening
-                listen()
-            } else {
-                stopSession()
-                submit(rest, appendDraft = true)
-            }
-            return
-        }
-        _transcript.value = trimmed
-        updateRecording { it.copy(phase = RecordingPhase.Sending, level = 0f) }
-        val id = sessionId
-        pendingSubmit = scope.launch {
-            delay(SUBMIT_WINDOW_MS)
-            if (id != sessionId) return@launch
-            pendingSubmit = null
-            submit(trimmed, appendDraft = true)
-        }
+        submit(rest ?: trimmed, appendDraft = true)
     }
 
     /**

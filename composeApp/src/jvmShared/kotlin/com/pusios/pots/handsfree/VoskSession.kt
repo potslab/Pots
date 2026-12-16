@@ -73,6 +73,8 @@ internal class VoskSession(
 
     fun postSegment(text: String, startMs: Long, endMs: Long) = deliver { listener.onSegment(text, startMs, endMs) }
 
+    fun postPcmChunk(pcm: ByteArray, length: Int, sessionByteOffset: Long) = deliver { listener.onPcmChunk(pcm, length, sessionByteOffset) }
+
     fun postFinalising() = deliver { listener.onFinalising() }
 
     fun postResult(text: String) = deliver { listener.onResult(text) }
