@@ -1,5 +1,7 @@
 package com.pusios.pots.ui.chat
 
+import com.pusios.pots.handsfree.HandsFreeStatus
+
 /**
  * The three voice modes of the bottom platform. They share one microphone, so
  * only one mode can own it at a time.
@@ -19,17 +21,12 @@ sealed interface PotsVoiceEffect {
     /** Open the microphone for the selected mode. */
     data object OpenMicrophone : PotsVoiceEffect
 
-    /** Dictation never sends: what was said stays in the composer for editing. */
-    data object KeepDictationDraft : PotsVoiceEffect
-
     /** The voice-note backend lives on its own branch and is not wired here yet. */
     data object UnavailableNoteRecorder : PotsVoiceEffect
 }
 
 data class PotsVoiceState(
     val mode: PotsVoiceMode = PotsVoiceMode.Off,
-    /** Text dictation left in the composer; editable and never auto-sent. */
-    val dictationDraft: String = "",
     val noteDraft: String = "",
     val noteError: String? = null,
 )
@@ -39,14 +36,12 @@ data class PotsVoiceTransition(
     val effects: List<PotsVoiceEffect>,
 )
 
-/** HandsFree sends one request after three seconds of silence following speech. */
-const val POTS_HANDSFREE_SILENCE_MS = 3_000L
-
 /**
  * Selecting a mode, or tapping the active one to switch it off.
  *
  * The previous mode always closes the microphone first — «микрофоном владеет
- * один режим». Leaving dictation keeps its text in the composer.
+ * один режим». Dictation never sends: its transcript is already in the composer
+ * field (`applyDictation`), so closing the mode leaves the text editable.
  */
 fun potsVoiceSelect(
     state: PotsVoiceState,
@@ -59,12 +54,9 @@ fun potsVoiceSelect(
     val closing = if (state.mode == PotsVoiceMode.Off) {
         emptyList()
     } else {
-        buildList {
-            add(PotsVoiceEffect.CloseMicrophone)
-            if (state.mode == PotsVoiceMode.Dictation) add(PotsVoiceEffect.KeepDictationDraft)
-        }
+        listOf(PotsVoiceEffect.CloseMicrophone)
     }
-    if (target == state.mode) {
+    if (target == PotsVoiceMode.Off || target == state.mode) {
         return PotsVoiceTransition(state.copy(mode = PotsVoiceMode.Off), closing)
     }
     return PotsVoiceTransition(
@@ -73,22 +65,15 @@ fun potsVoiceSelect(
     )
 }
 
-/** A live dictation transcript is appended to the editable draft, never sent. */
-fun potsVoiceDictationTranscript(state: PotsVoiceState, spoken: String): PotsVoiceTransition {
-    if (state.mode != PotsVoiceMode.Dictation) return PotsVoiceTransition(state, emptyList())
-    val said = spoken.trim()
-    if (said.isEmpty()) return PotsVoiceTransition(state, emptyList())
-    val draft = if (state.dictationDraft.isBlank()) said else "${state.dictationDraft.trimEnd()} $said"
-    return PotsVoiceTransition(state.copy(dictationDraft = draft), emptyList())
-}
-
-/** The dictation session ended and the composer already holds the text. */
-fun potsVoiceDictationHeld(state: PotsVoiceState, composerText: String): PotsVoiceTransition {
-    val draft = composerText.ifBlank { state.dictationDraft }
-    return PotsVoiceTransition(
-        state = state.copy(mode = PotsVoiceMode.Off, dictationDraft = draft),
-        effects = listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.KeepDictationDraft),
-    )
+/**
+ * Keeps the platform highlight bound to the controller: when the hands-free
+ * loop stops on its own (a spoken goodbye, a stop after the reply), the mode
+ * must not stay highlighted while the microphone is closed.
+ */
+fun potsVoiceReconcile(state: PotsVoiceState, handsFreeStatus: HandsFreeStatus): PotsVoiceState = if (state.mode == PotsVoiceMode.HandsFree && handsFreeStatus == HandsFreeStatus.Idle) {
+    state.copy(mode = PotsVoiceMode.Off)
+} else {
+    state
 }
 
 /** A voice-note session updates its draft while recording. */

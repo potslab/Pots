@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.chat
 
+import com.pusios.pots.handsfree.HandsFreeStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,48 +17,67 @@ class PotsVoiceModesTest {
         val handsFree = potsVoiceSelect(dictation.state, PotsVoiceMode.HandsFree, noteAvailable = false)
         assertEquals(PotsVoiceMode.HandsFree, handsFree.state.mode)
         assertEquals(
-            listOf(
-                PotsVoiceEffect.CloseMicrophone,
-                PotsVoiceEffect.KeepDictationDraft,
-                PotsVoiceEffect.OpenMicrophone,
-            ),
+            listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.OpenMicrophone),
             handsFree.effects,
         )
         assertTrue(handsFree.effects.indexOf(PotsVoiceEffect.CloseMicrophone) < handsFree.effects.indexOf(PotsVoiceEffect.OpenMicrophone))
     }
 
+    /**
+     * The screen calls `potsVoiceSelect(previous, target)` — the same target the
+     * user tapped. Tapping the active chip must close the mode and never reopen
+     * the microphone. Also covers a caller that turns the active target into
+     * `Off` itself: both conventions are safe.
+     */
     @Test
-    fun `tapping the active mode switches it off and keeps dictation text`() {
-        val held = potsVoiceDictationTranscript(PotsVoiceState(mode = PotsVoiceMode.Dictation), "привет").state
-        val off = potsVoiceSelect(held, PotsVoiceMode.Dictation, noteAvailable = false)
+    fun `tapping the active chip closes it without reopening the microphone`() {
+        for (mode in listOf(PotsVoiceMode.Dictation, PotsVoiceMode.HandsFree)) {
+            val state = PotsVoiceState(mode = mode)
+
+            val sameTarget = potsVoiceSelect(state, mode, noteAvailable = false)
+            assertEquals(PotsVoiceMode.Off, sameTarget.state.mode, "same target for $mode")
+            assertEquals(listOf(PotsVoiceEffect.CloseMicrophone), sameTarget.effects, "same target for $mode")
+            assertFalse(PotsVoiceEffect.OpenMicrophone in sameTarget.effects, "same target for $mode")
+
+            val explicitOff = potsVoiceSelect(state, PotsVoiceMode.Off, noteAvailable = false)
+            assertEquals(PotsVoiceMode.Off, explicitOff.state.mode, "explicit Off from $mode")
+            assertEquals(listOf(PotsVoiceEffect.CloseMicrophone), explicitOff.effects, "explicit Off from $mode")
+            assertFalse(PotsVoiceEffect.OpenMicrophone in explicitOff.effects, "explicit Off from $mode")
+        }
+    }
+
+    @Test
+    fun `closing dictation releases the microphone and keeps the composer text`() {
+        // The transcript lives in the composer field (`applyDictation`), so the
+        // mode only has to stop listening; it must not ask for text of its own.
+        val off = potsVoiceSelect(PotsVoiceState(mode = PotsVoiceMode.Dictation), PotsVoiceMode.Dictation, noteAvailable = false)
         assertEquals(PotsVoiceMode.Off, off.state.mode)
-        assertTrue(PotsVoiceEffect.CloseMicrophone in off.effects)
-        assertTrue(PotsVoiceEffect.KeepDictationDraft in off.effects)
-        assertEquals("привет", off.state.dictationDraft)
-        assertFalse(PotsVoiceEffect.OpenMicrophone in off.effects)
+        assertEquals(listOf(PotsVoiceEffect.CloseMicrophone), off.effects)
     }
 
     @Test
-    fun `dictation appends speech to an editable draft and never sends`() {
-        var state = PotsVoiceState(mode = PotsVoiceMode.Dictation, dictationDraft = "черновик")
-        state = potsVoiceDictationTranscript(state, "первое").state
-        state = potsVoiceDictationTranscript(state, "второе").state
-        assertEquals("черновик первое второе", state.dictationDraft)
+    fun `a handsfree loop that went idle drops the platform highlight`() {
+        val running = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.HandsFree), HandsFreeStatus.Listening)
+        assertEquals(PotsVoiceMode.HandsFree, running.mode)
 
-        val held = potsVoiceDictationHeld(state, "черновик первое второе")
-        assertEquals(PotsVoiceMode.Off, held.state.mode)
-        assertEquals("черновик первое второе", held.state.dictationDraft)
-        assertTrue(PotsVoiceEffect.KeepDictationDraft in held.effects)
-    }
+        val stopped = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.HandsFree), HandsFreeStatus.Idle)
+        assertEquals(PotsVoiceMode.Off, stopped.mode)
 
-    @Test
-    fun `handsfree waits three seconds of silence before one request`() {
-        assertEquals(3_000L, POTS_HANDSFREE_SILENCE_MS)
+        // After the highlight fell, the next tap is a clean start: no stale
+        // owner to close, so no CloseMicrophone/OpenMicrophone restart that
+        // could auto-send a phrase.
+        val nextTap = potsVoiceSelect(stopped, PotsVoiceMode.HandsFree, noteAvailable = false)
+        assertEquals(PotsVoiceMode.HandsFree, nextTap.state.mode)
+        assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), nextTap.effects)
+
+        // Dictation ends through its own Sending effect, not through reconcile.
+        val dictation = potsVoiceReconcile(PotsVoiceState(mode = PotsVoiceMode.Dictation), HandsFreeStatus.Idle)
+        assertEquals(PotsVoiceMode.Dictation, dictation.mode)
     }
 
     @Test
     fun `note mode is refused while its recorder is not wired and keeps state`() {
-        val before = PotsVoiceState(mode = PotsVoiceMode.Off, dictationDraft = "draft")
+        val before = PotsVoiceState(mode = PotsVoiceMode.Off, noteDraft = "draft")
         val refused = potsVoiceSelect(before, PotsVoiceMode.Note, noteAvailable = false)
         assertEquals(before, refused.state)
         assertEquals(listOf(PotsVoiceEffect.UnavailableNoteRecorder), refused.effects)

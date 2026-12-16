@@ -1035,6 +1035,9 @@ private fun ChatModeScreen(
         if (handsFreeStatus != HandsFreeStatus.Idle && !uiState.isSpeechOutputEnabled) {
             uiState.actions.setSpeechOutputEnabled(true)
         }
+        // When the loop stops on its own (goodbye, error) the platform must not
+        // keep a mode highlighted while the microphone is closed.
+        voiceState = potsVoiceReconcile(voiceState, handsFreeStatus)
     }
     LaunchedEffect(uiState.isSpeechOutputEnabled) {
         handsFree.setSpeechOutputEnabled(uiState.isSpeechOutputEnabled)
@@ -1047,9 +1050,7 @@ private fun ChatModeScreen(
         if (voiceState.mode != PotsVoiceMode.Dictation) return@LaunchedEffect
         if (handsFreeRecording?.phase == RecordingPhase.Sending) {
             handsFree.finishListening()
-            voiceState = potsVoiceDictationHeld(voiceState, questionInputText.text).state
-        } else if (handsFreeRecording != null) {
-            voiceState = potsVoiceDictationTranscript(voiceState, handsFreeTranscript).state
+            voiceState = voiceState.copy(mode = PotsVoiceMode.Off)
         }
     }
 
@@ -1179,18 +1180,9 @@ private fun ChatModeScreen(
                                 handsFree.toggle()
                                 // Keep the platform's active-mode highlight in step
                                 // with the top bar button.
-                                voiceState = if (wasActive) {
-                                    voiceState.copy(
-                                        mode = PotsVoiceMode.Off,
-                                        dictationDraft = if (voiceState.mode == PotsVoiceMode.Dictation) {
-                                            questionInputText.text.ifBlank { voiceState.dictationDraft }
-                                        } else {
-                                            voiceState.dictationDraft
-                                        },
-                                    )
-                                } else {
-                                    voiceState.copy(mode = PotsVoiceMode.HandsFree)
-                                }
+                                voiceState = voiceState.copy(
+                                    mode = if (wasActive) PotsVoiceMode.Off else PotsVoiceMode.HandsFree,
+                                )
                             }
                         }
                     },
@@ -1701,8 +1693,9 @@ private fun ChatModeScreen(
                 val selectVoiceMode: (PotsVoiceMode) -> Unit = { target ->
                     keyboardController?.hide()
                     val previous = voiceState
-                    val next = if (previous.mode == target) PotsVoiceMode.Off else target
-                    val transition = potsVoiceSelect(previous, next, noteAvailable = false)
+                    // potsVoiceSelect toggles the active mode off; passing the
+                    // tapped target keeps one convention for every chip.
+                    val transition = potsVoiceSelect(previous, target, noteAvailable = false)
                     if (PotsVoiceEffect.UnavailableNoteRecorder in transition.effects) {
                         platformScope.launch {
                             snackbarHostState.showSnackbar(getString(Res.string.pots_voice_note_unavailable))
@@ -1712,7 +1705,6 @@ private fun ChatModeScreen(
                         if (PotsVoiceEffect.CloseMicrophone in transition.effects) {
                             if (previous.mode == PotsVoiceMode.Dictation) {
                                 handsFree.finishListening()
-                                voiceState = voiceState.copy(dictationDraft = questionInputText.text.ifBlank { previous.dictationDraft })
                             } else {
                                 handsFree.stop()
                             }
@@ -1730,6 +1722,7 @@ private fun ChatModeScreen(
                         look = uiState.potsikLook,
                         activeMode = voiceState.mode,
                         scrollable = layoutPolicy.platformScrollable,
+                        minTouchTargetDp = layoutPolicy.minTouchTargetDp,
                         onTogglePots = {
                             uiState.actions.setPotsikLook(uiState.potsikLook.copy(isVisible = !uiState.potsikLook.isVisible))
                         },

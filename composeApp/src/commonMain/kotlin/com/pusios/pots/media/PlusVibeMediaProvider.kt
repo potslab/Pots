@@ -245,16 +245,7 @@ class PlusVibeMediaProvider(
     /** Internal for tests: the exact JSON body sent to `/api/media/generate` and `/api/media/price`. */
     internal fun buildGenerateBody(request: MediaJobRequest): JsonObject {
         val optsMap = mutableMapOf<String, JsonElement>()
-        val definitions = modelsById[request.model]?.params.orEmpty().associateBy { it.key }
-        request.opts.forEach { (k, v) ->
-            val type = definitions[k]?.type?.lowercase()
-            optsMap[k] = when (type) {
-                "boolean", "bool" -> v.toBooleanStrictOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(v)
-                "integer" -> v.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(v)
-                "number" -> v.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { JsonPrimitive(it) } ?: JsonPrimitive(v)
-                else -> JsonPrimitive(v)
-            }
-        }
+        request.opts.forEach { (k, v) -> optsMap[k] = JsonPrimitive(v) }
         appendReferences(optsMap, request)
         // Only a route the model itself declares, and only one of its own
         // family: a foreign value (image-to-image on nano-banana) is a hard

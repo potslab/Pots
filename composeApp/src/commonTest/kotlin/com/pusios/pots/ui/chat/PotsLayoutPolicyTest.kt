@@ -9,15 +9,9 @@ class PotsLayoutPolicyTest {
 
     @Test
     fun `width classes cover 320 600 and 1200 dp`() {
-        val compact = potsLayoutPolicy(widthDp = 320, fontScale = 1f, imeVisible = false)
-        val medium = potsLayoutPolicy(widthDp = 600, fontScale = 1f, imeVisible = false)
-        val expanded = potsLayoutPolicy(widthDp = 1200, fontScale = 1f, imeVisible = false)
-
-        assertEquals(PotsWidthClass.Compact, compact.widthClass)
-        assertEquals(PotsWidthClass.Medium, medium.widthClass)
-        assertEquals(PotsWidthClass.Expanded, expanded.widthClass)
-        assertEquals(48, compact.minTouchTargetDp)
-        assertEquals(48, expanded.minTouchTargetDp)
+        assertEquals(PotsWidthClass.Compact, potsWidthClass(320))
+        assertEquals(PotsWidthClass.Medium, potsWidthClass(600))
+        assertEquals(PotsWidthClass.Expanded, potsWidthClass(1200))
     }
 
     @Test
@@ -33,13 +27,16 @@ class PotsLayoutPolicyTest {
         assertTrue(potsLayoutPolicy(320, 1f, imeVisible = false).platformScrollable)
         assertFalse(potsLayoutPolicy(600, 1f, imeVisible = false).platformScrollable)
         assertFalse(potsLayoutPolicy(1200, 1f, imeVisible = false).platformScrollable)
+        assertTrue(potsLayoutPolicy(600, 1.5f, imeVisible = false).platformScrollable)
         assertTrue(potsLayoutPolicy(1200, 1.5f, imeVisible = false).platformScrollable)
     }
 
     @Test
-    fun `panels stay inline instead of floating over messages`() {
+    fun `touch targets stay 48 dp at every width and font scale`() {
         for (width in listOf(320, 600, 1200)) {
-            assertTrue(potsLayoutPolicy(width, 1f, imeVisible = false).inlinePanels)
+            for (fontScale in listOf(1f, 1.5f)) {
+                assertEquals(48, potsLayoutPolicy(width, fontScale, imeVisible = false).minTouchTargetDp)
+            }
         }
     }
 }

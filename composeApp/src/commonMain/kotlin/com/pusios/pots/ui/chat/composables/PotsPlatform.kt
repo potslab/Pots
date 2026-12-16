@@ -54,6 +54,7 @@ fun PotsPlatform(
     onOpenGames: () -> Unit,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
+    minTouchTargetDp: Int = 48,
 ) {
     val rowModifier = if (scrollable) {
         Modifier.horizontalScroll(rememberScrollState())
@@ -72,24 +73,28 @@ fun PotsPlatform(
             icon = Icons.Default.Face,
             active = look.isVisible,
             onClick = onTogglePots,
+            minTouchTargetDp = minTouchTargetDp,
         )
         PlatformChip(
             label = stringResource(Res.string.pots_platform_dictation),
             icon = Icons.Default.Mic,
             active = activeMode == PotsVoiceMode.Dictation,
             onClick = onSelectDictation,
+            minTouchTargetDp = minTouchTargetDp,
         )
         PlatformChip(
             label = stringResource(Res.string.pots_platform_handsfree),
             icon = Icons.Default.RecordVoiceOver,
             active = activeMode == PotsVoiceMode.HandsFree,
             onClick = onSelectHandsFree,
+            minTouchTargetDp = minTouchTargetDp,
         )
         PlatformChip(
             label = stringResource(Res.string.pots_platform_note),
             icon = Icons.Default.EditNote,
             active = activeMode == PotsVoiceMode.Note,
             onClick = onSelectNote,
+            minTouchTargetDp = minTouchTargetDp,
         )
         PlatformChip(
             label = stringResource(Res.string.pots_platform_games),
@@ -97,6 +102,7 @@ fun PotsPlatform(
             active = false,
             enabled = look.showChatGames,
             onClick = onOpenGames,
+            minTouchTargetDp = minTouchTargetDp,
         )
     }
 }
@@ -108,6 +114,7 @@ private fun PlatformChip(
     active: Boolean,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    minTouchTargetDp: Int = 48,
 ) {
     val container = when {
         !enabled -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
@@ -125,7 +132,9 @@ private fun PlatformChip(
         shape = RoundedCornerShape(16.dp),
         color = container,
         contentColor = content,
-        modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp).handCursor(),
+        modifier = Modifier
+            .sizeIn(minHeight = minTouchTargetDp.dp, minWidth = minTouchTargetDp.dp)
+            .handCursor(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
