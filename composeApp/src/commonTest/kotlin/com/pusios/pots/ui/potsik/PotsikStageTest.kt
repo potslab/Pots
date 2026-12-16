@@ -125,6 +125,29 @@ class PotsikStageTest {
     }
 
     @Test
+    fun `a room too short for him at the smallest scale stops him on the band's edge`() {
+        // The IME leaves 30 px between the bar and the band — less than the
+        // smallest he may be drawn at (MIN_SCALE of his base size). He cannot
+        // fit, so his feet stop on the band's edge and his top is clipped
+        // rather than his box landing on the input.
+        val placement = clampPlacement(
+            requested = PotsikPlacement(x = 0.5f, y = 0.5f, scale = 1f),
+            areaWidth = 200f,
+            areaHeight = 200f,
+            baseCharacterSize = 200f,
+            topInset = 0f,
+            bottomInset = 170f,
+        )
+        assertEquals(PotsikStage.MIN_SCALE, placement.scale, 0.0001f, "he may not shrink past the minimum")
+        assertEquals(
+            (200f - 170f) / 200f,
+            placement.y,
+            0.0001f,
+            "his feet are not on the band's edge: $placement",
+        )
+    }
+
+    @Test
     fun `without a band the bottom edge is still the only limit`() {
         val placement = clampPlacement(
             requested = PotsikPlacement(x = 0.86f, y = 0.92f, scale = 1f),

@@ -297,9 +297,10 @@ private fun OnboardingProviderCard(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            // The badge is measured before the name: when the row is too narrow
-            // for both, it wraps onto its own line instead of squeezing the name
-            // or breaking the badge one letter per line.
+            // The name is measured first (it is the first child), so it keeps
+            // its width; when the line is too narrow for both, the badge wraps
+            // onto its own line instead of squeezing the name or breaking the
+            // badge one letter per line.
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

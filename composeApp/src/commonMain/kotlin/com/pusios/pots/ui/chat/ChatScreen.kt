@@ -155,6 +155,7 @@ import com.pusios.pots.ui.miniapp.saveStats
 import com.pusios.pots.ui.potsik.LocalPotsikStage
 import com.pusios.pots.ui.potsik.PotsikAnchor
 import com.pusios.pots.ui.potsik.PotsikAnchorKind
+import com.pusios.pots.ui.potsik.PotsikOnboardingSlot
 import com.pusios.pots.ui.potsik.PotsikOverlay
 import com.pusios.pots.ui.potsik.PotsikPhase
 import com.pusios.pots.ui.potsik.PotsikStage
@@ -1475,15 +1476,39 @@ private fun ChatModeScreen(
                             // provider was added by hand does not keep claiming the model is off.
                             val onboarding = uiState.onboarding
                             when (emptyChatSlot(onboarding.phase, uiState.availableServices.isNotEmpty())) {
-                                EmptyChatSlot.Wizard -> Box(
-                                    modifier = Modifier.fillMaxWidth().weight(1f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    OnboardingWizardCard(
-                                        state = onboarding,
-                                        actions = uiState.actions,
-                                        onLocalConfirmed = onNavigateToSettings,
-                                    )
+                                EmptyChatSlot.Wizard -> {
+                                    // Потсик needs a place of his own here: the card
+                                    // is the only thing on this screen and its rows
+                                    // reach the composer at 320 dp and font 1.5. On a
+                                    // phone the card leaves him the strip above the
+                                    // composer; on a wide window he stands beside it.
+                                    BoxWithConstraints(
+                                        modifier = Modifier.fillMaxWidth().weight(1f),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val besideTheCard = maxWidth >= PotsikOnboardingSlot.besideCardWidth
+                                        OnboardingWizardCard(
+                                            state = onboarding,
+                                            actions = uiState.actions,
+                                            onLocalConfirmed = onNavigateToSettings,
+                                            modifier = if (besideTheCard) {
+                                                Modifier
+                                            } else {
+                                                Modifier.padding(bottom = PotsikOnboardingSlot.height)
+                                            },
+                                        )
+                                        PotsikAnchor(
+                                            kind = PotsikAnchorKind.ONBOARDING,
+                                            size = if (besideTheCard) {
+                                                PotsikOnboardingSlot.wideCharacterSize
+                                            } else {
+                                                PotsikOnboardingSlot.characterSize
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = if (besideTheCard) PotsikOnboardingSlot.wideEndPadding else 0.dp),
+                                        )
+                                    }
                                 }
 
                                 EmptyChatSlot.FarewellCard -> Box(

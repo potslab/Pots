@@ -92,6 +92,9 @@ enum class PotsikAnchorKind(val priority: Int) {
     /** The empty screen, before anything has been said. */
     EMPTY(0),
 
+    /** The onboarding wizard, in the strip its card leaves above the composer. */
+    ONBOARDING(0),
+
     /** The footer under the last answer. */
     FOOTER(1),
 
@@ -689,10 +692,10 @@ fun clampPlacement(
         x = if (minX > maxX) 0.5f else requested.x.coerceIn(minX, maxX),
         y = when {
             // No room left between the bar and the band: his feet stop on the
-            // band's edge rather than on the controls below it.
+            // band's edge rather than on the controls below it. This also
+            // covers a room too short for him at the smallest scale — he is
+            // clipped at the top rather than covering what the user taps.
             minY > maxY -> maxY
-
-            minY > 1f -> 0.5f
 
             else -> requested.y.coerceIn(minY, maxY)
         },

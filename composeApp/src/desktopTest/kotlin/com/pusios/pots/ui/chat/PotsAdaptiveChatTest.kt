@@ -30,22 +30,28 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
+import pots.composeapp.generated.resources.onboarding_button_next
 import pots.composeapp.generated.resources.onboarding_provider_default
 import pots.composeapp.generated.resources.pots_platform_dictation
 import pots.composeapp.generated.resources.pots_platform_games
 import pots.composeapp.generated.resources.pots_platform_handsfree
 import pots.composeapp.generated.resources.pots_platform_note
 import pots.composeapp.generated.resources.pots_platform_pots
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * The onboarding picker at 320, 600 and 1200 dp with font scale 1.0 and 1.5,
- * rendered through the real chat screen:
+ * plus the PIXEL_9A phone the default screenshots are taken on (404 x 906 dp,
+ * font 1.0), rendered through the real chat screen:
  *
  *  - the «Default» badge of the PlusVibeAPI card stays on one line (D1);
- *  - the character never covers the composer field or the platform chips (D2);
+ *  - Потсик's box covers no control at all: not the composer field, not the
+ *    platform chips, not «Далее», not a provider card, not its referral link
+ *    and not a radio button (D2) — and he is still on the screen;
  *  - the chips keep their 48 dp touch target and scroll when the policy says so.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -53,15 +59,21 @@ class PotsAdaptiveChatTest {
 
     private fun text(resource: StringResource): String = runBlocking { getString(resource) }
 
-    private data class Case(val widthDp: Int, val fontScale: Float)
+    private data class Case(val widthDp: Int, val heightDp: Int, val fontScale: Float) {
+        val label: String get() = "${widthDp}x${heightDp}dp/$fontScale"
+    }
 
     private val cases = listOf(
-        Case(320, 1f),
-        Case(600, 1f),
-        Case(1200, 1f),
-        Case(320, 1.5f),
-        Case(600, 1.5f),
-        Case(1200, 1.5f),
+        Case(320, 640, 1f),
+        Case(600, 800, 1f),
+        Case(1200, 720, 1f),
+        Case(320, 640, 1.5f),
+        Case(600, 800, 1.5f),
+        Case(1200, 720, 1.5f),
+        // PIXEL_9A: the phone the project's default screenshots are taken on.
+        // «Далее» is on screen here, so it is the case a character parked on the
+        // card would cover the primary action in.
+        Case(404, 906, 1f),
     )
 
     private val chipLabels = listOf(
@@ -83,7 +95,7 @@ class PotsAdaptiveChatTest {
     )
 
     @Test
-    fun `badge stays on one line and the character keeps off the composer at every size`() = runComposeUiTest {
+    fun `badge stays on one line and the character covers no control at every size`() = runComposeUiTest {
         var widthDp by mutableStateOf(320)
         var fontScale by mutableStateOf(1f)
         var heightDp by mutableStateOf(640)
@@ -106,11 +118,11 @@ class PotsAdaptiveChatTest {
         for (case in cases) {
             runOnIdle {
                 widthDp = case.widthDp
-                heightDp = if (case.widthDp == 320) 640 else 800
+                heightDp = case.heightDp
                 fontScale = case.fontScale
             }
             waitForIdle()
-            val where = "${case.widthDp}dp/${case.fontScale}"
+            val where = case.label
 
             // D1: the badge text is a single line (a wrapped one-letter column is tall and thin).
             val badge = onNodeWithText(text(Res.string.onboarding_provider_default), useUnmergedTree = true)
@@ -133,34 +145,63 @@ class PotsAdaptiveChatTest {
                 "provider name at $where is ${name.size.width}x${name.size.height}px: wrapped",
             )
 
-            // D2: the character's box is fully on screen and out of the composer field.
-            val area = stage.area.value
-            val origin = stage.areaOrigin.value
-            val placement = stage.placement.value
-            val characterPx = 132f * placement.scale
-            assertTrue(area.width > 0 && area.height > 0, "stage has no area at $where")
+            // D2: the character is on the screen, whole and drawn at a real size.
+            val character = characterBox(stage, where)
             assertTrue(
-                placement.scale > 0f,
+                stage.placement.value.scale > 0f,
                 "character is hidden at $where",
             )
-            val character = Rect(
-                left = origin.x + placement.x * area.width - characterPx / 2f,
-                top = origin.y + placement.y * area.height - characterPx,
-                right = origin.x + placement.x * area.width + characterPx / 2f,
-                bottom = origin.y + placement.y * area.height,
+            assertTrue(character.width > 40f, "character at $where is only ${character.width}px wide")
+            assertTrue(
+                character.left >= -0.5f && character.right <= widthDp + 0.5f,
+                "character $character escapes the screen horizontally at $where",
             )
             assertTrue(
-                character.left >= -0.5f && character.right <= origin.x + area.width + 0.5f,
-                "character $character escapes the screen horizontally at $where (area=$area, origin=$origin)",
+                character.top >= -0.5f && character.bottom <= heightDp + 0.5f,
+                "character $character escapes the screen vertically at $where",
             )
 
+            // D2: no control on the screen is under the character's box. The box
+            // is what the overlay's pointerInput grabs, so anything it covers
+            // stops answering taps — this is the machine check for the
+            // regression where he sat on «Далее» and the provider cards.
+            val controls = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+                .fetchSemanticsNodes()
+                .filter { it.size.width > 0 && it.size.height > 0 }
+            assertTrue(controls.size >= 8, "only ${controls.size} controls found at $where")
+            for (control in controls) {
+                // boundsInRoot is what is on screen: the wizard card clips its
+                // scrolled content, so a control half under the fold reports
+                // only the visible part.
+                val bounds = control.boundsInRoot
+                assertTrue(
+                    !character.intersects(bounds),
+                    "character $character covers ${control.describe()} $bounds at $where",
+                )
+            }
+
+            // The composer field is not a clickable node — check it by itself.
             val field = onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
             assertTrue(
                 !character.intersects(field),
                 "character $character covers the composer field $field at $where",
             )
 
-            // D2: no chip is covered either; each keeps its 48 dp touch target.
+            // D2: the default phone keeps its primary action, whole and clear.
+            if (case.widthDp == 404) {
+                val next = onNodeWithText(text(Res.string.onboarding_button_next)).fetchSemanticsNode()
+                assertTrue(
+                    next.size.height >= 20,
+                    "«Далее» at $where is ${next.size}px: it is cut off by the character's strip",
+                )
+                assertTrue(
+                    next.boundsInRoot.top >= 0 && next.boundsInRoot.bottom <= heightDp,
+                    "«Далее» at $where is ${next.boundsInRoot}: off the screen",
+                )
+            }
+
+            // The chips keep their 48 dp touch target, are reachable and scroll
+            // exactly when the layout policy says they must.
             var potsChipBounds = Rect.Zero
             for (label in chipLabels) {
                 val nodes = onAllNodesWithText(text(label)).fetchSemanticsNodes()
@@ -181,7 +222,6 @@ class PotsAdaptiveChatTest {
                 )
             }
 
-            // The platform row scrolls exactly when the layout policy says it must.
             val policy = potsLayoutPolicy(case.widthDp, case.fontScale, imeVisible = false)
             val scrollables = onAllNodes(
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange),
@@ -206,9 +246,89 @@ class PotsAdaptiveChatTest {
             )
         }
     }
+
+    /**
+     * The Russian badge is a longer, lower-case phrase than «Default», and the
+     * card has to keep it on one line as well (the string lives in
+     * `values-ru/strings.xml`).
+     */
+    @Test
+    fun `the Russian badge stays on one line at 320dp and font 1_5`() = runComposeUiTest {
+        val original = Locale.getDefault()
+        val stage = PotsikStage()
+        try {
+            Locale.setDefault(Locale("ru", "RU"))
+            val russian = text(Res.string.onboarding_provider_default)
+            assertEquals("по умолчанию", russian, "the Russian resource did not load")
+
+            setContent {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density = 1f, fontScale = 1.5f),
+                    LocalInspectionMode provides true,
+                ) {
+                    MaterialTheme {
+                        Box(Modifier.requiredSize(320.dp, 640.dp)) {
+                            ChatScreenContent(uiState = onboardingUiState(), potsikStage = stage)
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+
+            val badge = onNodeWithText(russian, useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue(
+                badge.size.height <= 24f * 1.5f + 12f,
+                "the Russian badge is ${badge.size}: not a single line",
+            )
+            assertTrue(badge.size.width > badge.size.height, "the Russian badge is ${badge.size}: wrapped")
+            val character = characterBox(stage, "320dp/1.5 ru")
+            val next = onAllNodesWithText(russian).fetchSemanticsNodes()
+            assertTrue(next.isNotEmpty())
+            assertTrue(
+                character.left >= -0.5f && character.right <= 320.5f,
+                "the character escapes the screen with the Russian badge: $character",
+            )
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    /**
+     * The character's touch box, in the root coordinates the semantics bounds
+     * use: where he is placed, how big he is drawn, and where the overlay's box
+     * starts.
+     */
+    private fun characterBox(stage: PotsikStage, where: String): Rect {
+        val area = stage.area.value
+        val origin = stage.areaOrigin.value
+        val placement = stage.placement.value
+        assertTrue(area.width > 0 && area.height > 0, "stage has no area at $where")
+        val sizePx = 132f * placement.scale
+        return Rect(
+            left = origin.x + placement.x * area.width - sizePx / 2f,
+            top = origin.y + placement.y * area.height - sizePx,
+            right = origin.x + placement.x * area.width + sizePx / 2f,
+            bottom = origin.y + placement.y * area.height,
+        )
+    }
 }
 
 private fun Rect.intersects(other: Rect): Boolean = left < other.right && right > other.left && top < other.bottom && bottom > other.top
+
+/** What to call a control in a failure message: its reference or its text. */
+private fun androidx.compose.ui.semantics.SemanticsNode.describe(): String {
+    val description = if (config.contains(SemanticsProperties.ContentDescription)) {
+        config[SemanticsProperties.ContentDescription].joinToString("/")
+    } else {
+        null
+    }
+    val label = if (config.contains(SemanticsProperties.Text)) {
+        config[SemanticsProperties.Text].joinToString("/")
+    } else {
+        null
+    }
+    return (label ?: description ?: "control")
+}
 
 /** Every action does nothing: the test renders and measures only. */
 private fun noopChatActions() = ChatActions(

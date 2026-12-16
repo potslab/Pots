@@ -500,6 +500,47 @@ private const val FLICK_MS = 320L
 private const val FLICK_PX = 48f
 
 /**
+ * The strip the onboarding card leaves for Потсик above the composer.
+ *
+ * At 320 dp the card is as wide as the screen and its rows reach the composer
+ * once the font is 1.5, so there is no room beside it: the strip under the card
+ * is the only place where his box touches nothing the user taps — not «Далее»,
+ * not a provider row, not the chips. It is a little taller than he is, so the
+ * card's rounded bottom edge never sits on his head.
+ */
+object PotsikOnboardingSlot {
+    /**
+     * How big he is drawn when the strip is the only room there is.
+     *
+     * Smaller than the chat's 132 dp on purpose: the strip is cut out of the
+     * card's height, and at the default phone size the card's «Далее» ends
+     * right at that line — a bigger character would mean slicing the button.
+     * At 96 dp the whole card fits above him, and the strip is still a little
+     * taller than he is so the card never sits on his head (his idle wave
+     * reaches a few dp above his box).
+     */
+    val characterSize: Dp = 96.dp
+
+    /** How much height the card leaves free above the composer: him plus a gap. */
+    val height: Dp = 112.dp
+
+    /** His usual size when there is room beside the card instead of under it. */
+    val wideCharacterSize: Dp = 132.dp
+
+    /**
+     * How wide the onboarding area has to be for him to stand beside the card.
+     *
+     * The card is capped at 480 dp and centred, so at 800 dp the margins are
+     * 160 dp each — wider than he is, with a gap the card's shadow cannot
+     * reach.
+     */
+    val besideCardWidth: Dp = 800.dp
+
+    /** How far he stands from the window edge when he is beside the card. */
+    val wideEndPadding: Dp = 16.dp
+}
+
+/**
  * A place in the chat layout where the character belongs.
  *
  * The anchor measures itself and tells the stage where it ended up. It draws

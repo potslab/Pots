@@ -31,6 +31,13 @@ or above that edge and he shrinks to fit the room between the top bar and the
 band, so at 320 dp, at a large font scale or with the keyboard open he never
 lands on the input field or the chips.
 
+On the onboarding wizard the card owns the screen, so the card itself makes
+room for him instead of leaving it to the clamp: on a phone its content is
+padded by the strip he stands in (96 dp tall under a 112 dp strip), and on a
+window 800 dp wide or wider he stands beside the card at his usual 132 dp. The
+card's «Далее» button and the provider rows are never under his touch box,
+which is what a phone-size screenshot regressed into before this rule.
+
 Each Pots agent profile has its own Потсик look and behavior. The chat toolbar's
 person button opens a 56 dp profile strip with the small characters; each picks
 an idle animation at a random 3–5 second interval. Switching profiles gives the
