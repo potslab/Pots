@@ -107,8 +107,6 @@ def select_assets(release: dict, version: str) -> list[dict]:
     for req in REQUIRED_PREFIXES:
         if req % version not in names:
             raise SyncError(f"partial release: missing {req % version}")
-    if not picked:
-        raise SyncError("no supported assets in release")
     for p in picked:
         if not p["url"].startswith("https://"):
             raise SyncError(f"{p['name']}: download url is not https")
@@ -119,10 +117,15 @@ def apk_cert_sha256(path: str) -> str:
     """Certificate SHA-256 of an APK via apksigner (VPS) — injected in tests."""
     sdk = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
     bt = os.path.join(sdk, "build-tools")
-    if not os.path.isdir(bt):
-        raise SyncError("apksigner not found: no Android build-tools on this host")
-    versions = sorted(os.listdir(bt), key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
-    apksigner = os.path.join(bt, versions[-1], "apksigner")
+    apksigner = None
+    if os.path.isdir(bt):
+        versions = sorted(os.listdir(bt), key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+        if versions:
+            apksigner = os.path.join(bt, versions[-1], "apksigner")
+    if not apksigner or not os.path.isfile(apksigner):
+        apksigner = shutil.which("apksigner")
+    if not apksigner:
+        raise SyncError("apksigner not found: install Android build-tools (see README) or apksigner in PATH")
     r = subprocess.run([apksigner, "verify", "--print-certs", path], capture_output=True, text=True)
     m = re.search(r"SHA-256 digest:\s*([0-9a-f]{64})", r.stdout)
     if r.returncode != 0 or not m:
@@ -139,7 +142,7 @@ def read_manifest(webroot: str) -> dict | None:
 
 
 def build_entry(release: dict, version: str, version_code: int, picked: list[dict],
-                staged: dict[str, str], cert_of) -> dict:
+                staged: dict[str, str], cert_of) -> tuple[dict, str]:
     assets = []
     for p in picked:
         path = staged[p["name"]]
@@ -178,6 +181,13 @@ def build_entry(release: dict, version: str, version_code: int, picked: list[dic
     }, body
 
 
+def _version_tuple(version: str) -> tuple[int, int, int] | None:
+    if not VERSION_RE.fullmatch(version or ""):
+        return None
+    major, minor, patch = (int(part) for part in version.split("."))
+    return major, minor, patch
+
+
 def sync_release(release: dict, version_code: int, downloader, cert_of,
                  webroot: str, dry_run: bool = False, backup_dir: str = BACKUP_DIR) -> dict:
     tag = (release.get("tag_name") or "").strip()
@@ -187,8 +197,17 @@ def sync_release(release: dict, version_code: int, downloader, cert_of,
     picked = select_assets(release, version)
 
     old = read_manifest(webroot)
-    old_latest_code = ((old or {}).get("latest") or {}).get("versionCode") or 0
+    old_latest = (old or {}).get("latest") or {}
+    old_latest_code = old_latest.get("versionCode") or 0
+    old_version = old_latest.get("versionName") or ""
     if old_latest_code >= version_code:
+        if old_version != version:
+            release_ver, live_ver = _version_tuple(version), _version_tuple(old_version)
+            if release_ver is not None and live_ver is not None and release_ver > live_ver:
+                raise SyncError(
+                    f"stale --version-code {version_code}: live manifest is {old_version}/{old_latest_code}, "
+                    f"release {version} needs a greater versionCode"
+                )
         log(f"already current: live {old_latest_code} >= release {version_code}")
         return {"status": "already-current", "version": version}
 
@@ -301,7 +320,6 @@ def main(argv=None) -> int:
     ap.add_argument("--release-json", help="read the GitHub release payload from a file (tests/offline)")
     ap.add_argument("--webroot", default=WEBROOT)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--skip-cert", action="store_true", help="skip apksigner check (tests only)")
     a = ap.parse_args(argv)
 
     import fcntl
@@ -320,8 +338,7 @@ def main(argv=None) -> int:
         else:
             release = fetch_latest_release()
         code = version_code_of(release, a.version_code)
-        cert_of = (lambda p: EXPECTED_CERT) if a.skip_cert else apk_cert_sha256
-        out = sync_release(release, code, download, cert_of, a.webroot, dry_run=a.dry_run)
+        out = sync_release(release, code, download, apk_cert_sha256, a.webroot, dry_run=a.dry_run)
         print(json.dumps({"status": out["status"], "version": out.get("version")}))
         return 0
     except SyncError as e:

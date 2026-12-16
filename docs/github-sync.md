@@ -77,11 +77,14 @@ GitHub Release ассетами. macOS/DMG в пайплайне нет. Руч�
 те же артефакты, но GitHub Release **не создаёт**: релизная джоба запускается
 только при push тега `v*` или при явных `create_release=true` и
 `release_tag=v…`, причём тег обязан указывать ровно на коммит этого запуска.
-Публикация на pots.guru идёт серверным `scripts/pots-publish-sync/pots_publish_sync.py`
-по systemd-таймеру: он забирает только опубликованный стабильный GitHub Release,
-проверяет размеры/SHA-256/сертификат APK и атомарно обновляет `manifest.json`.
+Скрипт `scripts/pots-publish-sync/pots_publish_sync.py` добавлен в репозиторий:
+он забирает только опубликованный стабильный GitHub Release, проверяет
+размеры/SHA-256/сертификат APK и атомарно обновляет `manifest.json`. Инструкция
+по установке — `scripts/pots-publish-sync/README.md`. На VPS и colife он пока
+не установлен; текущая публикация pots.guru — вручную через colife
+(`/home/comp/.hermes/scripts/pots_publish.py`, живой манифест 3.22.11/255).
 
-Last verified: 2026-12-16 — release.yml собирает только Android/Linux/Windows; публикация pots.guru через pots-publish-sync.
+Last verified: 2026-12-16 — release.yml собирает только Android/Linux/Windows; pots-publish-sync добавлен в репозиторий, на VPS не установлен, живую публикацию выполняет colife pots_publish.py.
 
 ## Подпись коммитов
 

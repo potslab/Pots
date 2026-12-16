@@ -246,8 +246,16 @@ class TestSync(Base):
         self.assertFalse(os.path.exists(os.path.join(self.root, "downloads", "Pots-3.22.12-android.apk")))
 
     def test_older_release_is_noop(self):
-        out = self.run_sync(version_code=200)
+        write_manifest(self.root, version="3.23.0", code=257)
+        before = open(os.path.join(self.root, "manifest.json")).read()
+        out = self.run_sync(version_code=256)
         self.assertEqual(out["status"], "already-current")
+        self.assertEqual(open(os.path.join(self.root, "manifest.json")).read(), before)
+
+    def test_newer_release_with_stale_code_is_refused(self):
+        with self.assertRaises(pub.SyncError) as cm:
+            self.run_sync(version_code=255)
+        self.assertIn("stale --version-code 255", str(cm.exception))
         self.assertEqual(open(os.path.join(self.root, "manifest.json")).read(), self.old_manifest_text)
 
 

@@ -1,6 +1,6 @@
 # App update and onboarding replay
 
-**Last verified:** 2026-11-29
+**Last verified:** 2026-12-16
 
 Two deliberate, one-shot actions live in **Settings → Services**, in the card directly under
 PotsGame: replaying the first-launch wizard and updating Pots from its own update channel.
@@ -24,7 +24,7 @@ button starts a fresh chat and navigates back to it; the previous conversation s
 
 ## Update source
 
-The channel is the manifest `pots_publish.py` rewrites on every publish:
+The channel is the manifest `pots_publish.py` (and the newly added server-side `pots_publish_sync.py`) rewrites on every publish:
 `https://pots.guru/apps/manifest.json`. It carries the newest release under `latest` —
 `versionName`, the build's own `versionCode`, `notes`, `notesUrl` and one entry per published
 file (`os`, `arch`, `format`, `name`, `url`, `sizeBytes`, `sha256`, and `signatureSha256` for
@@ -67,7 +67,12 @@ container format is ranked from the file name in both cases:
 - Android → `.apk`
 - Windows → `.msi`
 - macOS → `.dmg`
-- Linux → `.AppImage`, then `.deb`, `.rpm`, `.flatpak`, `.tar.gz`
+- Linux → the distro's own package first when `/etc/os-release` names the family — `.deb` on
+  Debian/Ubuntu, `.rpm` on Fedora/RHEL/openSUSE — then `.AppImage` as the portable fallback,
+  then `.flatpak`, `.tar.gz`; on an unrecognised distro (Arch, for example) the order is the
+  neutral `.AppImage`, `.deb`, `.rpm`, `.flatpak`, `.tar.gz`. The per-host list comes from
+  `hostFormatPreference` (`UpdatePlatform.jvmShared.kt`) feeding `linuxFormatPreference`
+  (`AppUpdate.kt`), covered by `LinuxFormatPreferenceTest`.
 
 An asset built for another CPU family is dropped rather than ranked, so an arm64 host never
 receives the x86_64 tarball. Names without an architecture token are treated as
@@ -125,11 +130,11 @@ unsupported. A failed run can be retried from the same button.
 
 | File | Purpose |
 |---|---|
-| `composeApp/src/commonMain/.../update/AppUpdate.kt` | Manifest and GitHub parsing, numeric version encoding, version comparison, asset selection, container header checks, error taxonomy |
+| `composeApp/src/commonMain/.../update/AppUpdate.kt` | Manifest and GitHub parsing, numeric version encoding, version comparison, Linux distro format preference (`linuxFormatPreference`), asset selection, container header checks, error taxonomy |
 | `composeApp/src/commonMain/.../update/AppUpdateManager.kt` | Channel order (manifest, then GitHub), release check, chunked download with progress, speed, disk-space guard, checksum and signature checks, cancellation |
 | `composeApp/src/commonMain/.../update/Sha256.kt` | Streaming SHA-256 in common code, so the manifest checksum works on every target |
 | `composeApp/src/commonMain/.../update/UpdatePlatform.kt` | Platform contract: update file sink, host architecture, installed versionCode and signing certificate, installer hand-off |
-| `composeApp/src/jvmShared/.../update/UpdatePlatform.jvmShared.kt` | Android/desktop sink and architecture detection |
+| `composeApp/src/jvmShared/.../update/UpdatePlatform.jvmShared.kt` | Android/desktop sink, architecture detection, `hostFormatPreference` (reads `/etc/os-release` on Linux) |
 | `composeApp/src/desktopMain/.../update/UpdatePlatform.desktop.kt` | No installed build number or certificate on desktop |
 | `composeApp/src/androidMain/.../update/UpdatePlatform.android.kt` | Installed `versionCode` and APK signing certificate through `PackageManager` |
 | `composeApp/src/desktopMain/.../update/UpdateInstaller.desktop.kt` | Hands the file to the desktop OS handler |

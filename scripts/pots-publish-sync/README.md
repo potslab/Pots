@@ -23,13 +23,50 @@ script is the bridge between a published GitHub release and that manifest.
    `/root/backups/potsguru-manifest-live-<ver>-<stamp>.json` first) and
    `release.json`. History is preserved (cap 20, newest first); old
    download files are never deleted or overwritten.
-6. Idempotent: a release not newer than the live manifest is a no-op.
+6. Idempotent: a release not newer than the live manifest is a no-op; a
+   newer release whose `--version-code` is not greater than the live one is
+   refused (`stale --version-code`) instead of being silently skipped.
 
 Any failure leaves the live site byte-identical. Rollback = copy the
 backup manifest back over `apps/manifest.json` (artifacts are immutable,
 so a stale manifest simply stops offering the new version).
 
 ## Install on the VPS (root@141.98.85.74)
+
+### apksigner (required — the APK certificate is checked on every sync)
+
+`apk_cert_sha256` looks for `apksigner` in
+`$ANDROID_HOME/build-tools/<latest>/apksigner` (`ANDROID_HOME` defaults to
+`$HOME/Android/Sdk` — `/root/Android/Sdk` for root — and the systemd unit
+sets it explicitly) and falls back to `apksigner` on `PATH`. Install one of
+the two:
+
+Option A — Debian/Ubuntu package (no JDK needed, puts `apksigner` on `PATH`,
+e.g. `/usr/bin/apksigner`):
+
+```bash
+apt-get update && apt-get install -y apksigner
+```
+
+Option B — Android SDK build-tools (needs a JDK for `sdkmanager`):
+
+```bash
+install -d /root/Android/Sdk
+# download commandlinetools-linux-<ver>_latest.zip from
+# https://developer.android.com/studio#command-line-tools-only
+unzip commandlinetools-linux-*.zip -d /tmp/cmdline
+install -d /root/Android/Sdk/cmdline-tools/latest
+mv /tmp/cmdline/cmdline-tools/* /root/Android/Sdk/cmdline-tools/latest/
+export ANDROID_HOME=/root/Android/Sdk
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+# apksigner path: /root/Android/Sdk/build-tools/36.0.0/apksigner
+```
+
+The unit ships `Environment=ANDROID_HOME=/root/Android/Sdk`; adjust it if the
+SDK lives elsewhere, or comment it out when using the `apt` package.
+
+### Files and timer
 
 ```bash
 install -d -m 755 /opt/pots-publish-sync
@@ -44,7 +81,8 @@ systemctl enable --now pots-publish-sync.timer
 (`gradle/libs.versions.toml` → `android-versionCode`). The GitHub tag
 carries only the version name; the code cannot be derived from it (wrong
 scale — see `AppUpdate.compareVersions`). Update it in the unit at every
-release together with the tag bump.
+release together with the tag bump. If it is left stale, the sync refuses a
+newer release with `stale --version-code` instead of reporting success.
 
 ## Tests
 

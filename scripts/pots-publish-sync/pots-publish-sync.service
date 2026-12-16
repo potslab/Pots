@@ -3,5 +3,7 @@ Description=Pots: sync latest GitHub release to pots.guru
 
 [Service]
 Type=oneshot
+Environment=ANDROID_HOME=/root/Android/Sdk
 ExecStart=/usr/bin/python3 /opt/pots-publish-sync/pots_publish_sync.py --version-code %VERSION_CODE%
-# filled by the release step; see README.md in scripts/pots-publish-sync/
+# ANDROID_HOME is used to locate build-tools/*/apksigner (see README.md); omit it if using the apt apksigner package.
+# %VERSION_CODE% is filled in at install/release time; see README.md in scripts/pots-publish-sync/
