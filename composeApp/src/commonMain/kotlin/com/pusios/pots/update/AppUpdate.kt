@@ -79,11 +79,41 @@ enum class UpdateOs(val assetToken: String, val formats: List<String>) {
     Android("android", listOf(".apk")),
     Windows("windows", listOf(".msi")),
     MacOS("macos", listOf(".dmg")),
+
+    // Distro-neutral fallback order used when the distro family is unknown: the portable
+    // AppImage opens on any Linux, the distro's own package takes precedence via
+    // linuxFormatPreference() / hostFormatPreference().
     Linux("linux", listOf(".AppImage", ".appimage", ".deb", ".rpm", ".flatpak", ".tar.gz")),
     ;
 
-    /** Position of the asset's format in this OS's preference list, or -1 when unsupported. */
-    fun formatRank(fileName: String): Int = formats.indexOfFirst { fileName.endsWith(it) }
+    /** Position of the asset's format in [preference], or -1 when unsupported. */
+    fun formatRank(fileName: String, preference: List<String> = formats): Int = preference.indexOfFirst { fileName.endsWith(it) }
+}
+
+/**
+ * Linux container order, best first, for a host described by the contents of `/etc/os-release`.
+ *
+ * A distro's own package comes first so the OS installer handles it (`dpkg`/`apt` on Debian and
+ * Ubuntu, `rpm`/`dnf` on Fedora/RHEL/SUSE); the portable AppImage is next, flatpak and the tarball
+ * follow. On a distro we do not recognise — Arch, for example, where a `.deb` is useless — the
+ * order starts with the distro-neutral AppImage.
+ */
+fun linuxFormatPreference(osRelease: String?): List<String> {
+    val tokens = osRelease.orEmpty().lines()
+        .mapNotNull { line ->
+            val key = line.substringBefore('=').trim().uppercase()
+            if (key != "ID" && key != "ID_LIKE") return@mapNotNull null
+            line.substringAfter('=', "").trim().trim('"', '\'').lowercase().split(' ').filter { it.isNotEmpty() }
+        }
+        .flatten()
+        .toSet()
+    val debianFamily = setOf("debian", "ubuntu", "linuxmint", "pop", "elementary", "kali", "raspbian", "zorin")
+    val rpmFamily = setOf("fedora", "rhel", "centos", "rocky", "almalinux", "opensuse", "suse", "sles", "mageia", "oracle")
+    return when {
+        tokens.any { it in debianFamily } -> listOf(".deb", ".AppImage", ".appimage", ".flatpak", ".tar.gz", ".rpm")
+        tokens.any { it in rpmFamily } -> listOf(".rpm", ".AppImage", ".appimage", ".flatpak", ".tar.gz", ".deb")
+        else -> UpdateOs.Linux.formats
+    }
 }
 
 enum class UpdateArch { X64, Arm64 }
@@ -321,12 +351,18 @@ fun compareVersions(release: AppRelease, currentVersionName: String, currentVers
  * never receives an x86_64 tarball; names without an architecture token (`.deb`, `.rpm`,
  * `.AppImage`, `.flatpak`, `.dmg`, `.msi`, `.apk`) are architecture-neutral as published.
  * The manifest declares `os`/`arch` for every asset; for a channel that publishes only names
- * (GitHub) both are read from the file name.
+ * (GitHub) both are read from the file name. [formatPreference] overrides the OS's default
+ * container order — on Linux the host's distro family decides (`linuxFormatPreference`).
  */
-fun selectAsset(release: AppRelease, os: UpdateOs, arch: UpdateArch): ReleaseAsset? = release.assets
-    .filter { it.os == os && os.formatRank(it.name) >= 0 }
+fun selectAsset(
+    release: AppRelease,
+    os: UpdateOs,
+    arch: UpdateArch,
+    formatPreference: List<String> = os.formats,
+): ReleaseAsset? = release.assets
+    .filter { it.os == os && os.formatRank(it.name, formatPreference) >= 0 }
     .filter { it.arch == null || it.arch == arch }
-    .minWithOrNull(compareBy({ os.formatRank(it.name) }, { it.name }))
+    .minWithOrNull(compareBy({ os.formatRank(it.name, formatPreference) }, { it.name }))
 
 /** True for containers the app must open before the OS installer can use them. */
 fun requiresUnpacking(fileName: String): Boolean = when {

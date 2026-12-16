@@ -43,3 +43,10 @@ actual val hostArchitecture: UpdateArch
         "aarch64", "arm64" -> UpdateArch.Arm64
         else -> UpdateArch.X64
     }
+
+actual fun hostFormatPreference(os: UpdateOs): List<String> = if (os == UpdateOs.Linux) linuxFormatPreference(readOsRelease()) else os.formats
+
+private fun readOsRelease(): String? = runCatching {
+    val file = java.io.File("/etc/os-release")
+    if (file.isFile) file.readText() else null
+}.getOrNull()

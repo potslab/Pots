@@ -71,15 +71,17 @@ git push potslab release/3.22.x:main
 pots.guru, а WASM-сборка в CI слишком дорогая.
 
 Релизных APK на GitHub пока нет — но механизм готов: по push тега `v*`
-(и только тогда, см. ниже) `release.yml` собирает APK, DMG, MSI, DEB, RPM,
+(и только тогда, см. ниже) `release.yml` собирает только Android/Linux/Windows: APK, MSI, DEB, RPM,
 AppImage, tar и Flatpak, подписывает APK тем же FOSS-ключом и публикует
-GitHub Release ассетами. Ручной `workflow_dispatch` на ветке собирает
+GitHub Release ассетами. macOS/DMG в пайплайне нет. Ручной `workflow_dispatch` на ветке собирает
 те же артефакты, но GitHub Release **не создаёт**: релизная джоба запускается
 только при push тега `v*` или при явных `create_release=true` и
 `release_tag=v…`, причём тег обязан указывать ровно на коммит этого запуска.
-Публикация на pots.guru по-прежнему идёт скриптом `pots_publish.py` на colife.
+Публикация на pots.guru идёт серверным `scripts/pots-publish-sync/pots_publish_sync.py`
+по systemd-таймеру: он забирает только опубликованный стабильный GitHub Release,
+проверяет размеры/SHA-256/сертификат APK и атомарно обновляет `manifest.json`.
 
-Last verified: 2026-12-14 — ручной запуск release.yml больше не публикует релиз.
+Last verified: 2026-12-16 — release.yml собирает только Android/Linux/Windows; публикация pots.guru через pots-publish-sync.
 
 ## Подпись коммитов
 
@@ -140,7 +142,7 @@ AS="$HOME/Android/Sdk/build-tools/36.0.0/apksigner"
 
 | Воркфлоу | Состояние | Что делает |
 |---|---|---|
-| `release.yml` | включён | по тегу `v*`: APK, DMG (macOS), MSI (Windows), DEB, RPM, AppImage, tar, Flatpak |
+| `release.yml` | включён | по тегу `v*`: APK (Android), MSI (Windows), DEB, RPM, AppImage, tar, Flatpak (Linux); macOS/DMG не собираются |
 | `aur.yml` | включён | публикация в AUR |
 | `test.yml` | включён | spotless, скриншот-тесты, desktopTest, сборка debug APK |
 | `static.yml` (Pages) | **выключен** | сайт живёт на pots.guru, WASM-сборка в CI слишком дорогая |

@@ -65,6 +65,7 @@ import com.pusios.pots.update.UpdateError
 import com.pusios.pots.update.UpdateEvent
 import com.pusios.pots.update.UpdateOs
 import com.pusios.pots.update.hostArchitecture
+import com.pusios.pots.update.hostFormatPreference
 import com.pusios.pots.update.openDownloadedUpdate
 import io.github.vinceglb.filekit.PlatformFile
 import io.ktor.client.call.body
@@ -469,6 +470,7 @@ class SettingsViewModel(
             currentVersionName = Version.appVersion,
             os = os,
             arch = hostArchitecture,
+            formatPreference = hostFormatPreference(os),
         ).also { updateManager = it }
 
         _state.update {

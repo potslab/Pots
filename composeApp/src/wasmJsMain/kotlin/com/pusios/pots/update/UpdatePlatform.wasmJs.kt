@@ -5,6 +5,9 @@ actual fun openUpdateFileSink(fileName: String): UpdateFileSink? = null
 
 actual val hostArchitecture: UpdateArch = UpdateArch.X64
 
+/** The web build cannot self-update; keep the neutral order. */
+actual fun hostFormatPreference(os: UpdateOs): List<String> = os.formats
+
 /** The web build is reloaded, not installed: there is no versionCode or certificate to read. */
 actual fun installedVersionCode(): Long? = null
 

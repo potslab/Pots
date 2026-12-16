@@ -8,6 +8,9 @@ actual fun openUpdateFileSink(fileName: String): UpdateFileSink? = null
 
 actual val hostArchitecture: UpdateArch = UpdateArch.Arm64
 
+/** iOS builds arrive through the App Store; no per-distro preference applies. */
+actual fun hostFormatPreference(os: UpdateOs): List<String> = os.formats
+
 /** The App Store owns the installed build; there is no versionCode or certificate to read. */
 actual fun installedVersionCode(): Long? = null
 

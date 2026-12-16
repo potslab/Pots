@@ -7,6 +7,9 @@ import android.os.Build
 import org.koin.java.KoinJavaComponent.inject
 import java.security.MessageDigest
 
+// Android ships a single APK; the format order is the OS default.
+actual fun hostFormatPreference(os: UpdateOs): List<String> = os.formats
+
 /** The APK's own versionCode — the number the manifest publishes for comparison. */
 actual fun installedVersionCode(): Long? = try {
     val context: Context by inject(Context::class.java)

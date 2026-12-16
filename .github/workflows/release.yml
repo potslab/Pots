@@ -78,29 +78,6 @@ jobs:
           name: android-apk
           path: androidApp/build/outputs/apk/foss/release/androidApp-foss-release.apk
 
-  dmg:
-    name: Generate DMG
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-      - name: Setup JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Set execution flag for gradlew
-        run: chmod +x gradlew
-      - name: Build DMG
-        run: bash ./gradlew packageReleaseDmg --stacktrace
-      - name: Upload DMG Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dmg-package
-          path: composeApp/build/compose/binaries/main-release/dmg/*.dmg
 
   msi:
     name: Generate MSI
@@ -314,8 +291,8 @@ jobs:
 
 
   release:
-    name: Release APK, DMG, MSI, DEB, RPM, AppImage, Flatpak and Tarball
-    needs: [apk, dmg, msi, deb, rpm, appimage, linux-tar, flatpak]
+    name: Release APK, MSI, DEB, RPM, AppImage, Flatpak and Tarball
+    needs: [apk, msi, deb, rpm, appimage, linux-tar, flatpak]
     runs-on: ubuntu-latest
     # Artifact-only by default: a manual run on a branch must not publish a
     # GitHub Release named after that branch (the old release step turned
@@ -360,11 +337,6 @@ jobs:
         with:
           name: android-apk
 
-      - name: Download DMG Artifact
-        uses: actions/download-artifact@v4.1.7
-        with:
-          name: dmg-package
-
       - name: Download MSI Artifact
         uses: actions/download-artifact@v4.1.7
         with:
@@ -404,7 +376,6 @@ jobs:
         run: |
           VERSION="${RELEASE_TAG#v}"
           mv androidApp-foss-release.apk "Pots-${VERSION}-android.apk"
-          mv *.dmg "Pots-${VERSION}-macos.dmg"
           mv *.msi "Pots-${VERSION}-windows.msi"
           mv *.deb "Pots-${VERSION}-linux.deb"
           mv *.rpm "Pots-${VERSION}-linux.rpm"

@@ -28,8 +28,20 @@ class ReleaseAssetSelectionTest {
     }
 
     @Test
-    fun linuxPrefersTheAppImageOverTheRestOfTheContainers() {
+    fun linuxPrefersTheAppImageByDefault() {
+        // Without distro knowledge the portable AppImage is the safest container.
         assertEquals("Pots-3.13.1-linux.AppImage", selectAsset(release, UpdateOs.Linux, UpdateArch.X64)?.name)
+    }
+
+    @Test
+    fun linuxPrefersItsOwnPackageOnAKnownDistro() {
+        val ubuntu = linuxFormatPreference("ID=ubuntu\nID_LIKE=debian\n")
+        val fedora = linuxFormatPreference("ID=fedora\n")
+        val arch = linuxFormatPreference("ID=arch\n")
+
+        assertEquals("Pots-3.13.1-linux.deb", selectAsset(release, UpdateOs.Linux, UpdateArch.X64, ubuntu)?.name)
+        assertEquals("Pots-3.13.1-linux.rpm", selectAsset(release, UpdateOs.Linux, UpdateArch.X64, fedora)?.name)
+        assertEquals("Pots-3.13.1-linux.AppImage", selectAsset(release, UpdateOs.Linux, UpdateArch.X64, arch)?.name)
     }
 
     @Test

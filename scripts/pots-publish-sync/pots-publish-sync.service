@@ -1,0 +1,7 @@
+[Unit]
+Description=Pots: sync latest GitHub release to pots.guru
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/pots-publish-sync/pots_publish_sync.py --version-code %VERSION_CODE%
+# filled by the release step; see README.md in scripts/pots-publish-sync/

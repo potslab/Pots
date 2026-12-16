@@ -46,6 +46,7 @@ class AppUpdateManager(
     private val currentVersionCode: Long? = installedVersionCode(),
     private val installedSignature: () -> String? = ::installedSignatureSha256,
     private val sinkFactory: (String) -> UpdateFileSink? = ::openUpdateFileSink,
+    private val formatPreference: List<String> = os.formats,
 ) {
     /** Compares the published release with the running build; never throws on network trouble. */
     suspend fun check(): UpdateCheck {
@@ -68,7 +69,7 @@ class AppUpdateManager(
             ?: return UpdateCheck.Failed(UpdateError.InvalidResponse)
         if (comparison <= 0) return UpdateCheck.UpToDate(release.versionName)
 
-        val asset = selectAsset(release, os, arch) ?: return UpdateCheck.Failed(UpdateError.NoAssetForPlatform)
+        val asset = selectAsset(release, os, arch, formatPreference) ?: return UpdateCheck.Failed(UpdateError.NoAssetForPlatform)
         return UpdateCheck.Available(release, asset)
     }
 

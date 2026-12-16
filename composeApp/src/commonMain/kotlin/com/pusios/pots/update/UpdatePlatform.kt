@@ -30,6 +30,13 @@ expect fun openUpdateFileSink(fileName: String): UpdateFileSink?
 expect val hostArchitecture: UpdateArch
 
 /**
+ * Container preference order for [os] on this host, best first. On Linux it follows the
+ * distro family (`/etc/os-release`), so an Ubuntu host gets its `.deb` first while an Arch
+ * host starts with the portable AppImage.
+ */
+expect fun hostFormatPreference(os: UpdateOs): List<String>
+
+/**
  * The installed build's own `versionCode`, where the platform tracks one (Android), or null.
  *
  * The update channel publishes a build number of its own; only a platform that can read the

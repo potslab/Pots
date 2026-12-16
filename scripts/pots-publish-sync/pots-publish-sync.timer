@@ -1,0 +1,10 @@
+[Unit]
+Description=Pots: hourly pots.guru release sync
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target
