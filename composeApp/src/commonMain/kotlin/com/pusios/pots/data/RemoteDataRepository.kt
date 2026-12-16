@@ -2787,22 +2787,39 @@ class RemoteDataRepository(
         ).content
     }
 
-    override suspend fun askOnce(system: String, user: String): String? {
+    override suspend fun askOnce(
+        system: String,
+        user: String,
+        instanceId: String?,
+        modelIdOverride: String?,
+    ): String? {
         // The same routing the chat's own send uses — the ordered fallback list,
         // the local engine for an on-device instance — but with a history of one
         // message and a system prompt the caller wrote. Nothing of it is written
         // into `chatHistory`: a transcript is not a turn of the dialogue.
-        val target = getOrderedFallbackEntries().firstOrNull() ?: return null
-        val service = target.service
-        val instanceId = target.instanceId
+        // An explicit instanceId (voice-note translation) picks exactly that
+        // configured instance — including an on-device one, which the fallback
+        // list would drop when it is not the primary entry. An unknown id
+        // returns null instead of silently sending to another provider. With a
+        // null id the chat's current selection is used. modelIdOverride rides
+        // into the remote credentials.
+        val chatFallback = if (instanceId.isNullOrBlank()) {
+            getOrderedFallbackEntries().firstOrNull()?.let { it.instanceId to it.service }
+        } else {
+            null
+        }
+        val target = resolveAskOnceTarget(instanceId, chatFallback, getConfiguredServiceInstances())
+            ?: return null
+        val service = target.second
+        val resolvedInstanceId = target.first
         val messages = listOf(History(role = History.Role.USER, content = user))
         return try {
             val answer = if (service.isOnDevice) {
-                askWithLocalEngine(messages, system, instanceId, MutableStateFlow(messages)).content
+                askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
             } else {
                 plainChat(
                     service = service,
-                    credentials = instanceCredentials(instanceId, service),
+                    credentials = instanceCredentials(resolvedInstanceId, service, modelIdOverride),
                     messages = messages,
                     systemPrompt = system,
                     retry = false,
@@ -2980,6 +2997,23 @@ class RemoteDataRepository(
     override suspend fun deleteLocalModel(modelId: String) {
         localInferenceEngine?.deleteModel(modelId)
     }
+}
+
+/**
+ * Target of a one-off ask ([RemoteDataRepository.askOnce]): explicit instance
+ * wins and must resolve to a configured instance with a known service — an
+ * unknown id returns null instead of silently sending to another provider.
+ * With no instanceId the chat's own fallback selection is used.
+ */
+internal fun resolveAskOnceTarget(
+    instanceId: String?,
+    chatFallback: Pair<String, Service>?,
+    configured: List<ServiceInstance>,
+): Pair<String, Service>? {
+    if (instanceId.isNullOrBlank()) return chatFallback
+    val instance = configured.firstOrNull { it.instanceId == instanceId } ?: return null
+    val service = Service.fromId(instance.serviceId) ?: return null
+    return instance.instanceId to service
 }
 
 /**
