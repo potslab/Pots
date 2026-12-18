@@ -13,8 +13,8 @@ import kotlin.test.assertTrue
  * so the cube's answer lands in the phone's chat history. The chat screen used to
  * read every finished reply itself, which made the cube and the phone speak the
  * same answer at once. A reply produced by the companion dialogue carries its
- * origin, and the local voice must ignore it — the local setting stays untouched
- * and still governs every reply that did not come from the cube.
+ * origin and the local voice ignores it; whether a local reply is actually spoken
+ * is decided by the owner's setting in [LocalSpeechEffect], not by this seam.
  */
 class LocalSpeechRoutingTest {
 
@@ -25,37 +25,43 @@ class LocalSpeechRoutingTest {
     )
 
     @Test
-    fun `a companion reply is never read on the phone while read-aloud is on`() {
-        val reply = assistant(companion = true)
-
-        assertNull(listOf(reply).localSpeechReply(turnFinished = true, localSpeechEnabled = true))
+    fun `a companion reply is never read on the phone`() {
+        assertNull(listOf(assistant(companion = true)).localSpeechReply(turnFinished = true))
     }
 
     @Test
-    fun `a plain reply is still read while the setting is on`() {
+    fun `a plain reply stays readable on the phone`() {
         val reply = assistant()
 
-        assertSame(reply, listOf(reply).localSpeechReply(turnFinished = true, localSpeechEnabled = true))
+        assertSame(reply, listOf(reply).localSpeechReply(turnFinished = true))
     }
 
     @Test
-    fun `the setting still silences a plain reply`() {
-        assertNull(listOf(assistant()).localSpeechReply(turnFinished = true, localSpeechEnabled = false))
-    }
-
-    @Test
-    fun `turning local speech off does not change the reply origin`() {
+    fun `the origin of a reply is untouched by the local route`() {
         val reply = assistant(companion = true)
 
-        // The companion keeps its own voice switch: the local setting only
-        // decides the local route, never the reply's origin.
-        listOf(reply).localSpeechReply(turnFinished = true, localSpeechEnabled = false)
+        // The companion keeps its own voice switch: the origin only decides that the
+        // phone stays silent, never that the cube stops.
+        listOf(reply).localSpeechReply(turnFinished = true)
         assertTrue(reply.spokenOnCompanion)
     }
 
     @Test
     fun `an unfinished turn is never read`() {
-        assertNull(listOf(assistant()).localSpeechReply(turnFinished = false, localSpeechEnabled = true))
+        assertNull(listOf(assistant()).localSpeechReply(turnFinished = false))
+    }
+
+    @Test
+    fun `a tool-call request is never read`() {
+        val request = History(
+            role = History.Role.ASSISTANT,
+            content = "",
+            toolCalls = kotlinx.collections.immutable.persistentListOf(
+                ToolCallInfo(id = "call", name = "search", arguments = "{}"),
+            ),
+        )
+
+        assertNull(listOf(request).localSpeechReply(turnFinished = true))
     }
 
     @Test

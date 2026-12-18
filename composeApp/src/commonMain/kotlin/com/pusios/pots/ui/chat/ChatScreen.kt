@@ -1534,28 +1534,28 @@ private fun ChatModeScreen(
                             // effect spoke the first fragment (or nothing) and never came back.
                             // A reply the companion dialogue produced is voiced by the cube, so
                             // the phone stays silent for it — same seam, separate route.
-                            val spokenReply = uiState.history.localSpeechReply(
-                                turnFinished = !uiState.isLoading,
-                                localSpeechEnabled = uiState.isSpeechOutputEnabled,
-                            )
-                            LaunchedEffect(spokenReply?.id) {
-                                val message = spokenReply ?: return@LaunchedEffect
-                                if (handsFreeStatus != HandsFreeStatus.Idle) return@LaunchedEffect
-                                if (message.content.isBlank()) return@LaunchedEffect
-                                componentScope.launch(getBackgroundDispatcher()) {
-                                    textToSpeech?.stop()
-                                    uiState.actions.setIsSpeaking(true, message.id)
-                                    try {
-                                        textToSpeech?.sayChunked(message.content.toSpeakableText())
-                                    } catch (_: TextToSpeechSynthesisInterruptedError) {
-                                        // Speech was interrupted by user
-                                    } catch (_: Exception) {
-                                        // Handle TTS errors gracefully (service failure, audio issues, etc.)
-                                    } finally {
-                                        uiState.actions.setIsSpeaking(false, message.id)
+                            val spokenReply = uiState.history.localSpeechReply(turnFinished = !uiState.isLoading)
+                            LocalSpeechEffect(
+                                reply = spokenReply,
+                                chatId = uiState.currentConversationId,
+                                enabled = uiState.isSpeechOutputEnabled,
+                                handsFreeActive = handsFreeStatus != HandsFreeStatus.Idle,
+                                onSpeak = { message ->
+                                    componentScope.launch(getBackgroundDispatcher()) {
+                                        textToSpeech?.stop()
+                                        uiState.actions.setIsSpeaking(true, message.id)
+                                        try {
+                                            textToSpeech?.sayChunked(message.content.toSpeakableText())
+                                        } catch (_: TextToSpeechSynthesisInterruptedError) {
+                                            // Speech was interrupted by user
+                                        } catch (_: Exception) {
+                                            // Handle TTS errors gracefully (service failure, audio issues, etc.)
+                                        } finally {
+                                            uiState.actions.setIsSpeaking(false, message.id)
+                                        }
                                     }
-                                }
-                            }
+                                },
+                            )
 
                             val lastAssistantId = remember(uiState.history) { uiState.history.lastRenderedAssistant()?.id }
                             // Pair every user submission with its originating assistant so the pots-ui

@@ -185,15 +185,15 @@ fun List<History>.finalSpokenReply(turnFinished: Boolean): History? {
 }
 
 /**
- * The reply the phone reads out itself, or null when the phone must stay silent.
+ * The reply the phone may read out itself, or null when the phone must stay silent.
  *
- * Same seam as [finalSpokenReply], plus the two things that belong to the phone only:
- * the owner's read-aloud setting, and the origin of the reply. A reply produced by the
- * companion dialogue is voiced by the cube — echoing it through the phone speaker is
- * the duplicate this rule exists to prevent — while every locally produced reply keeps
- * following the setting exactly as before.
+ * Same seam as [finalSpokenReply], plus the origin of the reply: an answer produced by
+ * the companion dialogue is voiced by the cube, and echoing it through the phone
+ * speaker is the duplicate this rule exists to prevent. The owner's read-aloud
+ * setting is *not* applied here — it decides only whether a freshly arrived answer is
+ * spoken ([LocalSpeechEffect]), so flipping it can never resurrect an old answer.
  */
-fun List<History>.localSpeechReply(turnFinished: Boolean, localSpeechEnabled: Boolean): History? = finalSpokenReply(turnFinished)?.takeIf { localSpeechEnabled && !it.spokenOnCompanion }
+fun List<History>.localSpeechReply(turnFinished: Boolean): History? = finalSpokenReply(turnFinished)?.takeIf { !it.spokenOnCompanion }
 
 /**
  * True when the history row should offer the local speech control. A companion reply
