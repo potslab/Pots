@@ -17,7 +17,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -51,7 +53,7 @@ import kotlin.test.assertTrue
  *  - Потсик's box covers no control at all: not the composer field, not the
  *    platform chips, not «Далее», not a provider card, not its referral link
  *    and not a radio button (D2) — and he is still on the screen;
- *  - the chips keep their 48 dp touch target and scroll when the policy says so.
+ *  - the icon strip keeps its 48 dp targets, never scrolls and stays on screen.
  */
 @OptIn(ExperimentalTestApi::class)
 class PotsAdaptiveChatTest {
@@ -198,46 +200,42 @@ class PotsAdaptiveChatTest {
                 )
             }
 
-            // The chips keep their 48 dp touch target, are reachable and scroll
-            // exactly when the layout policy says they must.
+            // The icon strip has no captions: four vector buttons keep their 48 dp
+            // target, stay wholly on screen and never need a scroll at any width.
             var potsChipBounds = Rect.Zero
             for (label in chipLabels) {
-                val nodes = onAllNodesWithText(text(label)).fetchSemanticsNodes()
-                assertTrue(nodes.isNotEmpty(), "chip ${text(label)} missing at $where")
+                val nodes = onAllNodesWithContentDescription(text(label)).fetchSemanticsNodes()
+                assertTrue(nodes.isNotEmpty(), "platform icon ${text(label)} missing at $where")
                 val node = nodes.first()
                 if (label == Res.string.pots_platform_pots) potsChipBounds = node.boundsInRoot
                 assertTrue(
                     node.size.height >= 48,
-                    "chip ${text(label)} at $where is ${node.size}px high, below the 48 dp target",
+                    "platform icon ${text(label)} at $where is ${node.size}px high, below the 48 dp target",
+                )
+                assertTrue(
+                    node.boundsInRoot.left >= -0.5f && node.boundsInRoot.right <= widthDp + 0.5f,
+                    "platform icon ${text(label)} at $where is ${node.boundsInRoot}, outside the screen",
                 )
                 assertTrue(
                     node.config.contains(SemanticsActions.OnClick),
-                    "chip ${text(label)} at $where is not clickable",
+                    "platform icon ${text(label)} at $where is not clickable",
                 )
                 assertTrue(
                     !character.intersects(node.boundsInRoot),
-                    "character $character covers chip ${text(label)} ${node.boundsInRoot} at $where",
+                    "character $character covers platform icon ${text(label)} ${node.boundsInRoot} at $where",
                 )
             }
 
-            val policy = potsLayoutPolicy(case.widthDp, case.fontScale, imeVisible = false)
             val scrollables = onAllNodes(
                 SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange),
             ).fetchSemanticsNodes().filter { it.size.width > 0 && it.size.height > 0 }
-            if (policy.platformScrollable) {
-                assertTrue(
-                    scrollables.any { it.boundsInRoot.contains(potsChipBounds.center) },
-                    "expected the chip row to scroll at $where, scrollables=${scrollables.map { it.boundsInRoot }}",
-                )
-            } else {
-                assertTrue(
-                    scrollables.none { it.boundsInRoot.contains(potsChipBounds.center) },
-                    "expected a static chip row at $where, scrollables=${scrollables.map { it.boundsInRoot }}",
-                )
-            }
+            assertTrue(
+                scrollables.none { it.boundsInRoot.contains(potsChipBounds.center) },
+                "the platform icon strip must not scroll at $where, scrollables=${scrollables.map { it.boundsInRoot }}",
+            )
 
-            // The chips are all present and reachable.
-            onNodeWithText(text(Res.string.pots_platform_dictation)).assertIsDisplayed()
+            // The icons are all present and reachable.
+            onNodeWithContentDescription(text(Res.string.pots_platform_dictation)).assertIsDisplayed()
             assertTrue(
                 abs(stage.placement.value.x) <= 1f,
                 "placement x out of range at $where: ${stage.placement.value}",
