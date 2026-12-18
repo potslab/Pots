@@ -22,6 +22,22 @@ import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * Who asked for a turn, which decides who voices its answer.
+ *
+ * The companion (CoPots) dialogue runs its turn through the same chat as the app,
+ * so its reply lands in the phone's history. Marking the origin at submission is
+ * what keeps the cube and the phone speaker on separate routes instead of reading
+ * the same answer twice.
+ */
+enum class TurnOrigin {
+    /** Asked from the app itself: the phone owns the voice. */
+    APP,
+
+    /** Asked by the cube's dialog: the companion owns the voice. */
+    COMPANION,
+}
+
 interface DataRepository {
     val chatHistory: StateFlow<List<History>>
     val agentProfiles: StateFlow<List<AgentProfile>>
@@ -66,6 +82,7 @@ interface DataRepository {
         files: List<PlatformFile>,
         uiSubmission: UiSubmission? = null,
         activeSkillId: String? = null,
+        origin: TurnOrigin = TurnOrigin.APP,
     )
     fun clearHistory()
     fun currentService(): Service?

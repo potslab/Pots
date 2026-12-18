@@ -147,6 +147,13 @@ data class History(
     // user, tool and status entries, and for replies from before the metrics existed.
     val turnMetrics: TurnMetrics? = null,
     /**
+     * Set when the companion (CoPots) dialogue produced this reply and the cube
+     * voices it. The phone then neither starts its own speech for it nor offers
+     * the local speech button: the two speakers are separate routes, and reading
+     * an answer out of both is heard as an echo.
+     */
+    val spokenOnCompanion: Boolean = false,
+    /**
      * Note about a degraded on-device turn — currently "tools were dropped because the runtime
      * rejected the tool-call output". Shown under the reply so a silent fallback is visible.
      * Transient: it describes this turn only and is not persisted with the conversation.
@@ -176,6 +183,24 @@ fun List<History>.finalSpokenReply(turnFinished: Boolean): History? {
     if (!turnFinished) return null
     return lastRenderedAssistant()?.takeIf { it.toolCalls.isNullOrEmpty() }
 }
+
+/**
+ * The reply the phone may read out itself, or null when the phone must stay silent.
+ *
+ * Same seam as [finalSpokenReply], plus the origin of the reply: an answer produced by
+ * the companion dialogue is voiced by the cube, and echoing it through the phone
+ * speaker is the duplicate this rule exists to prevent. The owner's read-aloud
+ * setting is *not* applied here — it decides only whether a freshly arrived answer is
+ * spoken ([LocalSpeechEffect]), so flipping it can never resurrect an old answer.
+ */
+fun List<History>.localSpeechReply(turnFinished: Boolean): History? = finalSpokenReply(turnFinished)?.takeIf { !it.spokenOnCompanion }
+
+/**
+ * True when the history row should offer the local speech control. A companion reply
+ * has no local playback to start or stop, so the button there would only compete with
+ * the cube's voice.
+ */
+fun History.hasLocalSpeechControl(): Boolean = !spokenOnCompanion
 
 @Immutable
 data class ToolCallInfo(

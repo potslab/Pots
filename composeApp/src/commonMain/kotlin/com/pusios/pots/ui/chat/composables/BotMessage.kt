@@ -104,6 +104,12 @@ internal fun BotMessage(
     onThinkingExpandedChange: (Boolean) -> Unit = {},
     turnMetrics: TurnMetrics? = null,
     onTokenCounterClick: () -> Unit = {},
+    /**
+     * Whether this row may offer the phone's speech button. A reply the companion
+     * dialogue produced is voiced by the cube, so the local control there would only
+     * fight the cube's voice; it is hidden rather than disabled.
+     */
+    showLocalSpeech: Boolean = true,
 ) {
     val document = remember(message) { parseMarkdown(message) }
     var isEditing by remember(frozen) { mutableStateOf(false) }
@@ -179,7 +185,7 @@ internal fun BotMessage(
     // resized with two fingers without ever being cut off by the card.
     Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (textToSpeech != null) {
+            if (textToSpeech != null && showLocalSpeech) {
                 val componentScope = rememberCoroutineScope()
                 SmallIconButton(
                     iconResource = if (isSpeaking) Res.drawable.ic_stop else Res.drawable.ic_volume_up,

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,10 +64,19 @@ import pots.composeapp.generated.resources.ic_volume_off
 import pots.composeapp.generated.resources.ic_volume_up
 import pots.composeapp.generated.resources.mini_app_toolbar_content_description
 import pots.composeapp.generated.resources.new_chat_content_description
+import pots.composeapp.generated.resources.pots_read_aloud_control_content_description
+import pots.composeapp.generated.resources.pots_stop_speech_content_description
 import pots.composeapp.generated.resources.pots_voice_notes_title
 import pots.composeapp.generated.resources.sandbox_content_description
 import pots.composeapp.generated.resources.settings_content_description
-import pots.composeapp.generated.resources.toggle_speech_output_content_description
+
+/**
+ * Below this width the bar cannot hold the sandbox action next to the chat actions,
+ * the local voice, the companion and hands-free: five 48 dp slots plus the leading
+ * actions overflow a 320 dp phone. The sandbox action then lives in the Tools menu,
+ * so the chat actions stay whole instead of being clipped.
+ */
+private val CompactTopBarWidth = 360.dp
 
 @Composable
 internal fun TopBar(
@@ -96,86 +107,121 @@ internal fun TopBar(
 ) {
     val tools = remember { mutableStateOf(false) }
     val ru = com.pusios.pots.LocalAppLanguageCode.current.startsWith("ru", true)
-    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            LeadingButtons(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions, isChatHistoryEmpty, hasSavedConversations, onShowHistory, isSandboxAvailable, isSandboxOpen, isShellExecuting, onToggleSandbox)
-        }
-        if (navigationTabBar != null) {
-            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { navigationTabBar() }
-        }
-        if (companionStatus != null) CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
-        if (handsFreeStatus != null && onToggleHandsFree != null) {
-            HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
-        }
-        Box {
-            FilledTonalIconButton(onClick = { tools.value = true }, modifier = Modifier.handCursor()) {
-                Icon(Icons.Default.MoreHoriz, if (ru) "Инструменты" else "Tools")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // On a narrow phone the sandbox action is the one that moves aside: the chat
+        // actions (history, new chat) must keep their touch targets whole next to the
+        // local voice, the companion and hands-free. Its place in the Tools menu keeps
+        // it one tap away, and the Tools icon carries the shell-running signal.
+        val sandboxInMenu = isSandboxAvailable && maxWidth < CompactTopBarWidth
+        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                LeadingButtons(textToSpeech, actions, isChatHistoryEmpty, hasSavedConversations, onShowHistory, isSandboxAvailable && !sandboxInMenu, isSandboxOpen, isShellExecuting, onToggleSandbox)
             }
-            DropdownMenu(expanded = tools.value, onDismissRequest = { tools.value = false }) {
-                if (onToggleProfiles != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (ru) "Агенты" else "Agents") },
-                        leadingIcon = { Icon(Icons.Default.Person, null) },
-                        onClick = {
-                            tools.value = false
-                            onToggleProfiles()
+            if (navigationTabBar != null) {
+                Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { navigationTabBar() }
+            }
+            // The phone's own voice, as a first-class control: the owner should not have to
+            // open the tools menu to silence or enable answers. One slot, never two — the
+            // local route only, and the companion's speaker stays a separate switch.
+            if (textToSpeech != null) {
+                SpeechControl(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
+            }
+            if (companionStatus != null) CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
+            if (handsFreeStatus != null && onToggleHandsFree != null) {
+                HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
+            }
+            Box {
+                FilledTonalIconButton(onClick = { tools.value = true }, modifier = Modifier.handCursor()) {
+                    Icon(
+                        Icons.Default.MoreHoriz,
+                        if (ru) "Инструменты" else "Tools",
+                        tint = if (sandboxInMenu && isShellExecuting) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalContentColor.current
                         },
                     )
                 }
-                if (onToggleMiniApps != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (ru) "Миниаппы" else "Mini apps") },
-                        leadingIcon = { Icon(Icons.Default.Widgets, null) },
-                        onClick = {
-                            tools.value = false
-                            onToggleMiniApps()
-                        },
-                    )
-                }
-                if (onToggleMedia != null) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (mediaOpen) {
-                                    if (ru) "Вернуться в чат" else "Back to chat"
-                                } else if (ru) {
-                                    "Медиастудия"
-                                } else {
-                                    "Media studio"
-                                },
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Default.Brush, null) },
-                        onClick = {
-                            tools.value = false
-                            onToggleMedia()
-                        },
-                    )
-                }
-                if (onOpenVoiceNotes != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.pots_voice_notes_title)) },
-                        leadingIcon = { Icon(Icons.Filled.Mic, null) },
-                        onClick = {
-                            tools.value = false
-                            onOpenVoiceNotes()
-                        },
-                    )
-                }
-                if (textToSpeech != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
-                        Text(if (ru) "Озвучка" else "Read aloud")
+                DropdownMenu(expanded = tools.value, onDismissRequest = { tools.value = false }) {
+                    if (sandboxInMenu) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isSandboxOpen) {
+                                        if (ru) "Вернуться в чат" else "Back to chat"
+                                    } else if (ru) {
+                                        "Песочница"
+                                    } else {
+                                        "Sandbox"
+                                    },
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Dns, null) },
+                            onClick = {
+                                tools.value = false
+                                onToggleSandbox()
+                            },
+                        )
                     }
+                    if (onToggleProfiles != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (ru) "Агенты" else "Agents") },
+                            leadingIcon = { Icon(Icons.Default.Person, null) },
+                            onClick = {
+                                tools.value = false
+                                onToggleProfiles()
+                            },
+                        )
+                    }
+                    if (onToggleMiniApps != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (ru) "Миниаппы" else "Mini apps") },
+                            leadingIcon = { Icon(Icons.Default.Widgets, null) },
+                            onClick = {
+                                tools.value = false
+                                onToggleMiniApps()
+                            },
+                        )
+                    }
+                    if (onToggleMedia != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (mediaOpen) {
+                                        if (ru) "Вернуться в чат" else "Back to chat"
+                                    } else if (ru) {
+                                        "Медиастудия"
+                                    } else {
+                                        "Media studio"
+                                    },
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Default.Brush, null) },
+                            onClick = {
+                                tools.value = false
+                                onToggleMedia()
+                            },
+                        )
+                    }
+                    if (onOpenVoiceNotes != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.pots_voice_notes_title)) },
+                            leadingIcon = { Icon(Icons.Filled.Mic, null) },
+                            onClick = {
+                                tools.value = false
+                                onOpenVoiceNotes()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.settings_content_description)) },
+                        leadingIcon = { Icon(vectorResource(Res.drawable.ic_settings), null) },
+                        onClick = {
+                            tools.value = false
+                            onNavigateToSettings()
+                        },
+                    )
                 }
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.settings_content_description)) },
-                    leadingIcon = { Icon(vectorResource(Res.drawable.ic_settings), null) },
-                    onClick = {
-                        tools.value = false
-                        onNavigateToSettings()
-                    },
-                )
             }
         }
     }
@@ -225,8 +271,6 @@ private fun MiniAppsButton(open: Boolean, onClick: () -> Unit) {
 @Composable
 private fun LeadingButtons(
     textToSpeech: PotsTextToSpeech?,
-    isSpeechOutputEnabled: Boolean,
-    isSpeaking: Boolean,
     actions: ChatActions,
     isChatHistoryEmpty: Boolean,
     hasSavedConversations: Boolean,
@@ -360,25 +404,53 @@ private fun HandsFreeButton(
     }
 }
 
+/**
+ * The phone's voice in one toolbar slot.
+ *
+ * At rest it is the read-aloud toggle, carrying its on/off state. While the phone is
+ * talking the same slot is the stop: that is the action wanted at that moment, it stops
+ * the whole local queue without flipping the setting, and one slot instead of two keeps
+ * the chat actions whole on a narrow phone. Neither state touches the companion — the
+ * cube's voice is a separate route on its own screen.
+ */
 @Composable
-private fun SpeechToggleButton(
+private fun SpeechControl(
     textToSpeech: PotsTextToSpeech,
     isSpeechOutputEnabled: Boolean,
     isSpeaking: Boolean,
     actions: ChatActions,
 ) {
-    IconButton(
-        modifier = Modifier.handCursor(),
-        onClick = {
-            // Stop unconditionally when speech output is on: isSpeaking only
-            // tracks the auto-read path, and a reply started from a message
-            // button (or hands-free) was not stopped by this toggle at all.
+    if (isSpeaking) {
+        IconButton(
+            modifier = Modifier.handCursor(),
+            onClick = {
+                textToSpeech.stop()
+                actions.setIsSpeaking(false, "")
+            },
+        ) {
+            Icon(
+                imageVector = vectorResource(Res.drawable.ic_stop),
+                contentDescription = stringResource(Res.string.pots_stop_speech_content_description),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+        return
+    }
+    IconToggleButton(
+        checked = isSpeechOutputEnabled,
+        onCheckedChange = {
+            // Turning the setting off must silence whatever is playing now: the
+            // `isSpeaking` flag lags behind a reply started from a message button
+            // (or hands-free), and a stop that missed the engine left the answer
+            // talking after the toggle said "off". Only the local engine is
+            // addressed — the companion voices its own replies.
             if (isSpeechOutputEnabled) {
                 actions.setIsSpeaking(false, "")
                 textToSpeech.stop()
             }
             actions.toggleSpeechOutput()
         },
+        modifier = Modifier.handCursor(),
     ) {
         Icon(
             imageVector = if (isSpeechOutputEnabled) {
@@ -386,8 +458,12 @@ private fun SpeechToggleButton(
             } else {
                 vectorResource(Res.drawable.ic_volume_off)
             },
-            contentDescription = stringResource(Res.string.toggle_speech_output_content_description),
-            tint = MaterialTheme.colorScheme.onBackground,
+            contentDescription = stringResource(Res.string.pots_read_aloud_control_content_description),
+            tint = if (isSpeechOutputEnabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            },
         )
     }
 }
