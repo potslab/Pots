@@ -1880,7 +1880,6 @@ private fun ChatModeScreen(
                         PotsPlatform(
                             look = uiState.potsikLook,
                             activeMode = voiceState.mode,
-                            scrollable = layoutPolicy.platformScrollable,
                             minTouchTargetDp = layoutPolicy.minTouchTargetDp,
                             onTogglePots = {
                                 uiState.actions.setPotsikLook(uiState.potsikLook.copy(isVisible = !uiState.potsikLook.isVisible))

@@ -23,12 +23,12 @@ class PotsLayoutPolicyTest {
     }
 
     @Test
-    fun `chips scroll on compact widths and at large font scales`() {
-        assertTrue(potsLayoutPolicy(320, 1f, imeVisible = false).platformScrollable)
-        assertFalse(potsLayoutPolicy(600, 1f, imeVisible = false).platformScrollable)
-        assertFalse(potsLayoutPolicy(1200, 1f, imeVisible = false).platformScrollable)
-        assertTrue(potsLayoutPolicy(600, 1.5f, imeVisible = false).platformScrollable)
-        assertTrue(potsLayoutPolicy(1200, 1.5f, imeVisible = false).platformScrollable)
+    fun `the keyboard is the only thing that collapses the platform`() {
+        for (width in listOf(320, 600, 1200)) {
+            for (fontScale in listOf(1f, 1.5f)) {
+                assertFalse(potsLayoutPolicy(width, fontScale, imeVisible = false).platformCollapsed)
+            }
+        }
     }
 
     @Test
