@@ -2,6 +2,9 @@ package com.pusios.pots.data
 
 import androidx.compose.runtime.Immutable
 import com.pusios.pots.TerminalLine
+import com.pusios.pots.ui.chat.History
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -43,6 +46,13 @@ data class Conversation(
         val attachments: List<Attachment> = emptyList(),
         val uiSubmission: UiSubmission? = null,
         val isThinking: Boolean = false,
+        /**
+         * The reply was produced by the companion (CoPots) dialogue and voiced by the cube.
+         * Persisted so a reloaded conversation still knows the phone must not read it aloud.
+         * Skipped when false, keeping the stored blob lean for the common case.
+         */
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val spokenOnCompanion: Boolean = false,
         // Most messages have no reasoning trace; skip the null to keep the persisted blob lean.
         @EncodeDefault(EncodeDefault.Mode.NEVER)
         val reasoningContent: String? = null,
@@ -77,3 +87,37 @@ data class ConversationsData(
     val version: Int = 2,
     val conversations: List<Conversation>,
 )
+
+/**
+ * The chat row a persisted message becomes when a conversation is opened.
+ *
+ * Attachments prefer the modern field; the legacy single-file fields are read for
+ * conversations saved before multi-attachment support. The companion origin travels
+ * with the row, so a reloaded conversation does not turn the cube's answers back into
+ * local ones the phone would read aloud.
+ */
+fun Conversation.Message.toHistory(): History {
+    val rowAttachments = when {
+        attachments.isNotEmpty() -> attachments.toImmutableList()
+
+        data != null && mimeType != null ->
+            persistentListOf(Attachment(data = data, mimeType = mimeType, fileName = fileName))
+
+        else -> persistentListOf()
+    }
+    return History(
+        id = id,
+        role = when (role) {
+            "user" -> History.Role.USER
+            "tool" -> History.Role.TOOL
+            else -> History.Role.ASSISTANT
+        },
+        content = content,
+        attachments = rowAttachments,
+        uiSubmission = uiSubmission,
+        isThinking = isThinking,
+        spokenOnCompanion = spokenOnCompanion,
+        reasoningContent = reasoningContent,
+        turnMetrics = turnMetrics,
+    )
+}

@@ -62,6 +62,8 @@ import pots.composeapp.generated.resources.ic_volume_off
 import pots.composeapp.generated.resources.ic_volume_up
 import pots.composeapp.generated.resources.mini_app_toolbar_content_description
 import pots.composeapp.generated.resources.new_chat_content_description
+import pots.composeapp.generated.resources.pots_read_aloud_control_content_description
+import pots.composeapp.generated.resources.pots_stop_speech_content_description
 import pots.composeapp.generated.resources.pots_voice_notes_title
 import pots.composeapp.generated.resources.sandbox_content_description
 import pots.composeapp.generated.resources.settings_content_description
@@ -102,6 +104,15 @@ internal fun TopBar(
         }
         if (navigationTabBar != null) {
             Box(Modifier.weight(2f), contentAlignment = Alignment.Center) { navigationTabBar() }
+        }
+        // The phone's own voice, as a first-class control: the owner should not have to
+        // open the tools menu to silence or enable answers. The two buttons are the local
+        // route only — the companion's speaker is a separate switch on its own screen.
+        if (textToSpeech != null) {
+            SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, actions)
+        }
+        if (textToSpeech != null && isSpeaking) {
+            SpeechStopButton(textToSpeech, actions)
         }
         if (companionStatus != null) CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
         if (handsFreeStatus != null && onToggleHandsFree != null) {
@@ -161,12 +172,6 @@ internal fun TopBar(
                             onOpenVoiceNotes()
                         },
                     )
-                }
-                if (textToSpeech != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SpeechToggleButton(textToSpeech, isSpeechOutputEnabled, isSpeaking, actions)
-                        Text(if (ru) "Озвучка" else "Read aloud")
-                    }
                 }
                 DropdownMenuItem(
                     text = { Text(stringResource(Res.string.settings_content_description)) },
@@ -364,21 +369,23 @@ private fun HandsFreeButton(
 private fun SpeechToggleButton(
     textToSpeech: PotsTextToSpeech,
     isSpeechOutputEnabled: Boolean,
-    isSpeaking: Boolean,
     actions: ChatActions,
 ) {
-    IconButton(
-        modifier = Modifier.handCursor(),
-        onClick = {
-            // Stop unconditionally when speech output is on: isSpeaking only
-            // tracks the auto-read path, and a reply started from a message
-            // button (or hands-free) was not stopped by this toggle at all.
+    IconToggleButton(
+        checked = isSpeechOutputEnabled,
+        onCheckedChange = {
+            // Turning the setting off must silence whatever is playing now: the
+            // `isSpeaking` flag lags behind a reply started from a message button
+            // (or hands-free), and a stop that missed the engine left the answer
+            // talking after the toggle said "off". Only the local engine is
+            // addressed — the companion voices its own replies.
             if (isSpeechOutputEnabled) {
                 actions.setIsSpeaking(false, "")
                 textToSpeech.stop()
             }
             actions.toggleSpeechOutput()
         },
+        modifier = Modifier.handCursor(),
     ) {
         Icon(
             imageVector = if (isSpeechOutputEnabled) {
@@ -386,8 +393,39 @@ private fun SpeechToggleButton(
             } else {
                 vectorResource(Res.drawable.ic_volume_off)
             },
-            contentDescription = stringResource(Res.string.toggle_speech_output_content_description),
-            tint = MaterialTheme.colorScheme.onBackground,
+            contentDescription = stringResource(Res.string.pots_read_aloud_control_content_description),
+            tint = if (isSpeechOutputEnabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onBackground
+            },
+        )
+    }
+}
+
+/**
+ * Stops the phone's current speech — the whole queue, not one chunk.
+ *
+ * Visible only while the local voice is playing. It never flips the read-aloud
+ * setting and never reaches the companion: stopping the phone must not cut the
+ * cube's answer.
+ */
+@Composable
+private fun SpeechStopButton(
+    textToSpeech: PotsTextToSpeech,
+    actions: ChatActions,
+) {
+    IconButton(
+        modifier = Modifier.handCursor(),
+        onClick = {
+            textToSpeech.stop()
+            actions.setIsSpeaking(false, "")
+        },
+    ) {
+        Icon(
+            imageVector = vectorResource(Res.drawable.ic_stop),
+            contentDescription = stringResource(Res.string.pots_stop_speech_content_description),
+            tint = MaterialTheme.colorScheme.error,
         )
     }
 }

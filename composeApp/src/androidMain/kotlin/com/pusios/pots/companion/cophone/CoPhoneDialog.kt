@@ -27,6 +27,7 @@ import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.SttEngine
 import com.pusios.pots.data.TtsEngine
+import com.pusios.pots.data.TurnOrigin
 import com.pusios.pots.handsfree.SttFallback
 import com.pusios.pots.handsfree.sttRuntimeFacts
 import com.pusios.pots.speech.sherpa.SherpaSttModels
@@ -663,7 +664,7 @@ internal class CoPhoneDialog(
                     null
                 }
                 try {
-                    repository.ask(turn.text, emptyList())
+                    repository.ask(turn.text, emptyList(), origin = TurnOrigin.COMPANION)
                 } finally {
                     feeder?.cancel()
                 }

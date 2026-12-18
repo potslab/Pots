@@ -1532,10 +1532,14 @@ private fun ChatModeScreen(
                             // itself, not on the row count: a streaming engine creates the
                             // assistant row empty and grows it frame by frame, so a size-keyed
                             // effect spoke the first fragment (or nothing) and never came back.
-                            val spokenReply = uiState.history.finalSpokenReply(turnFinished = !uiState.isLoading)
+                            // A reply the companion dialogue produced is voiced by the cube, so
+                            // the phone stays silent for it — same seam, separate route.
+                            val spokenReply = uiState.history.localSpeechReply(
+                                turnFinished = !uiState.isLoading,
+                                localSpeechEnabled = uiState.isSpeechOutputEnabled,
+                            )
                             LaunchedEffect(spokenReply?.id) {
                                 val message = spokenReply ?: return@LaunchedEffect
-                                if (!uiState.isSpeechOutputEnabled) return@LaunchedEffect
                                 if (handsFreeStatus != HandsFreeStatus.Idle) return@LaunchedEffect
                                 if (message.content.isBlank()) return@LaunchedEffect
                                 componentScope.launch(getBackgroundDispatcher()) {
@@ -1705,6 +1709,7 @@ private fun ChatModeScreen(
                                                         onThinkingExpandedChange = { thinkingExpanded = it },
                                                         turnMetrics = history.turnMetrics,
                                                         onTokenCounterClick = { showTokenStats = true },
+                                                        showLocalSpeech = history.hasLocalSpeechControl(),
                                                     )
                                                     if (history.fallbackServiceName != null) {
                                                         androidx.compose.material3.Text(

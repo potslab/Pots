@@ -1007,7 +1007,13 @@ class RemoteDataRepository(
         return entries.filterIndexed { index, entry -> index == 0 || !entry.service.isOnDevice }
     }
 
-    override suspend fun ask(question: String?, files: List<PlatformFile>, uiSubmission: UiSubmission?, activeSkillId: String?) {
+    override suspend fun ask(
+        question: String?,
+        files: List<PlatformFile>,
+        uiSubmission: UiSubmission?,
+        activeSkillId: String?,
+        origin: TurnOrigin,
+    ) {
         // The active skill (if any) is consumed for this single turn only — stored in a
         // field rather than a parameter on getActiveSystemPrompt so the existing internal
         // callers (heartbeat, askWithTools, etc.) don't all need a new parameter. The
@@ -1017,10 +1023,12 @@ class RemoteDataRepository(
             skillManager.getSkill(it) != null && appSettings.isActiveProfileSkillEnabled(it)
         }
         pendingActiveSkillId = resolvedSkillId
+        pendingTurnOrigin = origin
         try {
             askInternal(question, files, uiSubmission)
         } finally {
             pendingActiveSkillId = null
+            pendingTurnOrigin = TurnOrigin.APP
             // The create-skill flow (and any other path that writes into ~/skills) must
             // be reflected in the installed-skills list without a restart. Rescan after
             // every turn so agent-authored skills show up in Settings → Tools → Skills.
@@ -1029,6 +1037,15 @@ class RemoteDataRepository(
     }
 
     private var pendingActiveSkillId: String? = null
+
+    /**
+     * Origin of the turn being run. Read when its assistant rows are written, so every
+     * row of a companion turn carries the mark even on the first streaming frame.
+     */
+    private var pendingTurnOrigin: TurnOrigin = TurnOrigin.APP
+
+    /** True while the answer of the running turn belongs to the companion's voice. */
+    private val companionSpeaks: Boolean get() = pendingTurnOrigin == TurnOrigin.COMPANION
 
     /** Built-in skill id; matches the bundled SKILL.md under composeResources. */
     private val createSkillId = "create-skill"
@@ -1139,6 +1156,7 @@ class RemoteDataRepository(
                         fallbackServiceName = reply.fallbackServiceName,
                         localFallbackNote = reply.notice,
                         turnMetrics = reply.metrics,
+                        spokenOnCompanion = companionSpeaks,
                     ),
                 )
             }
@@ -1283,6 +1301,7 @@ class RemoteDataRepository(
                 rows = chatHistory,
                 pendingApproval = pendingBackendApprovalState,
                 saveConversation = ::saveCurrentConversation,
+                spokenOnCompanion = companionSpeaks,
             ).run(message, attachments.map { "data:${it.mimeType};base64,${it.data}" })
         } finally {
             // The approval answer reaches the run through this field, so it lives as long as the turn.
@@ -1913,6 +1932,7 @@ class RemoteDataRepository(
                         attachments = h.attachments,
                         uiSubmission = h.uiSubmission,
                         isThinking = h.isThinking,
+                        spokenOnCompanion = h.spokenOnCompanion,
                         reasoningContent = h.reasoningContent,
                         turnMetrics = h.turnMetrics,
                     )
@@ -1973,32 +1993,7 @@ class RemoteDataRepository(
         val conversation = savedConversations.value.find { it.id == id } ?: return
 
         setCurrentConversationId(id)
-        chatHistory.value = conversation.messages.map { m ->
-            // Prefer the modern `attachments` field. Fall back to the legacy single-file
-            // fields for conversations saved before multi-attachment support.
-            val attachments = when {
-                m.attachments.isNotEmpty() -> m.attachments.toImmutableList()
-
-                m.data != null && m.mimeType != null ->
-                    persistentListOf(Attachment(data = m.data, mimeType = m.mimeType, fileName = m.fileName))
-
-                else -> persistentListOf()
-            }
-            History(
-                id = m.id,
-                role = when (m.role) {
-                    "user" -> History.Role.USER
-                    "tool" -> History.Role.TOOL
-                    else -> History.Role.ASSISTANT
-                },
-                content = m.content,
-                attachments = attachments,
-                uiSubmission = m.uiSubmission,
-                isThinking = m.isThinking,
-                reasoningContent = m.reasoningContent,
-                turnMetrics = m.turnMetrics,
-            )
-        }
+        chatHistory.value = conversation.messages.map { it.toHistory() }
         recalculateSessionCounters()
     }
 

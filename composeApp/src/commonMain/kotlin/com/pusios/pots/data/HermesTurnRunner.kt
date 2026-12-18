@@ -25,6 +25,12 @@ internal class HermesTurnRunner(
     private val rows: MutableStateFlow<List<History>>,
     private val pendingApproval: MutableStateFlow<BackendApprovalRequest?>,
     private val saveConversation: suspend () -> Unit,
+    /**
+     * The turn was asked by the companion dialogue and the cube voices its answer.
+     * The flag is stamped on the answer row at creation, so the chat never sees the
+     * reply as a local one to read aloud.
+     */
+    private val spokenOnCompanion: Boolean = false,
 ) {
 
     suspend fun run(message: String, images: List<String> = emptyList()) {
@@ -39,7 +45,11 @@ internal class HermesTurnRunner(
 
         fun ensureAssistantRow() {
             if (assistantRow != null) return
-            val row = History(role = History.Role.ASSISTANT, content = "")
+            val row = History(
+                role = History.Role.ASSISTANT,
+                content = "",
+                spokenOnCompanion = spokenOnCompanion,
+            )
             rows.update { it + row }
             assistantRow = row
         }

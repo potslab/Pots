@@ -68,6 +68,9 @@ class FakeDataRepository : DataRepository {
     override val fallbackStatus: MutableStateFlow<FallbackStatus?> = MutableStateFlow(null)
 
     val askCalls = mutableListOf<Pair<String?, List<PlatformFile>>>()
+
+    /** Origin of each [ask]: the companion dialogue must be visible as such. */
+    val askOrigins = mutableListOf<com.pusios.pots.data.TurnOrigin>()
     var clearHistoryCalls = 0
     var askException: Exception? = null
 
@@ -267,7 +270,9 @@ class FakeDataRepository : DataRepository {
         files: List<PlatformFile>,
         uiSubmission: com.pusios.pots.data.UiSubmission?,
         activeSkillId: String?,
+        origin: com.pusios.pots.data.TurnOrigin,
     ) {
+        askOrigins.add(origin)
         askCalls.add(question to files)
         lastActiveSkillId = activeSkillId
         askGate?.await()

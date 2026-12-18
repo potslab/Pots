@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -135,16 +136,62 @@ class HermesTurnRunnerTest {
         assertNull(hermesTurnMessage(null, emptyList()))
     }
 
+    /**
+     * The companion dialogue submits its turn through this same runner, and the
+     * cube voices the answer. The rows are stamped at creation, so the chat
+     * effect can never observe an answer of that turn as a local one — not even
+     * on the first streaming frame.
+     */
+    @Test
+    fun `the runner stamps every answer row as spoken on the companion`() = runTest {
+        val harness = Harness()
+
+        harness.runner(
+            FakeBackend(
+                listOf(
+                    BackendEvent.Text("При", "msg_1"),
+                    BackendEvent.Text("вет", "msg_1"),
+                    BackendEvent.Finished(FinishStatus.COMPLETED, "Привет"),
+                ),
+            ),
+            spokenOnCompanion = true,
+        ).run("привет")
+
+        val answer = harness.rows.value.single { it.role == History.Role.ASSISTANT }
+        assertTrue(answer.spokenOnCompanion, "row was: $answer")
+        assertTrue(harness.rows.value.all { it.role == History.Role.ASSISTANT || !it.spokenOnCompanion })
+    }
+
+    @Test
+    fun `a turn of the phone itself is not stamped as spoken on the companion`() = runTest {
+        val harness = Harness()
+
+        harness.runner(
+            FakeBackend(
+                listOf(
+                    BackendEvent.Text("Привет", "msg_1"),
+                    BackendEvent.Finished(FinishStatus.COMPLETED, "Привет"),
+                ),
+            ),
+        ).run("привет")
+
+        assertFalse(harness.rows.value.single { it.role == History.Role.ASSISTANT }.spokenOnCompanion)
+    }
+
     private class Harness {
         val rows = MutableStateFlow<List<History>>(emptyList())
         val approval = MutableStateFlow<BackendApprovalRequest?>(null)
         var saves = 0
 
-        fun runner(backend: AgentChatBackend) = HermesTurnRunner(
+        fun runner(
+            backend: AgentChatBackend,
+            spokenOnCompanion: Boolean = false,
+        ) = HermesTurnRunner(
             backend = backend,
             rows = rows,
             pendingApproval = approval,
             saveConversation = { saves++ },
+            spokenOnCompanion = spokenOnCompanion,
         )
     }
 
