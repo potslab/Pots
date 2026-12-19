@@ -321,14 +321,15 @@ fun MediaStudioScreenFull(
         else -> "Опиши изображение…"
     }
     // The model's documented text limit drives the counter; overflow blocks
-    // sending but never truncates the text (spec §17).
-    val promptLimit = if (mode == MediaMode.Audio) currentModel?.promptLimit else null
+    // sending but never truncates the text (spec §17). The catalog documents a
+    // limit for image/video models too, not just TTS.
+    val promptLimit = currentModel?.promptLimit
     val overLimit = promptLimit != null && prompt.length > promptLimit
 
     // Model switched under a too-long text: warn, trim only on explicit action.
     LaunchedEffect(mode, audioFlow, currentModel?.id) {
         val limit = currentModel?.promptLimit ?: return@LaunchedEffect
-        if (mode != MediaMode.Audio || prompt.length <= limit) return@LaunchedEffect
+        if (prompt.length <= limit) return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
             message = "Текст длиннее лимита выбранной модели",
             actionLabel = "Обрезать до лимита",
