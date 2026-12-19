@@ -108,6 +108,12 @@ data class RecognitionProfile(
     val maxSessionMs: Long = 120_000,
     /** Report every finished fragment through [SpeechToTextListener.onSegment]. */
     val emitSegments: Boolean = false,
+    /**
+     * Предел одного сегмента декодера (окна) в миллисекундах; 0 — дефолт
+     * движка. Длинная запись всё равно режется внутренне — профиль лишь
+     * задаёт размер куска, который уходит в офлайн-декодер.
+     */
+    val segmentMs: Long = 0,
 ) {
     companion object {
         /** The hands-free dialogue: one phrase per session, ending by itself. */
@@ -138,6 +144,9 @@ data class RecognitionProfile(
             initialSilenceMs = 0,
             maxSessionMs = 2 * 60 * 60 * 1_000L,
             emitSegments = false,
+            // 15 с — окно GigaAM с запасом: заметка на 5–30 минут уходит в
+            // декодер кусками, не копя сессию целиком.
+            segmentMs = 15_000,
         )
     }
 }
