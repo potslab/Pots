@@ -836,6 +836,7 @@ private fun InteractiveModeTopBar(
         icon = icon,
         canGoBack = showBack,
         onBack = { if (showBack) onBack() else onExit() },
+        backEnabled = !isLoading,
         trailing = {
             IconButton(
                 onClick = onNew,

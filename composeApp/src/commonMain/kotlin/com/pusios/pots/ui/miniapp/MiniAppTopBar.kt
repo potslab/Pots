@@ -60,6 +60,7 @@ fun MiniAppTopBar(
     canGoBack: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    backEnabled: Boolean = true,
     subtitle: String? = null,
     onEdit: (() -> Unit)? = null,
     onReload: (() -> Unit)? = null,
@@ -75,7 +76,7 @@ fun MiniAppTopBar(
         modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(48.dp).handCursor()) {
+        IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(48.dp).handCursor()) {
             if (canGoBack) {
                 Icon(
                     BackIcon,

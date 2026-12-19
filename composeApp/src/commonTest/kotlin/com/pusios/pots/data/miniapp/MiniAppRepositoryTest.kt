@@ -237,6 +237,19 @@ class MiniAppRepositoryTest {
     }
 
     @Test
+    fun recordsSurviveARestartOfTheRepository() {
+        val settings = AppSettings(MapSettings())
+        val repository = MiniAppRepository(settings, SettingsMiniAppPersistence(settings))
+        repository.saveDraft(draft())
+        repository.putRecord("app-1", "tasks", "r1", buildJsonObject { put("title", JsonPrimitive("Buy milk")) })
+
+        // A launch after a restart reads the store, not the old in-memory state.
+        val restarted = MiniAppRepository(settings, SettingsMiniAppPersistence(settings))
+        assertEquals("Buy milk", restarted.records("app-1", "tasks").single().value["title"]?.toString()?.trim('"'))
+        assertEquals("Tracker", restarted.launchTarget("app-1")?.name)
+    }
+
+    @Test
     fun deleteRemovesAppHistoryAndData() = runTest {
         val repository = repository()
         repository.saveDraft(draft())
