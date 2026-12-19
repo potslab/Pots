@@ -1,6 +1,6 @@
 # Mini-apps (the Interactive UI studio)
 
-**Last verified:** 2026-11-03
+**Last verified:** 2026-12-19
 
 Interactive UI mode is also a small app studio. The agent designs the screens; the
 user saves the result as a **mini-app** with its own persistent data, version
@@ -12,12 +12,18 @@ shared.
 
 ### Saving a mini-app
 
-In Interactive UI the top bar has three studio controls to the left of the close
-button: **New**, **Save** and **My mini-apps**. New starts a clean interactive
-session. Save gathers every distinct `pots-ui` screen the session produced, the
-data collections the agent declared, the records written while building, and the
+In Interactive UI the top bar has three studio controls to the right of the title:
+**New**, **Save** and **My mini-apps**. New starts a clean interactive session.
+Save gathers every distinct `pots-ui` screen the session produced, the data
+collections the agent declared, the records written while building, and the
 source conversation, then stores them as one app. The last screen is the one the
 app opens on; earlier screens stay available as tabs in the runner.
+
+The same save is reachable from the main chat: with Dynamic UI enabled the agent
+has the `mini_app_data` tool, and its `save` action stores the app (name, icon,
+the `pots-ui` screen, or a web entry declared with `set_entry`) so it appears in
+the library and on the toolbar immediately. The editor's Save button is unchanged
+and remains the way to save a session that has several screens.
 
 The save dialog previews what will be linked to the app: the number of screens
 plus the backend (declared collections, records, files), or a note that the app
@@ -119,15 +125,26 @@ remembered across restarts.
 
 ### Running an app
 
-Saved apps open full-screen in the runner. It renders the latest screen with the
-ordinary `pots-ui` renderer, with local actions wired to the app's store. It has
-a back/close button, the app's icon and name, a screen tab strip when there is
-more than one screen, and an automation card for apps that declared any.
+Saved apps open full-screen in the runner. Launching from the library or the
+toolbar always opens the **newest saved version** (`MiniAppRepository.launchTarget`
+reads the top of the version tree, not a draft), and the runner makes no model
+call: it renders the saved screen with the ordinary `pots-ui` renderer and wires
+local actions to the app's SQLite store, so records written there survive a
+restart.
 
-Actions that need the agent — a plain `callback`, or an automation's **Run** —
-leave the runner and open a fresh interactive session seeded with the app, its
-schema, its current records and the request. The agent's reply becomes a new
-screen that can be saved as the next version.
+Run mode, the editor and the preview share one toolbar, `MiniAppTopBar`: left is
+back/exit with the app's icon and name, right is **Edit**, **Reload** and an
+overflow with **Version history**, **Export** and **Delete**. Back first walks the
+screens the user visited, and only an empty screen stack closes the app —
+the system back gesture does the same. Text truncates and every action is a 48 dp
+target, so the bar holds up on a narrow window. Leaving the runner disposes the
+session, so no store work or subscription outlives the screen.
+
+Actions that need the agent — a plain `callback`, an automation, a declared `llm`
+capability — are stated plainly: a banner inside the runner says the app needs
+the agent and offers **Open in editor**, and pressing such an action opens a
+dialog with **Open in editor** / **Send to the agent** instead of firing a
+request silently. Automations keep their explicit **Run** button.
 
 Automations with a cron expression are registered as ordinary scheduled tasks
 when the app is saved (and re-registered on every save, replacing the app's
@@ -150,8 +167,14 @@ not already have.
   and nothing is written.
 - A new screen is added to the app's screen list only when it differs from the
   ones already there, so re-saving an unchanged session does not duplicate tabs.
-- `store_put`, `store_delete` and `navigate` work offline in a saved app; a
-  `callback` needs the agent.
+- `store_put`, `store_delete`, `navigate` and `host_call` work offline in a saved
+  app; a `callback` needs the agent and is offered through the editor instead of
+  being sent silently.
+- The library, the toolbar and the runner all resolve an app id to its newest
+  saved version, so a save from the editor or from the chat is launchable at once.
+- Restoring a version writes a new node on top of the history and keeps the app's
+  current visibility and creation time; the restored content becomes the newest
+  version, which is what a launch opens.
 - On save, native screens are inspected for callbacks and unknown host actions.
   Apps with agent automations, web apps and screens that cannot be checked are
   not marked standalone-ready. The save message warns when offline operation is
@@ -193,7 +216,10 @@ not already have.
 | `composeApp/src/commonMain/sqldelight/.../miniapp.sq` | The three tables and their queries; `1.sqm` is the migration |
 | `composeApp/.../ui/miniapp/MiniAppsSheet.kt` | Library, CRUD, version tree, export/import |
 | `composeApp/.../ui/miniapp/MiniAppsGlassToolbar.kt` | The chat's glass strip of pinned app icons |
-| `composeApp/.../ui/miniapp/MiniAppRunner.kt` | Full-screen saved-app runner |
+| `composeApp/.../ui/miniapp/MiniAppRunner.kt` | Full-screen saved-app runner: launch target, back stack, agent-needed state |
+| `composeApp/.../ui/miniapp/MiniAppTopBar.kt` | The one toolbar shared by the runner, the editor and the preview |
+| `composeApp/.../ui/miniapp/MiniAppBackStack.kt` | The screen history behind the toolbar's back button |
+| `composeApp/.../ui/miniapp/MiniAppAgentNeed.kt` | What cannot run offline: callbacks, automations, the `llm` capability |
 | `composeApp/.../ui/miniapp/MiniAppSession.kt` | Local action engine: records, store writes, screen navigation |
 | `composeApp/.../ui/dynamicui/MiniAppRuntime.kt` | The renderer's runtime seam and `LocalMiniAppRuntime` |
 | `composeApp/.../ui/dynamicui/PotsUiNode.kt` | `RecordsNode` |

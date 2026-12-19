@@ -3,13 +3,16 @@ package com.pusios.pots.tools
 import com.pusios.pots.data.currentConversationIdOrNull
 import com.pusios.pots.data.miniapp.MiniAppAutomation
 import com.pusios.pots.data.miniapp.MiniAppCollection
+import com.pusios.pots.data.miniapp.MiniAppDraft
 import com.pusios.pots.data.miniapp.MiniAppField
 import com.pusios.pots.data.miniapp.MiniAppKind
 import com.pusios.pots.data.miniapp.MiniAppRepository
+import com.pusios.pots.data.miniapp.MiniAppScreen
 import com.pusios.pots.network.tools.ParameterSchema
 import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.network.tools.ToolInfo
 import com.pusios.pots.network.tools.ToolSchema
+import com.pusios.pots.ui.dynamicui.PotsUiParser
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -55,6 +58,7 @@ object MiniAppDbTool {
                 "set_capabilities (what the app may use: calendar, notes, files, notifications, scheduling), " +
                 "set_entry (make this a web app served from its folder and opened in the browser), " +
                 "write_file / write_file_base64 / read_file / list_files / delete_file (the app's own files: web pages, scripts, CSS, images), " +
+                "save (store the app so it appears in the mini-app menu and can be launched without the model), " +
                 "insert, query, delete, clear, list_collections, validate_standalone. " +
                 "Records are JSON documents in SQLite, so a collection is a named set of records with a suggested field list. " +
                 "Use list_collections/query to inspect the schema and the saved data before answering. " +
@@ -62,7 +66,7 @@ object MiniAppDbTool {
             parameters = mapOf(
                 "action" to ParameterSchema(
                     type = "string",
-                    description = "declare_collection, declare_automation, set_capabilities, set_entry, write_file, write_file_base64, read_file, list_files, delete_file, insert, query, delete, clear, list_collections, validate_standalone",
+                    description = "declare_collection, declare_automation, set_capabilities, set_entry, write_file, write_file_base64, read_file, list_files, delete_file, save, insert, query, delete, clear, list_collections, validate_standalone",
                     required = true,
                 ),
                 "app_id" to ParameterSchema(
@@ -145,6 +149,22 @@ object MiniAppDbTool {
                     description = "For write_file_base64: binary content (PNG, WOFF2...) as base64.",
                     required = false,
                 ),
+                "name" to ParameterSchema(
+                    type = "string",
+                    description = "For save: the name shown in the mini-app menu.",
+                    required = false,
+                ),
+                "icon" to ParameterSchema(
+                    type = "string",
+                    description = "For save: one emoji used as the app icon.",
+                    required = false,
+                ),
+                "screen" to ParameterSchema(
+                    type = "string",
+                    description = "For save: the complete pots-ui JSON of the screen. Required for a native app; " +
+                        "omit for a web app that already called set_entry.",
+                    required = false,
+                ),
             ),
         )
 
@@ -204,6 +224,55 @@ object MiniAppDbTool {
                     }
                     repository.setEntry(appId, entry, kind)
                     mapOf("success" to true, "app_id" to appId, "kind" to kind.name.lowercase(), "entry_point" to entry)
+                }
+
+                "save" -> {
+                    val name = args["name"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return mapOf("success" to false, "error" to "Missing name")
+                    val existing = repository.get(appId)
+                    val meta = repository.draftMeta(appId)
+                    val entry = args["entry_point"]?.toString()?.takeIf { it.isNotBlank() }
+                        ?: meta.entryPoint
+                        ?: existing?.entryPoint
+                    val screenJson = args["screen"]?.toString()?.takeIf { it.isNotBlank() }
+                    if (screenJson != null && PotsUiParser.parseUiBlockBody(screenJson) !is PotsUiParser.UiBlockResult.Ui) {
+                        return mapOf("success" to false, "error" to "The screen is not valid pots-ui JSON")
+                    }
+                    val screens = when {
+                        screenJson != null -> listOf(MiniAppScreen(id = "screen-1", title = name, potsUiJson = screenJson))
+                        existing != null -> existing.screens
+                        else -> emptyList()
+                    }
+                    if (screens.isEmpty() && entry.isNullOrBlank()) {
+                        return mapOf(
+                            "success" to false,
+                            "error" to "Nothing to save: pass the pots-ui screen, or call set_entry first for a web app",
+                        )
+                    }
+                    val saved = repository.saveDraft(
+                        MiniAppDraft(
+                            id = appId,
+                            name = name,
+                            description = args["description"]?.toString()?.takeIf { it.isNotBlank() }
+                                ?: existing?.description.orEmpty(),
+                            icon = args["icon"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: existing?.icon
+                                ?: "🧩",
+                            screens = screens,
+                            kind = existing?.kind ?: meta.kind,
+                            entryPoint = entry,
+                            message = if (existing == null) "Created from chat" else "Saved from chat",
+                        ),
+                    )
+                    // saveDraft reloads the repository, so the menu shows this version at once.
+                    mapOf(
+                        "success" to true,
+                        "app_id" to saved.id,
+                        "name" to saved.name,
+                        "version" to repository.versionCount(saved.id),
+                        "screens" to saved.screens.size,
+                        "standalone_ready" to saved.standaloneReady,
+                    )
                 }
 
                 "write_file" -> {

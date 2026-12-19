@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -201,6 +202,38 @@ class MiniAppRepositoryTest {
         repository.pinToToolbar("a")
 
         assertEquals(listOf("a"), repository.toolbarIds.value)
+    }
+
+    @Test
+    fun menuLaunchesTheLatestSavedVersion() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker v1"))
+        repository.saveDraft(draft(name = "Tracker v2"))
+
+        assertEquals("Tracker v2", repository.launchTarget("app-1")?.name)
+
+        // Restoring an older version writes a new one on top; the menu then
+        // launches that new version, and the whole history stays readable.
+        repository.restoreVersion("app-1", 1)
+
+        assertEquals("Tracker v1", repository.launchTarget("app-1")?.name)
+        assertEquals(listOf(3, 2, 1), repository.versions("app-1").map { it.version })
+        assertEquals("Restored v1", repository.versions("app-1").first().message)
+        assertEquals(2, repository.versions("app-1").first().parentVersion)
+    }
+
+    @Test
+    fun restoreKeepsTheCurrentVisibilityAndCreationTime() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+        val created = repository.get("app-1")!!.createdAt
+        repository.setVisible("app-1", false)
+
+        repository.restoreVersion("app-1", 1)
+
+        val restored = assertNotNull(repository.get("app-1"))
+        assertFalse(restored.visible)
+        assertEquals(created, restored.createdAt)
     }
 
     @Test

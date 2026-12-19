@@ -13,6 +13,7 @@ import com.pusios.pots.ui.dynamicui.StorePutAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +40,21 @@ class MiniAppSession(
 ) : MiniAppRuntime {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private var closed = false
+
+    /** True once the owner released the session; no work is launched after that. */
+    val isClosed: Boolean get() = closed
+
+    /**
+     * Ends the session's work. The runner calls this when the user leaves the
+     * app, so a host call started before that does not outlive the screen.
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        scope.cancel()
+    }
 
     private val _revision = MutableStateFlow(0)
     override val revision: StateFlow<Int> = _revision.asStateFlow()
@@ -80,7 +96,7 @@ class MiniAppSession(
     }
 
     override fun onHostCall(action: HostCallAction, values: Map<String, String>) {
-        if (action.service.isBlank()) return
+        if (closed || action.service.isBlank()) return
         val params = buildMap {
             action.params?.forEach { (key, value) -> put(key, resolve(value.content, values)) }
             putAll(values)

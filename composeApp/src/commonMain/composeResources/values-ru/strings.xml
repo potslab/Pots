@@ -1157,6 +1157,10 @@
     <string name="mini_app_export">Export</string>
     <string name="mini_app_import">Import</string>
     <string name="mini_app_versions">Version history</string>
+    <string name="mini_app_reload">Перезагрузить</string>
+    <string name="mini_app_more_actions">Ещё</string>
+    <string name="mini_app_agent_needed">Нужен агент</string>
+    <string name="mini_app_send_to_agent">Отправить агенту</string>
     <string name="mini_app_restore">Restore</string>
     <string name="mini_app_version_entry">v%1$d · %2$s</string>
     <string name="mini_app_toolbar_configure">Choose apps</string>

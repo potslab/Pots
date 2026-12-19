@@ -63,6 +63,19 @@ class MiniAppRepository(
 
     fun get(id: String): MiniApp? = persistence.loadApps().firstOrNull { it.id == id }
 
+    /**
+     * What a launch opens: the newest saved snapshot.
+     *
+     * Every save writes the app row and appends a version together, so this is
+     * the same manifest the menu lists — read from the version tree it stays
+     * pinned to something the user actually saved, never to an unsaved draft.
+     */
+    fun launchTarget(id: String): MiniApp? {
+        val app = get(id) ?: return null
+        val snapshot = versions(id).maxByOrNull { it.version }?.snapshot?.takeIf { it.id == id }
+        return snapshot?.copy(visible = app.visible) ?: app
+    }
+
     fun versionCount(id: String): Int = persistence.loadVersions(id).size
 
     fun versions(id: String): List<MiniAppVersion> = persistence.loadVersions(id)
@@ -301,7 +314,14 @@ class MiniAppRepository(
 
     fun restoreVersion(appId: String, version: Int) {
         val snapshot = persistence.loadVersions(appId).firstOrNull { it.version == version }?.snapshot ?: return
-        val restored = snapshot.copy(updatedAt = nowMs()).withValidatedStandaloneStatus()
+        // Restoring content must not resurrect app-level state: visibility and
+        // the creation time belong to the app, not to the snapshot.
+        val existing = get(appId)
+        val restored = snapshot.copy(
+            updatedAt = nowMs(),
+            createdAt = existing?.createdAt ?: snapshot.createdAt,
+            visible = existing?.visible ?: snapshot.visible,
+        ).withValidatedStandaloneStatus()
         persistence.saveApp(restored)
         appendVersion(restored, "Restored v$version")
         reload()
