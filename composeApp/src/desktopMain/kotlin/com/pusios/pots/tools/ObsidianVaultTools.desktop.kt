@@ -20,7 +20,7 @@ import java.io.File
 private const val MAX_VAULT_FILES_DESKTOP = 2000
 private const val MAX_READ_BYTES_DESKTOP = 256 * 1024
 
-private fun vaultRoot(appSettings: AppSettings): File? {
+internal fun vaultRoot(appSettings: AppSettings): File? {
     val uri = appSettings.getObsidianVaultUri()
     if (uri.isBlank()) return null
     val dir = File(uri)
