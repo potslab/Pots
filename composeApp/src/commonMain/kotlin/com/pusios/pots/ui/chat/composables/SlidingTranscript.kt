@@ -18,6 +18,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
+ * Index of the first line of a [window]-line tail. Below the window the whole
+ * text is visible; above it the oldest lines leave the top, exactly one line
+ * per new line, so the newest line is always the last one drawn.
+ */
+internal fun transcriptWindowStart(lineCount: Int, window: Int = 6): Int = (lineCount - window).coerceAtLeast(0)
+
+/**
  * A six-line window over a growing transcript.
  *
  * The text is measured with the same style and width it is drawn with, so the
@@ -49,7 +56,7 @@ internal fun SlidingTranscript(
                 constraints = Constraints(maxWidth = width),
             )
         }
-        val firstVisibleLine = (layout.lineCount - 6).coerceAtLeast(0)
+        val firstVisibleLine = transcriptWindowStart(layout.lineCount)
         val start = layout.getLineStart(firstVisibleLine)
         Text(
             text = transcript.substring(start),
