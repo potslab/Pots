@@ -277,9 +277,14 @@ internal fun fileNameFromUrl(url: String): String? {
 internal fun downloadFileName(contentDisposition: String?, url: String, contentType: String?, timestampSeconds: Long): String {
     val raw = fileNameFromContentDisposition(contentDisposition) ?: fileNameFromUrl(url)
     val sanitized = sanitizeSaveFileName(raw) ?: fallbackSaveFileName(raw, timestampSeconds)
-    if (extensionOf(sanitized) != null) return sanitized
-    val ext = extensionForMimeType(contentType) ?: return sanitized
-    return "$sanitized.$ext"
+    return ensureDownloadExtension(sanitized, contentType)
+}
+
+/** Adds the extension the content type implies when the name carries none. */
+internal fun ensureDownloadExtension(name: String, contentType: String?): String {
+    if (extensionOf(name) != null) return name
+    val ext = extensionForMimeType(contentType) ?: return name
+    return "$name.$ext"
 }
 
 // --- the sink both platforms implement ---------------------------------------------------------
@@ -370,12 +375,16 @@ object DownloadFileToDownloadsTool {
 
                 val contentType = response.headers[HttpHeaders.ContentType]
                 val requested = sanitizeSaveFileName(args["filename"] as? String)
-                val name = requested ?: downloadFileName(
-                    contentDisposition = response.headers[HttpHeaders.ContentDisposition],
-                    url = url.toString(),
-                    contentType = contentType,
-                    timestampSeconds = currentTimestampSeconds(),
-                )
+                val name = if (requested != null) {
+                    ensureDownloadExtension(requested, contentType)
+                } else {
+                    downloadFileName(
+                        contentDisposition = response.headers[HttpHeaders.ContentDisposition],
+                        url = url.toString(),
+                        contentType = contentType,
+                        timestampSeconds = currentTimestampSeconds(),
+                    )
+                }
                 val mime = mimeTypeForDownload(name, contentType)
                 val saved = sink.save(bytes, name, mime)
                 buildMap<String, Any?> {

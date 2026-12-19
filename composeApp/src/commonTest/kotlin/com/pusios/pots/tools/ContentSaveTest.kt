@@ -198,6 +198,13 @@ class ContentSaveTest {
     }
 
     @Test
+    fun `a given download name keeps its extension or gains one from the content type`() {
+        assertEquals("report.pdf", ensureDownloadExtension("report", "application/pdf"))
+        assertEquals("report.html", ensureDownloadExtension("report.html", "application/pdf"))
+        assertEquals("archive", ensureDownloadExtension("archive", null))
+    }
+
+    @Test
     fun `a download name is sanitized and given an extension from the content type`() {
         assertEquals(
             "b.html",

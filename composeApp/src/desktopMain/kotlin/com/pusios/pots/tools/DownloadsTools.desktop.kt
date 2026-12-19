@@ -96,9 +96,10 @@ object SaveToDownloadsTool {
 
                 else -> return fail("content or path is required — pass the generated text in content")
             }
-            if (bytes.size > MAX_SAVED_CONTENT_BYTES) {
-                val megabytes = bytes.size / (1024 * 1024)
-                return fail("The content is $megabytes MB; the limit is 8 MB. Trim it or split the file.")
+            // Generated text is capped; a copied file is the user's own and keeps its size.
+            if (content != null && bytes.size > MAX_SAVED_CONTENT_BYTES) {
+                val megabytes = (bytes.size + (1024 * 1024) - 1) / (1024 * 1024)
+                return fail("The content is about $megabytes MB; the limit is 8 MB. Trim it or split the file.")
             }
 
             val baseName = requestedName ?: path

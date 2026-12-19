@@ -341,10 +341,10 @@ object SaveToDownloadsTool {
         private suspend fun saveContent(content: String, filename: String?): Map<String, Any?> {
             val bytes = content.encodeToByteArray()
             if (bytes.size > MAX_SAVED_CONTENT_BYTES) {
-                val megabytes = bytes.size / (1024 * 1024)
+                val megabytes = (bytes.size + (1024 * 1024) - 1) / (1024 * 1024)
                 return mapOf(
                     "success" to false,
-                    "error" to "The content is $megabytes MB; the limit is 8 MB. Trim it or split the file.",
+                    "error" to "The content is about $megabytes MB; the limit is 8 MB. Trim it or split the file.",
                 )
             }
             val name = planSaveFileName(filename, currentTimestampSeconds()) { downloadsEntryExists(context, it) }

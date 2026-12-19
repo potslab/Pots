@@ -92,6 +92,18 @@ class ContentSaveDesktopTest {
     }
 
     @Test
+    fun `a copied file is not limited by the text cap`() = runTest {
+        val dir = tempDir("pots-downloads")
+        val source = File(tempDir("pots-source"), "big.bin").apply { writeBytes(ByteArray(MAX_SAVED_CONTENT_BYTES + 1)) }
+
+        val result = save(SaveToDownloadsTool.create(dir), mapOf("path" to source.absolutePath))
+
+        assertEquals(true, result["success"])
+        assertEquals("big.bin", result["filename"])
+        assertEquals((MAX_SAVED_CONTENT_BYTES + 1).toLong(), result["bytes"])
+    }
+
+    @Test
     fun `a path argument copies an existing file`() = runTest {
         val dir = tempDir("pots-downloads")
         val source = File(tempDir("pots-source"), "sandbox-report.txt").apply { writeText("sandbox body") }
