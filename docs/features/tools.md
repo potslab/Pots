@@ -103,7 +103,7 @@ Three tools hand the user a real file instead of a wall of text in the chat; the
 |---|---|---|
 | `save_to_downloads` | Save generated text with `content` + `filename` (HTML landing page, Markdown, JSON, CSV, code — UTF-8, MIME from the extension, 8 MB cap), or copy an existing file with `path`. Android writes through MediaStore into Download/Pots; the desktop writes `~/Downloads/Pots`. Returns `success`, `filename`, `bytes` and `path`/`uri`. | Enabled |
 | `save_to_notes` | Write a note into the vault configured in Settings → Tools: `filename`, `content`, `mode` (`create` default, `overwrite`, `append`) and optional `folder`. `.md` is added when the name has no extension; `create` refuses to clobber an existing note and answers `note_exists`, asking for `overwrite` or `append`. Any path that would climb out of the vault is refused. Without a vault it answers `notes_not_configured` and points at `save_to_downloads`. | Enabled |
-| `download_file_to_downloads` | Fetch an http(s) URL into the same Downloads folder: 30 s timeout, hand-rolled redirects with the same private-address refusal as `fetch_url`, 25 MB cap, name from `Content-Disposition` (RFC 5987 included) or the URL's last segment, extension from the content type when the name has none. The URL is never logged or echoed back — download links routinely carry tokens. | Enabled |
+| `download_file_to_downloads` | Fetch an http(s) URL into the same Downloads folder: 30 s timeout per request, hand-rolled redirects with the same private-address refusal as `fetch_url`, 25 MB cap, name from `Content-Disposition` (RFC 5987 included) or the URL's last segment, extension from the content type when the name has none. The URL is never logged or echoed back — download links routinely carry tokens, so a failed download reports only the diagnosis (or a fixed "timed out" text) with any link and query credentials stripped. | Enabled |
 
 None of the three needs the Linux sandbox or a permission prompt: Android writes through MediaStore (Android 10+) and the SAF vault, the desktop through plain files. `list_downloads` (Android) still lists what landed in Download/Pots.
 
@@ -410,7 +410,7 @@ The interactive-mode top bar shows only the static title — loading is surfaced
 |---|---|---|
 | `search_photos` | Search the device photo library by filename | Enabled |
 | `import_photo` | Copy a photo from the device library into the sandbox | Enabled |
-| `save_to_downloads` | Copy a sandbox file into the shared Downloads folder | Enabled |
+| `save_to_downloads` | Save generated text (HTML, Markdown, JSON, CSV, code…) or copy a sandbox file into the shared Downloads folder | Enabled |
 | `list_downloads` | List files Pots saved to Downloads | Enabled |
 
 These tools use `READ_MEDIA_IMAGES` (or `READ_EXTERNAL_STORAGE` on Android 12 and older) and MediaStore. `save_to_downloads` requires Android 10 or newer.
