@@ -114,6 +114,17 @@ class AgentPersonaPresetsTest {
             AgentPersonaPresets.PSYCHOLOGIST,
             AgentPersonaPresets.HOME_THERAPIST,
             AgentPersonaPresets.COACH,
+            AgentPersonaPresets.TRADER,
+            AgentPersonaPresets.CODER,
+            AgentPersonaPresets.PARTNER,
+            AgentPersonaPresets.MENTOR,
+            AgentPersonaPresets.GURU,
+            AgentPersonaPresets.PROFESSOR,
+            AgentPersonaPresets.LAWYER,
+            AgentPersonaPresets.POLITICIAN,
+            AgentPersonaPresets.DESIGNER,
+            AgentPersonaPresets.MUSICIAN,
+            AgentPersonaPresets.ARTIST,
             AgentPersonaPresets.POTSIK,
         )
         for (id in ids) {
@@ -121,6 +132,8 @@ class AgentPersonaPresetsTest {
             assertTrue(prompt.isNotBlank(), id)
             assertTrue(prompt.length < 900, "$id prompt grew beyond its compact budget")
             assertTrue(AgentPersonaPresets.presetName(id, "ru").any { it in 'А'..'я' }, id)
+            assertTrue(AgentPersonaPresets.presetDescription(id, "ru").isNotBlank(), id)
+            assertTrue(AgentPersonaPresets.presetDescription(id, "en").isNotBlank(), id)
         }
         assertTrue("не выдумывай" in AgentPersonaPresets.soulText(AgentPersonaPresets.POTSIK).lowercase())
         assertTrue("не ставь диагноз" in AgentPersonaPresets.soulText(AgentPersonaPresets.PSYCHOLOGIST).lowercase())

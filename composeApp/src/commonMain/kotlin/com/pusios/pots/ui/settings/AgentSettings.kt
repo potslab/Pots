@@ -29,7 +29,11 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -873,6 +878,7 @@ private fun SoulEditor(
     val maxChars = 4000
 
     var showResetDialog by remember { mutableStateOf(false) }
+    var presetMenuExpanded by remember { mutableStateOf(false) }
 
     fun selectPreset(id: String) {
         presetId = id
@@ -897,22 +903,62 @@ private fun SoulEditor(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AgentPersonaPresets.all.forEach { id ->
-                FilterChip(
-                    selected = presetId == id,
-                    onClick = { selectPreset(id) },
-                    label = { Text(AgentPersonaPresets.presetName(id, LocalAppLanguageCode.current)) },
-                    modifier = Modifier.handCursor(),
-                )
+        ExposedDropdownMenuBox(
+            expanded = presetMenuExpanded,
+            onExpandedChange = { presetMenuExpanded = it },
+        ) {
+            OutlinedTextField(
+                value = AgentPersonaPresets.presetName(presetId, LocalAppLanguageCode.current),
+                onValueChange = {},
+                readOnly = true,
+                label = { Text(stringResource(Res.string.settings_agent_presets)) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = presetMenuExpanded) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                    .handCursor(),
+                shape = RoundedCornerShape(14.dp),
+            )
+            ExposedDropdownMenu(
+                expanded = presetMenuExpanded,
+                onDismissRequest = { presetMenuExpanded = false },
+            ) {
+                AgentPersonaPresets.all.forEach { id ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(AgentPersonaPresets.presetName(id, LocalAppLanguageCode.current))
+                                Text(
+                                    text = AgentPersonaPresets.presetDescription(id, LocalAppLanguageCode.current),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        onClick = {
+                            selectPreset(id)
+                            presetMenuExpanded = false
+                        },
+                        modifier = Modifier.handCursor(),
+                    )
+                }
             }
         }
-        Text(
-            text = AgentPersonaPresets.presetDescription(presetId, LocalAppLanguageCode.current),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
-        )
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        ) {
+            Text(
+                text = AgentPersonaPresets.presetDescription(presetId, LocalAppLanguageCode.current),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
 
         if (presetId == AgentPersonaPresets.CUSTOM) {
             Row(
