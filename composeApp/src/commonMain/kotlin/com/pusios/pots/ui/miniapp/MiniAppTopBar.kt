@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -115,7 +116,16 @@ fun MiniAppTopBar(
                 )
             }
         }
-        Text(text = icon.ifBlank { "🧩" }, style = MaterialTheme.typography.titleLarge)
+        if (icon.isBlank()) {
+            Icon(
+                Icons.Default.Apps,
+                contentDescription = null,
+                tint = actionsColor,
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            Text(text = icon, style = MaterialTheme.typography.titleLarge)
+        }
         Spacer(Modifier.size(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
