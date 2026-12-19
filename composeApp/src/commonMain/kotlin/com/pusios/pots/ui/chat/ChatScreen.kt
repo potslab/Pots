@@ -464,6 +464,9 @@ private fun InteractiveModeScreen(
     uiState: ChatUiState,
     onOpenMiniApp: (String) -> Unit = {},
 ) {
+    val maxInputTokens = remember(uiState.history) {
+        uiState.history.asReversed().firstNotNullOfOrNull { it.turnMetrics?.contextWindowTokens } ?: 0
+    }
     val potsikStage = LocalPotsikStage.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -586,6 +589,7 @@ private fun InteractiveModeScreen(
                         availableServices = interactiveServices,
                         onSelectService = uiState.actions.selectService,
                         installedSkills = uiState.installedSkills,
+                        maxInputTokens = maxInputTokens,
                     )
                 }
             }
@@ -989,6 +993,9 @@ private fun ChatModeScreen(
     voiceNotes: VoiceNoteController? = null,
     voiceNoteState: VoiceNoteUiState = VoiceNoteUiState(),
 ) {
+    val maxInputTokens = remember(uiState.history) {
+        uiState.history.asReversed().firstNotNullOfOrNull { it.turnMetrics?.contextWindowTokens } ?: 0
+    }
     val potsikStage = LocalPotsikStage.current
     var showHistorySheet by remember { mutableStateOf(false) }
     var showVoiceNotes by remember { mutableStateOf(false) }
@@ -1558,6 +1565,15 @@ private fun ChatModeScreen(
                             )
 
                             val lastAssistantId = remember(uiState.history) { uiState.history.lastRenderedAssistant()?.id }
+                            val lastUserId = remember(uiState.history) {
+                                uiState.history.lastOrNull { it.role == History.Role.USER && it.uiSubmission == null }?.id
+                            }
+                            val waitingStartedAtMs = uiState.turnStartedAtMs?.takeIf {
+                                uiState.isLoading && uiState.turnFirstAnswerAtMs == null
+                            }
+                            val frozenWaitMs = uiState.turnStartedAtMs?.let { start ->
+                                uiState.turnFirstAnswerAtMs?.minus(start)?.coerceAtLeast(0)
+                            }
                             // Pair every user submission with its originating assistant so the pots-ui
                             // renders once (on the assistant side) with a frozen snapshot — never as a
                             // separate user-side card. pressedEvent + values persist across the loading
@@ -1677,6 +1693,7 @@ private fun ChatModeScreen(
                                                     UserMessage(
                                                         message = history.content,
                                                         attachments = history.attachments,
+                                                        waitingStartedAtMs = waitingStartedAtMs.takeIf { history.id == lastUserId },
                                                     )
                                                 }
                                             }
@@ -1709,6 +1726,7 @@ private fun ChatModeScreen(
                                                         onThinkingExpandedChange = { thinkingExpanded = it },
                                                         turnMetrics = history.turnMetrics,
                                                         onTokenCounterClick = { showTokenStats = true },
+                                                        waitingDurationMs = if (isLastAssistant) frozenWaitMs else null,
                                                         showLocalSpeech = history.hasLocalSpeechControl(),
                                                     )
                                                     if (history.fallbackServiceName != null) {
@@ -1962,6 +1980,7 @@ private fun ChatModeScreen(
                         availableServices = uiState.availableServices,
                         onSelectService = uiState.actions.selectService,
                         installedSkills = uiState.installedSkills,
+                        maxInputTokens = maxInputTokens,
                     )
                 }
             }

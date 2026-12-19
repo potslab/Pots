@@ -4,11 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pusios.pots.handsfree.HandsFreeRecording
 import com.pusios.pots.handsfree.ManualPhase
@@ -80,13 +78,9 @@ internal fun VoiceNoteRecordingBar(
             )
         }
         if (state.transcript.isNotEmpty()) {
-            Text(
-                text = state.transcript,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            SlidingTranscript(
+                transcript = state.transcript,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

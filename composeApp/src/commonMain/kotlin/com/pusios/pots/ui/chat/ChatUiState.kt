@@ -77,6 +77,12 @@ data class ChatUiState(
     val history: ImmutableList<History> = persistentListOf(),
     val isSpeechOutputEnabled: Boolean = false,
     val isLoading: Boolean = false,
+    /** Wall-clock start of the current agent turn, for the live waiting timer. */
+    val turnStartedAtMs: Long? = null,
+    /** When the first assistant bubble of the current turn appeared; freezes the timer. */
+    val turnFirstAnswerAtMs: Long? = null,
+    /** History size when the turn started, so the first answer is matched to this turn. */
+    val turnStartHistorySize: Int = 0,
     val error: UiError? = null,
     val showFreeProviderSuggestions: Boolean = false,
     val warning: StringResource? = null,

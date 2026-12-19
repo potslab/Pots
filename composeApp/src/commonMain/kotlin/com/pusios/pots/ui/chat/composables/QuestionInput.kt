@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -50,7 +51,6 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -96,190 +96,216 @@ fun QuestionInput(
     availableServices: ImmutableList<ServiceEntry> = persistentListOf(),
     onSelectService: (String) -> Unit = {},
     installedSkills: ImmutableList<SkillManifest> = persistentListOf(),
+    maxInputTokens: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
-        // Slash autocomplete: shown when the user is typing the first token and it starts
-        // with `/`. Selecting an entry rewrites the first token to the canonical skill id
-        // so the ViewModel can match it at send time.
-        if (installedSkills.isNotEmpty()) {
-            val slashQuery = remember(textState.text, textState.selection) {
-                detectSlashQuery(textState.text, textState.selection.start)
-            }
-            if (slashQuery != null) {
-                SkillAutocomplete(
-                    skills = installedSkills,
-                    query = slashQuery,
-                    onSelect = { skill ->
-                        val text = textState.text
-                        val firstSpace = text.indexOfFirst { it.isWhitespace() }
-                        val rest = if (firstSpace < 0) "" else text.substring(firstSpace)
-                        val newText = "/${skill.id}$rest"
-                        val cursor = ("/" + skill.id + " ").length
-                        onTextStateChange(
-                            TextFieldValue(
-                                text = if (rest.isEmpty()) "/${skill.id} " else newText,
-                                selection = TextRange(cursor.coerceAtMost(if (rest.isEmpty()) cursor else newText.length)),
-                            ),
-                        )
-                    },
-                )
-                Spacer(Modifier.padding(top = 4.dp))
-            }
-        }
-
-        if (files.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (file in files) {
-                    val icon = if (file.extension.lowercase() in imageExtensions) {
-                        Res.drawable.ic_image
-                    } else {
-                        Res.drawable.ic_file
-                    }
-                    SuggestionChip(
-                        modifier = Modifier.handCursor(),
-                        onClick = { removeFile(file) },
-                        icon = {
-                            Icon(
-                                modifier = Modifier.size(16.dp),
-                                painter = painterResource(icon),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onBackground,
-                            )
-                        },
-                        label = {
-                            DisableSelection {
-                                Text(
-                                    modifier = Modifier.handCursor(),
-                                    text = truncateFileName(file.name),
-                                )
-                            }
-                        },
-                    )
+    BoxWithConstraints(modifier) {
+        // Grow with the text up to half of the available chat height, then
+        // scroll inside the field instead of pushing the conversation away.
+        val maxComposerHeight = (maxHeight * 0.5f).coerceAtLeast(120.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Slash autocomplete: shown when the user is typing the first token and it starts
+            // with `/`. Selecting an entry rewrites the first token to the canonical skill id
+            // so the ViewModel can match it at send time.
+            if (installedSkills.isNotEmpty()) {
+                val slashQuery = remember(textState.text, textState.selection) {
+                    detectSlashQuery(textState.text, textState.selection.start)
                 }
-            }
-        }
-
-        fun submitQuestion() {
-            val text = textState.text
-            if (text.isNotBlank()) {
-                ask(text.trim())
-                onTextStateChange(TextFieldValue(""))
-            }
-        }
-
-        val allowFileAttachment = supportedFileExtensions.isNotEmpty()
-        val attachmentPicker = rememberAttachmentPickerLauncher(
-            extensions = supportedFileExtensions,
-            chooserTitle = stringResource(Res.string.chat_attach_chooser_title),
-            includeCamera = imageExtensions.any { it in supportedFileExtensions },
-        ) { file ->
-            if (file != null) addFile(file)
-        }
-
-        val focusRequester = remember { FocusRequester() }
-        // The cap is expressed in dp but bounds a number of text lines, so it has to
-        // grow with the font scale — otherwise the composer shows a single line of
-        // what the user is typing at the largest accessibility font size.
-        val maxComposerHeight = 120.dp * LocalDensity.current.fontScale
-        TextField(
-            value = textState,
-            onValueChange = onTextStateChange,
-            modifier = Modifier
-                .focusRequester(focusRequester)
-                .padding(16.dp)
-                .heightIn(max = maxComposerHeight)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.background)
-                .border(
-                    BorderStroke(width = 2.dp, brush = gradientBrush),
-                    shape = RoundedCornerShape(28.dp),
-                )
-                .onPreviewKeyEvent { event ->
-                    // Only handle hardware keyboard on desktop/web platforms
-                    if (currentPlatform !is Platform.Mobile && event.key.keyCode == Key.Enter.keyCode && event.type == KeyEventType.KeyDown) {
-                        if (event.isShiftPressed) {
-                            // Shift+Enter -> manually insert newline
-                            val currentText = textState.text
-                            val selection = textState.selection
-                            val start = minOf(selection.start, selection.end).coerceIn(0, currentText.length)
-                            val end = maxOf(selection.start, selection.end).coerceIn(0, currentText.length)
-
-                            val newText = currentText.replaceRange(start, end, "\n")
+                if (slashQuery != null) {
+                    SkillAutocomplete(
+                        skills = installedSkills,
+                        query = slashQuery,
+                        onSelect = { skill ->
+                            val text = textState.text
+                            val firstSpace = text.indexOfFirst { it.isWhitespace() }
+                            val rest = if (firstSpace < 0) "" else text.substring(firstSpace)
+                            val newText = "/${skill.id}$rest"
+                            val cursor = ("/" + skill.id + " ").length
                             onTextStateChange(
                                 TextFieldValue(
-                                    text = newText,
-                                    selection = TextRange(start + 1),
+                                    text = if (rest.isEmpty()) "/${skill.id} " else newText,
+                                    selection = TextRange(cursor.coerceAtMost(if (rest.isEmpty()) cursor else newText.length)),
                                 ),
                             )
-                            return@onPreviewKeyEvent true
-                        } else {
-                            // Enter without Shift -> send message and consume event
-                            submitQuestion()
-                            return@onPreviewKeyEvent true
-                        }
-                    }
-                    return@onPreviewKeyEvent false
-                },
-            colors = outlineTextFieldColors(),
-            placeholder = {
-                Text(
-                    stringResource(Res.string.prompt_ask_question),
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-            },
-            trailingIcon = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(end = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        },
+                    )
+                    Spacer(Modifier.padding(top = 4.dp))
+                }
+            }
+
+            if (files.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (availableServices.size > 1) {
-                        ServiceSelector(
-                            services = availableServices,
-                            onSelectService = onSelectService,
+                    for (file in files) {
+                        val icon = if (file.extension.lowercase() in imageExtensions) {
+                            Res.drawable.ic_image
+                        } else {
+                            Res.drawable.ic_file
+                        }
+                        SuggestionChip(
+                            modifier = Modifier.handCursor(),
+                            onClick = { removeFile(file) },
+                            icon = {
+                                Icon(
+                                    modifier = Modifier.size(16.dp),
+                                    painter = painterResource(icon),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
+                            },
+                            label = {
+                                DisableSelection {
+                                    Text(
+                                        modifier = Modifier.handCursor(),
+                                        text = truncateFileName(file.name),
+                                    )
+                                }
+                            },
                         )
                     }
-                    if (isLoading) {
-                        TrailingIcon(icon = Res.drawable.ic_stop, onClick = cancel, isPulsing = true)
-                    } else if (textState.text.isNotBlank()) {
-                        TrailingIcon(icon = Res.drawable.ic_up, onClick = { submitQuestion() })
-                    }
                 }
-            },
-            keyboardActions = if (currentPlatform !is Platform.Mobile) {
-                KeyboardActions(onSend = { submitQuestion() })
-            } else {
-                KeyboardActions() // No keyboard send action on mobile
-            },
-            leadingIcon = if (allowFileAttachment) {
-                {
-                    CircleIconButton(
-                        icon = vectorResource(Res.drawable.ic_attach),
-                        onClick = { attachmentPicker.launch() },
-                        modifier = Modifier.padding(start = 7.dp),
-                        tint = MaterialTheme.colorScheme.onBackground,
+            }
+
+            fun submitQuestion() {
+                val text = textState.text
+                val estimatedTokens = text.length / 4
+                val inputLimit = (maxInputTokens - 1_024).coerceAtLeast(1)
+                if (maxInputTokens > 0 && estimatedTokens > inputLimit) return
+                if (text.isNotBlank()) {
+                    ask(text.trim())
+                    onTextStateChange(TextFieldValue(""))
+                }
+            }
+
+            val allowFileAttachment = supportedFileExtensions.isNotEmpty()
+            val attachmentPicker = rememberAttachmentPickerLauncher(
+                extensions = supportedFileExtensions,
+                chooserTitle = stringResource(Res.string.chat_attach_chooser_title),
+                includeCamera = imageExtensions.any { it in supportedFileExtensions },
+            ) { file ->
+                if (file != null) addFile(file)
+            }
+
+            val focusRequester = remember { FocusRequester() }
+            // The cap is half the available chat height and also grows with the font scale.
+            TextField(
+                value = textState,
+                onValueChange = onTextStateChange,
+                modifier = Modifier
+                    .focusRequester(focusRequester)
+                    .padding(16.dp)
+                    .heightIn(max = maxComposerHeight)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .border(
+                        BorderStroke(width = 2.dp, brush = gradientBrush),
+                        shape = RoundedCornerShape(28.dp),
+                    )
+                    .onPreviewKeyEvent { event ->
+                        // Only handle hardware keyboard on desktop/web platforms
+                        if (currentPlatform !is Platform.Mobile && event.key.keyCode == Key.Enter.keyCode && event.type == KeyEventType.KeyDown) {
+                            if (event.isShiftPressed) {
+                                // Shift+Enter -> manually insert newline
+                                val currentText = textState.text
+                                val selection = textState.selection
+                                val start = minOf(selection.start, selection.end).coerceIn(0, currentText.length)
+                                val end = maxOf(selection.start, selection.end).coerceIn(0, currentText.length)
+
+                                val newText = currentText.replaceRange(start, end, "\n")
+                                onTextStateChange(
+                                    TextFieldValue(
+                                        text = newText,
+                                        selection = TextRange(start + 1),
+                                    ),
+                                )
+                                return@onPreviewKeyEvent true
+                            } else {
+                                // Enter without Shift -> send message and consume event
+                                submitQuestion()
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        return@onPreviewKeyEvent false
+                    },
+                colors = outlineTextFieldColors(),
+                placeholder = {
+                    Text(
+                        stringResource(Res.string.prompt_ask_question),
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                },
+                trailingIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (availableServices.size > 1) {
+                            ServiceSelector(
+                                services = availableServices,
+                                onSelectService = onSelectService,
+                            )
+                        }
+                        if (isLoading) {
+                            TrailingIcon(icon = Res.drawable.ic_stop, onClick = cancel, isPulsing = true)
+                        } else if (textState.text.isNotBlank()) {
+                            TrailingIcon(icon = Res.drawable.ic_up, onClick = { submitQuestion() })
+                        }
+                    }
+                },
+                keyboardActions = if (currentPlatform !is Platform.Mobile) {
+                    KeyboardActions(onSend = { submitQuestion() })
+                } else {
+                    KeyboardActions() // No keyboard send action on mobile
+                },
+                leadingIcon = if (allowFileAttachment) {
+                    {
+                        CircleIconButton(
+                            icon = vectorResource(Res.drawable.ic_attach),
+                            onClick = { attachmentPicker.launch() },
+                            modifier = Modifier.padding(start = 7.dp),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(
+                    imeAction = if (currentPlatform is Platform.Mobile) ImeAction.Default else ImeAction.Send,
+                ),
+            )
+            if (maxInputTokens > 0) {
+                val inputLimit = (maxInputTokens - 1_024).coerceAtLeast(1)
+                val usedTokens = textState.text.length / 4
+                val ratio = usedTokens.toFloat() / inputLimit
+                val counterColor = when {
+                    ratio >= 1f -> MaterialTheme.colorScheme.error
+                    ratio >= 0.8f -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "$usedTokens / $inputLimit",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = counterColor,
                     )
                 }
-            } else {
-                null
-            },
-            keyboardOptions = KeyboardOptions(
-                imeAction = if (currentPlatform is Platform.Mobile) ImeAction.Default else ImeAction.Send,
-            ),
-        )
-        val inInspection = LocalInspectionMode.current
-        LaunchedEffect(Unit) {
-            // On mobile the keyboard must never pop up on its own — only when the user
-            // explicitly taps the composer. Desktop still grabs focus for convenience.
-            if (!inInspection && currentPlatform !is Platform.Mobile) focusRequester.requestFocus()
+            }
+            val inInspection = LocalInspectionMode.current
+            LaunchedEffect(Unit) {
+                // On mobile the keyboard must never pop up on its own — only when the user
+                // explicitly taps the composer. Desktop still grabs focus for convenience.
+                if (!inInspection && currentPlatform !is Platform.Mobile) focusRequester.requestFocus()
+            }
         }
     }
 }

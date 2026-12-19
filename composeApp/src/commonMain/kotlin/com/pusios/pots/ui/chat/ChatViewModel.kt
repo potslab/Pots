@@ -247,6 +247,27 @@ class ChatViewModel(
         taskScheduler.isLoadingCheck = { _state.value.isLoading }
         taskScheduler.start()
 
+        // Freeze the waiting timer as soon as the first visible assistant bubble
+        // of this turn appears, while tool calls and later chunks continue.
+        viewModelScope.launch {
+            dataRepository.chatHistory.collect { history ->
+                val current = _state.value
+                if (!current.isLoading || current.turnFirstAnswerAtMs != null) return@collect
+                val firstAnswer = history.drop(current.turnStartHistorySize).firstOrNull { entry ->
+                    entry.role == History.Role.ASSISTANT && entry.content.isNotEmpty() && !entry.isThinking
+                }
+                if (firstAnswer != null) {
+                    _state.update {
+                        if (it.turnFirstAnswerAtMs == null) {
+                            it.copy(turnFirstAnswerAtMs = Clock.System.now().toEpochMilliseconds())
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             dataRepository.smsDrafts.collect { drafts ->
                 _state.update { it.copy(smsDrafts = drafts.toImmutableList()) }
@@ -369,15 +390,24 @@ class ChatViewModel(
 
         val (strippedQuestion, activeSkillId) = parseSkillInvocation(question)
 
+        // Start the clock and flip the composer into its waiting state before
+        // launching the turn: the UI must react to the tap, not to the first
+        // coroutine hop on the background dispatcher.
+        val startedAtMs = Clock.System.now().toEpochMilliseconds()
+        val startHistorySize = dataRepository.chatHistory.value.size
+        _state.update {
+            it.copy(
+                isLoading = true,
+                error = null,
+                showFreeProviderSuggestions = false,
+                files = persistentListOf(),
+                turnStartedAtMs = startedAtMs,
+                turnFirstAnswerAtMs = null,
+                turnStartHistorySize = startHistorySize,
+            )
+        }
+
         currentJob = viewModelScope.launch(backgroundDispatcher) {
-            _state.update {
-                it.copy(
-                    isLoading = true,
-                    error = null,
-                    showFreeProviderSuggestions = false,
-                    files = persistentListOf(),
-                )
-            }
             // Android 17+ blocks LAN traffic without the local network permission — without
             // asking first, requests to self-hosted servers silently never leave the device.
             if (!ensureLocalNetworkPermission()) {

@@ -104,6 +104,8 @@ internal fun BotMessage(
     onThinkingExpandedChange: (Boolean) -> Unit = {},
     turnMetrics: TurnMetrics? = null,
     onTokenCounterClick: () -> Unit = {},
+    /** Frozen wait time from send tap to the first answer bubble, shown under the reply. */
+    waitingDurationMs: Long? = null,
     /**
      * Whether this row may offer the phone's speech button. A reply the companion
      * dialogue produced is voiced by the cube, so the local control there would only
@@ -239,8 +241,12 @@ internal fun BotMessage(
             size = 48.dp,
         )
         Spacer(Modifier.weight(1f))
-        if (turnMetrics != null) {
-            TurnMetricsRow(metrics = turnMetrics, onClick = onTokenCounterClick)
+        if (turnMetrics != null || waitingDurationMs != null) {
+            TurnMetricsRow(
+                metrics = turnMetrics,
+                onClick = onTokenCounterClick,
+                waitingDurationMs = waitingDurationMs,
+            )
         }
     }
 }
@@ -253,7 +259,11 @@ internal fun BotMessage(
  * The icons carry the meaning, so the row stays readable at the small label size.
  */
 @Composable
-private fun TurnMetricsRow(metrics: TurnMetrics, onClick: () -> Unit = {}) {
+private fun TurnMetricsRow(
+    metrics: TurnMetrics?,
+    onClick: () -> Unit = {},
+    waitingDurationMs: Long? = null,
+) {
     Row(
         modifier = Modifier
             .padding(start = 8.dp, end = 4.dp)
@@ -262,6 +272,27 @@ private fun TurnMetricsRow(metrics: TurnMetrics, onClick: () -> Unit = {}) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (waitingDurationMs != null && waitingDurationMs > 0) {
+            Icon(
+                painter = painterResource(Res.drawable.ic_timer),
+                contentDescription = stringResource(Res.string.bot_message_duration_content_description),
+                modifier = Modifier.size(12.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = formatDuration(waitingDurationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (metrics != null) {
+                Text(
+                    text = " · ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (metrics == null) return@Row
         Icon(
             painter = painterResource(Res.drawable.ic_tokens),
             contentDescription = stringResource(Res.string.bot_message_tokens_content_description),
