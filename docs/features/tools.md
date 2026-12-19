@@ -1,6 +1,6 @@
 # Tools
 
-**Last verified:** 2026-11-25
+**Last verified:** 2026-12-19
 
 Pots's tools feature allows the AI to execute external functions during conversations — web search, notifications, calendar events, shell commands, memory operations, and more. Tools are defined with a schema, executed with safety guards, and managed through per-tool toggles in settings.
 
@@ -94,6 +94,18 @@ After a reply or a newly composed email is sent, a copy of the outgoing message 
 ### SMS and notifications (Android, FOSS build only)
 
 SMS tools (`check_sms`, `read_sms`, `search_sms`, `send_sms`, `reply_sms`) and notification tools (`check_notifications`, `read_notification`, `search_notifications`) exist only on the FOSS Android build. They follow their opt-in toggles in Settings → Agent plus the matching system permission or listener access, and have no per-tool switches. See [sms.md](sms.md) and [notifications.md](notifications.md).
+
+### Saving generated content (Android and Desktop)
+
+Three tools hand the user a real file instead of a wall of text in the chat; their descriptions tell the model to pass the finished content to `save_to_downloads`/`save_to_notes` and not to paste the whole file into the conversation. Naming rules live in `tools/ContentSave.kt` and are identical on both platforms: directories are stripped from a supplied name, anything that is not a letter, digit, dot, dash or underscore becomes an underscore, runs of dots collapse, and an empty or dangerous name becomes `pots-<timestamp>.<ext>`. A name that is already taken is never overwritten — the save picks `-1`, then `-2`.
+
+| Tool | Description | Default |
+|---|---|---|
+| `save_to_downloads` | Save generated text with `content` + `filename` (HTML landing page, Markdown, JSON, CSV, code — UTF-8, MIME from the extension, 8 MB cap), or copy an existing file with `path`. Android writes through MediaStore into Download/Pots; the desktop writes `~/Downloads/Pots`. Returns `success`, `filename`, `bytes` and `path`/`uri`. | Enabled |
+| `save_to_notes` | Write a note into the vault configured in Settings → Tools: `filename`, `content`, `mode` (`create` default, `overwrite`, `append`) and optional `folder`. `.md` is added when the name has no extension; `create` refuses to clobber an existing note and answers `note_exists`, asking for `overwrite` or `append`. Any path that would climb out of the vault is refused. Without a vault it answers `notes_not_configured` and points at `save_to_downloads`. | Enabled |
+| `download_file_to_downloads` | Fetch an http(s) URL into the same Downloads folder: 30 s timeout, hand-rolled redirects with the same private-address refusal as `fetch_url`, 25 MB cap, name from `Content-Disposition` (RFC 5987 included) or the URL's last segment, extension from the content type when the name has none. The URL is never logged or echoed back — download links routinely carry tokens. | Enabled |
+
+None of the three needs the Linux sandbox or a permission prompt: Android writes through MediaStore (Android 10+) and the SAF vault, the desktop through plain files. `list_downloads` (Android) still lists what landed in Download/Pots.
 
 ### Platform-specific (Android)
 
@@ -347,6 +359,11 @@ The interactive-mode top bar shows only the static title — loading is surfaced
 | `composeApp/src/commonMain/.../data/ChatSystemPromptBuilder.kt` | System prompt sections, including the `## Tool catalogue` index |
 | `composeApp/src/commonMain/.../tools/WebSearchTool.kt` | `web_search` |
 | `composeApp/src/commonMain/.../tools/FetchUrlTool.kt` | `fetch_url` with private-address and redirect checks |
+| `composeApp/src/commonMain/.../tools/ContentSave.kt` | Shared save rules (file names, MIME, note targets, download URL checks) and `download_file_to_downloads` |
+| `composeApp/src/androidMain/.../tools/PhotoLibraryTools.kt` | Android `save_to_downloads` (generated content and sandbox copy), `list_downloads`, photo tools |
+| `composeApp/src/androidMain/.../tools/DownloadsTools.android.kt` | MediaStore sink shared by the Android save and download tools |
+| `composeApp/src/androidMain/.../tools/SaveToNotesTool.kt` | Android `save_to_notes` over the SAF vault |
+| `composeApp/src/desktopMain/.../tools/DownloadsTools.desktop.kt` | Desktop `save_to_downloads`, `save_to_notes` and the `~/Downloads/Pots` sink |
 | `composeApp/src/commonMain/.../tools/MediaTools.kt` | `generate_image`, `generate_video`, `list_media_models`, `enhance_prompt` |
 | `composeApp/src/commonMain/.../tools/SchedulingTools.kt` | `schedule_task`, `list_tasks`, `cancel_task` |
 | `composeApp/src/commonMain/.../tools/HeartbeatTools.kt` | `promote_learning` |
