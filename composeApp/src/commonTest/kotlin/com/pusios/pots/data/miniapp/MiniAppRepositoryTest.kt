@@ -3,6 +3,7 @@ package com.pusios.pots.data.miniapp
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.TaskStore
 import com.pusios.pots.data.miniAppTaskPrefix
+import com.pusios.pots.ui.miniapp.agentNeeds
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -201,6 +203,90 @@ class MiniAppRepositoryTest {
         repository.pinToToolbar("a")
 
         assertEquals(listOf("a"), repository.toolbarIds.value)
+    }
+
+    @Test
+    fun menuLaunchesTheLatestSavedVersion() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker v1"))
+        repository.saveDraft(draft(name = "Tracker v2"))
+
+        assertEquals("Tracker v2", repository.launchTarget("app-1")?.name)
+
+        // Restoring an older version writes a new one on top; the menu then
+        // launches that new version, and the whole history stays readable.
+        repository.restoreVersion("app-1", 1)
+
+        assertEquals("Tracker v1", repository.launchTarget("app-1")?.name)
+        assertEquals(listOf(3, 2, 1), repository.versions("app-1").map { it.version })
+        assertEquals("Restored v1", repository.versions("app-1").first().message)
+        assertEquals(2, repository.versions("app-1").first().parentVersion)
+    }
+
+    @Test
+    fun restoreKeepsTheCurrentVisibilityAndCreationTime() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+        val created = repository.get("app-1")!!.createdAt
+        repository.setVisible("app-1", false)
+
+        repository.restoreVersion("app-1", 1)
+
+        val restored = assertNotNull(repository.get("app-1"))
+        assertFalse(restored.visible)
+        assertEquals(created, restored.createdAt)
+    }
+
+    @Test
+    fun launchTargetSeesDataDeclaredAfterTheLastSave() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+
+        // Chat and editor declarations for an already saved app land in the app
+        // row and do not append a version, yet a launch must show them: the
+        // runner builds its "needs the agent" state from the launch target.
+        repository.setDraftCapabilities("app-1", listOf("llm"))
+        repository.addAutomation("app-1", MiniAppAutomation(id = "a1", title = "Daily check", prompt = "Check"))
+        repository.declareCollection("app-1", MiniAppCollection(name = "tasks"))
+
+        val launch = assertNotNull(repository.launchTarget("app-1"))
+        assertEquals(listOf("llm"), launch.capabilities)
+        assertEquals(listOf("Daily check"), launch.automations.map { it.title })
+        assertEquals(listOf("tasks"), launch.collections.map { it.name })
+        assertEquals(
+            listOf("capability: llm", "automation: Daily check"),
+            agentNeeds(launch).map { it.reason },
+        )
+        // Declarations rewrite app-level metadata only, so the version tree is
+        // untouched and the screens still come from the saved snapshot.
+        assertEquals(1, repository.versionCount("app-1"))
+        assertEquals(listOf("Home"), launch.screens.map { it.title })
+    }
+
+    @Test
+    fun droppingADeclaredCapabilityDropsTheAgentBanner() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+        repository.setDraftCapabilities("app-1", listOf("llm"))
+
+        repository.setDraftCapabilities("app-1", emptyList())
+
+        val launch = assertNotNull(repository.launchTarget("app-1"))
+        assertTrue(launch.capabilities.isEmpty())
+        assertTrue(agentNeeds(launch).isEmpty())
+    }
+
+    @Test
+    fun recordsSurviveARestartOfTheRepository() {
+        val settings = AppSettings(MapSettings())
+        val repository = MiniAppRepository(settings, SettingsMiniAppPersistence(settings))
+        repository.saveDraft(draft())
+        repository.putRecord("app-1", "tasks", "r1", buildJsonObject { put("title", JsonPrimitive("Buy milk")) })
+
+        // A launch after a restart reads the store, not the old in-memory state.
+        val restarted = MiniAppRepository(settings, SettingsMiniAppPersistence(settings))
+        assertEquals("Buy milk", restarted.records("app-1", "tasks").single().value["title"]?.toString()?.trim('"'))
+        assertEquals("Tracker", restarted.launchTarget("app-1")?.name)
     }
 
     @Test

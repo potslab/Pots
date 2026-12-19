@@ -42,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
@@ -147,6 +146,7 @@ import com.pusios.pots.ui.markdown.parseMarkdown
 import com.pusios.pots.ui.miniapp.MiniAppRunnerScreen
 import com.pusios.pots.ui.miniapp.MiniAppSaveStats
 import com.pusios.pots.ui.miniapp.MiniAppSession
+import com.pusios.pots.ui.miniapp.MiniAppTopBar
 import com.pusios.pots.ui.miniapp.MiniAppsGlassToolbar
 import com.pusios.pots.ui.miniapp.MiniAppsSheet
 import com.pusios.pots.ui.miniapp.saveStats
@@ -187,8 +187,6 @@ import pots.composeapp.generated.resources.ic_miniapp_library
 import pots.composeapp.generated.resources.ic_miniapp_new
 import pots.composeapp.generated.resources.ic_miniapp_save
 import pots.composeapp.generated.resources.ic_stop
-import pots.composeapp.generated.resources.interactive_back_content_description
-import pots.composeapp.generated.resources.interactive_exit_content_description
 import pots.composeapp.generated.resources.interactive_title
 import pots.composeapp.generated.resources.interactive_ui_parsing_failed
 import pots.composeapp.generated.resources.interactive_welcome_subtitle
@@ -518,6 +516,8 @@ private fun InteractiveModeScreen(
                 },
             ) {
                 InteractiveModeTopBar(
+                    title = uiState.editingMiniAppName ?: stringResource(Res.string.interactive_title),
+                    icon = uiState.editingMiniAppIcon ?: "🧩",
                     onBack = uiState.actions.goBackInteractiveMode,
                     onExit = uiState.actions.exitInteractiveMode,
                     onNew = uiState.actions.newMiniAppSession,
@@ -821,6 +821,8 @@ private fun SaveBackendPreview(stats: MiniAppSaveStats) {
 
 @Composable
 private fun InteractiveModeTopBar(
+    title: String,
+    icon: String,
     onBack: () -> Unit,
     onExit: () -> Unit,
     onNew: () -> Unit,
@@ -831,67 +833,44 @@ private fun InteractiveModeTopBar(
 ) {
     val iconColor = MaterialTheme.colorScheme.onSurface
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth(),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        if (showBack) {
+    // The editor and the runner share one toolbar: back walks the session
+    // history and pauses mid-request, exit closes the editor and never pauses —
+    // on desktop there is no system back gesture to fall back on.
+    MiniAppTopBar(
+        title = title,
+        icon = icon,
+        canGoBack = showBack,
+        onBack = onBack,
+        backEnabled = !isLoading,
+        onExit = onExit,
+        trailing = {
             IconButton(
-                onClick = onBack,
+                onClick = onNew,
                 enabled = !isLoading,
-                modifier = Modifier.handCursor(),
+                modifier = Modifier.size(48.dp).handCursor(),
             ) {
                 Icon(
-                    BackIcon,
-                    contentDescription = stringResource(Res.string.interactive_back_content_description),
+                    painter = painterResource(Res.drawable.ic_miniapp_new),
+                    contentDescription = stringResource(Res.string.mini_app_new_content_description),
                     tint = iconColor,
                 )
             }
-        } else {
-            // Placeholder to keep close button aligned right
-            Spacer(Modifier.size(48.dp))
-        }
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = stringResource(Res.string.interactive_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.weight(1f))
-        // The studio controls, immediately left of the close button.
-        IconButton(onClick = onNew, modifier = Modifier.handCursor()) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_miniapp_new),
-                contentDescription = stringResource(Res.string.mini_app_new_content_description),
-                tint = iconColor,
-            )
-        }
-        IconButton(onClick = onSave, modifier = Modifier.handCursor()) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_miniapp_save),
-                contentDescription = stringResource(Res.string.mini_app_save_content_description),
-                tint = iconColor,
-            )
-        }
-        IconButton(onClick = onOpenLibrary, modifier = Modifier.handCursor()) {
-            Icon(
-                painter = painterResource(Res.drawable.ic_miniapp_library),
-                contentDescription = stringResource(Res.string.mini_app_library_content_description),
-                tint = iconColor,
-            )
-        }
-        IconButton(
-            onClick = onExit,
-            modifier = Modifier.handCursor(),
-        ) {
-            Icon(
-                Icons.Default.Close,
-                contentDescription = stringResource(Res.string.interactive_exit_content_description),
-                tint = iconColor,
-            )
-        }
-    }
+            IconButton(onClick = onSave, modifier = Modifier.size(48.dp).handCursor()) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_miniapp_save),
+                    contentDescription = stringResource(Res.string.mini_app_save_content_description),
+                    tint = iconColor,
+                )
+            }
+            IconButton(onClick = onOpenLibrary, modifier = Modifier.size(48.dp).handCursor()) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_miniapp_library),
+                    contentDescription = stringResource(Res.string.mini_app_library_content_description),
+                    tint = iconColor,
+                )
+            }
+        },
+    )
 }
 
 @Composable

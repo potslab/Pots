@@ -778,6 +778,10 @@
     <string name="mini_app_export">Export</string>
     <string name="mini_app_import">Import</string>
     <string name="mini_app_versions">Version history</string>
+    <string name="mini_app_reload">Reload</string>
+    <string name="mini_app_more_actions">More actions</string>
+    <string name="mini_app_agent_needed">Needs the agent</string>
+    <string name="mini_app_send_to_agent">Send to the agent</string>
     <string name="mini_app_restore">Restore</string>
     <string name="mini_app_version_entry">v%1$d · %2$s</string>
     <string name="mini_app_toolbar_add">Add mini-app</string>
