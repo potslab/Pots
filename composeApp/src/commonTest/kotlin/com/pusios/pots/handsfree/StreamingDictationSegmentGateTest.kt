@@ -15,20 +15,18 @@ import kotlin.test.assertTrue
  */
 class StreamingDictationSegmentGateTest {
 
+    private val words = listOf("привет", "мир", "как", "дела", "сегодня", "утром", "хорошо")
+
     @Test
     fun streamingDeltaSegmentsKeepEveryWordThroughSegmentGate() {
-        val windows = ArrayDeque(
-            listOf(
-                "привет мир как",
-                "привет мир как дела",
-                "привет мир как дела сегодня",
-            ),
-        )
+        val speaker = SyntheticSpeaker(words, speechMs = 400, gapMs = 400)
         val gate = SegmentGate()
         val kept = mutableListOf<String>()
         val dropped = mutableListOf<String>()
         val s = StreamingDictationSession(
-            decodeWindow = { if (windows.isEmpty()) "" else windows.removeFirst() },
+            decodeWindow = SyntheticWindowDecoder(speaker),
+            // Сегменты по 1–2 слова: каждая дельта проходит gate по отдельности.
+            minSegmentMs = 800,
             emitSegments = true,
             onSegment = { text, startMs, endMs ->
                 when (val verdict = gate.offer(RawSegment(startMs, endMs, text))) {
@@ -44,22 +42,25 @@ class StreamingDictationSegmentGateTest {
                 }
             },
         )
-        val pcm = ByteArray(1_000 * 32)
-        s.onPcm(pcm)
-        s.onPcm(pcm)
-        s.onPcm(pcm)
-        s.onFinalTail("привет мир как дела сегодня")
+        var offset = 0
+        val pcm = speaker.pcm()
+        while (offset < pcm.size) {
+            val end = minOf(offset + 2_048, pcm.size)
+            s.onPcm(pcm.copyOfRange(offset, end))
+            offset = end
+        }
+        val final = s.onFinalPcm()
 
-        assertEquals(emptyList(), kept.drop(1), "все дельты одной фразы склеены в один сегмент")
-        assertEquals("привет мир как дела сегодня", kept.single())
+        assertEquals(words, final.split(" ").filter { it.isNotBlank() })
         assertTrue(dropped.isEmpty(), "ни одна дельта не потеряна: $dropped")
+        assertEquals(kept.single(), final, "все дельты одной фразы склеены в один сегмент")
     }
 
     @Test
     fun firstShortStreamingFragmentIsNotLost() {
-        // Первый стабильный префикс может быть одним словом («привет» < 8 символов):
-        // сессия накапливает дельту до gate-совместимой, а не отдаёт её под TooShort.
-        val windows = ArrayDeque(listOf("привет мир", "привет мир как дела"))
+        // Первый стабильный префикс может быть одним словом: сессия накапливает
+        // дельту до gate-совместимой, а не отдаёт её под TooShort.
+        val windows = ArrayDeque(listOf("привет мир", "привет мир как дела", "привет мир как дела"))
         val gate = SegmentGate()
         val kept = mutableListOf<String>()
         val s = StreamingDictationSession(
@@ -76,13 +77,14 @@ class StreamingDictationSegmentGateTest {
                 }
             },
         )
-        val pcm = ByteArray(1_000 * 32)
+        val pcm = ByteArray(1_000 * 32) { index -> if (index % 2 == 0) 0x40 else 0x1F }
         s.onPcm(pcm)
         assertEquals("привет", s.stableText())
         assertTrue(kept.isEmpty(), "однословная дельта «привет» накоплена, а не отдана под TooShort")
         s.onPcm(pcm)
         assertEquals("привет мир как", s.stableText())
-        s.onFinalTail("привет мир как дела")
-        assertEquals("привет мир как дела", kept.joinToString(" "))
+        val final = s.onFinalPcm()
+        assertEquals("привет мир как дела", final)
+        assertEquals(final, kept.joinToString(" "))
     }
 }

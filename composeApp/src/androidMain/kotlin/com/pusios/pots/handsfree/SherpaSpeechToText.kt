@@ -19,9 +19,9 @@ import kotlin.concurrent.thread
  * Fully offline once the model is downloaded, and the most accurate of the
  * three engines on Russian. It is an **offline** (window) recognizer — no
  * true streaming transducer in this build — so the session feeds it bounded
- * PCM windows with overlap every ~1 s of speech via
- * [StreamingDictationSession]: first hypothesis within 1–2 s, stable prefix
- * only, tail finalised without duplicates. End-of-speech, levels and the
+ * PCM segments every ~1 s of speech via [StreamingDictationSession]: first
+ * hypothesis within 1–2 s, segments cut at silence (no overlapping audio, no
+ * text merge), tail finalised without duplicates. End-of-speech, levels and the
  * room gate run exactly like [VoskSpeechToText].
  *
  * The model is not in the APK: [SherpaSttModels] downloads and verifies it on
@@ -126,9 +126,9 @@ class SherpaSpeechToText(
             recorder.startRecording()
 
             var accumulated = ""
-            // Потоковая сессия: декод окна каждые ~1 с речи через общий
-            // StreamingDictationSession (стабильный префикс, хвост без дублей).
-            // PCM фразы больше не копится целиком до паузы.
+            // Потоковая сессия: сегменты режутся по тишине/пределу и уходят в
+            // декодер ровно один раз (стабильный префикс в partial, хвост без
+            // дублей). PCM фразы целиком до паузы не копится.
             val streaming = StreamingDictationSession(
                 decodeWindow = { pcm ->
                     if (pcm.isEmpty()) {
