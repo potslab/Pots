@@ -29,6 +29,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 
+/** `0с`…`59с`, then `1:00`. Never negative, never pads the seconds under a minute. */
+internal fun waitingLabel(elapsedMs: Long): String {
+    val seconds = (elapsedMs / 1_000).coerceAtLeast(0)
+    return if (seconds >= 60) "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" else "${seconds}с"
+}
+
 /**
  * A compact live waiting badge for the agent turn.
  *
@@ -50,8 +56,7 @@ fun WaitingTimer(
         }
     }
     val elapsedMs = (nowMs - startedAtMs).coerceAtLeast(0)
-    val seconds = elapsedMs / 1_000
-    val label = if (seconds >= 60) "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" else "${seconds}с"
+    val label = waitingLabel(elapsedMs)
     val transition = rememberInfiniteTransition(label = "waiting")
     val sweep by transition.animateFloat(
         initialValue = 0f,
