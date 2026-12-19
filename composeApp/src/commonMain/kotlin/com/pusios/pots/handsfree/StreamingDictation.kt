@@ -52,7 +52,8 @@ internal enum class DictationWindowKind {
  */
 class StreamingDictationSession(
     private val decodeWindow: (ByteArray) -> String,
-    private val maxSegmentMs: Long = DEFAULT_MAX_SEGMENT_MS,
+    /** Предел сегмента; 0 — дефолт движка ([DEFAULT_MAX_SEGMENT_MS]). */
+    maxSegmentMs: Long = 0,
     private val minSegmentMs: Long = DEFAULT_MIN_SEGMENT_MS,
     private val trailingSilenceMs: Long = DEFAULT_TRAILING_SILENCE_MS,
     private val cutSearchMs: Long = DEFAULT_CUT_SEARCH_MS,
@@ -66,6 +67,9 @@ class StreamingDictationSession(
     private val segmentMinWords: Int = 2,
     private val segmentMinChars: Int = 8,
 ) {
+    /** Предел в миллисекундах: профиль (0) означает дефолт движка. */
+    private val segmentLimitMs: Long = if (maxSegmentMs > 0) maxSegmentMs else DEFAULT_MAX_SEGMENT_MS
+
     /** Текст закрытых сегментов — уже не изменится. */
     private var committed: String = ""
 
@@ -82,9 +86,12 @@ class StreamingDictationSession(
     /** Диагностика границ: тесты проверяют, что реально ушло в декодер. */
     internal var onDecodedWindow: ((DictationWindowKind, ByteArray) -> Unit)? = null
 
-    val maxSegmentBytes: Int get() = (maxSegmentMs * bytesPerMs).toInt()
+    val maxSegmentBytes: Int get() = (segmentLimitMs * bytesPerMs).toInt()
     val stepBytes: Int get() = (stepMs * bytesPerMs).toInt()
     private val frameBytes: Int get() = (FRAME_MS * bytesPerMs).toInt()
+
+    /** Сколько PCM-байт сессии удержано сейчас — для тестов памяти. */
+    internal val retainedBytes: Int get() = segment.size
 
     fun stableText(): String = stable
     fun isFinalized(): Boolean = finalized != null
@@ -272,7 +279,7 @@ class StreamingDictationSession(
         /** 20 мс: граница реза, кратная кадру PCM16. */
         const val FRAME_MS = 20L
 
-        /** Окно декодера: столько GigaAM тянет точно, память ограничена им же. */
+        /** Окно декодера по умолчанию: столько GigaAM тянет точно, память ограничена им же. */
         const val DEFAULT_MAX_SEGMENT_MS = 12_000L
 
         /** До этой длины сегмент не режем по паузе: иначе partial слишком редки. */

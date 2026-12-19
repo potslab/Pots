@@ -125,6 +125,14 @@ class StreamingDictationTest {
     }
 
     @Test
+    fun segmentLimitDefaultsToEngineWindowAndHonoursTheRequestedValue() {
+        // 0 — дефолт движка (12 с), 15 с — ручная диктовка; расчёт maxSegmentBytes
+        // остаётся арифметикой байт на миллисекунду.
+        assertEquals(12_000, StreamingDictationSession(decodeWindow = { "" }).maxSegmentBytes / 32)
+        assertEquals(15_000, StreamingDictationSession(decodeWindow = { "" }, maxSegmentMs = 15_000).maxSegmentBytes / 32)
+    }
+
+    @Test
     fun shortSegmentDeltasAccumulateUntilGateCompatible() {
         // Сегменты по 1–2 слова: дельта «я ты» короче порога gate (8 символов),
         // поэтому копится до «я ты он», а не выбрасывается как TooShort.

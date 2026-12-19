@@ -140,6 +140,8 @@ class SherpaSpeechToText(
                     }
                 },
                 emitSegments = profile.emitSegments,
+                // 0 — дефолт движка (12 с), ManualDictation просит 15 с.
+                maxSegmentMs = profile.segmentMs,
                 onPartial = { text -> post { listener.onPartial(text) } },
                 onSegment = { text, startMs, endMs -> post { listener.onSegment(text, startMs, endMs) } },
             )
