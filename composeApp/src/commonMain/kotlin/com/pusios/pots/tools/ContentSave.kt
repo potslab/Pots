@@ -6,6 +6,7 @@ import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.network.tools.ToolInfo
 import com.pusios.pots.network.tools.ToolSchema
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.request
@@ -307,6 +308,30 @@ interface DownloadsSink {
     suspend fun save(bytes: ByteArray, filename: String, mimeType: String): SavedDownload
 }
 
+/** Anything that looks like a link, so a failure message can be stored without the signed query. */
+private val URL_IN_MESSAGE = Regex("""https?://[^\s\],)]+""")
+
+/** Query parameters that are credentials by another name; the value never survives. */
+private val SECRET_IN_MESSAGE = Regex("""(?i)([?&](?:token|sig|signature|key|auth|expires|access_token)=)[^&\s\],)]*""")
+
+/**
+ * Turns a download failure into text safe to hand back as a tool result.
+ *
+ * Results are written to the chat transcript and to the SQLite history, while Ktor's timeout
+ * exception repeats the full request URL (`Request timeout has expired [url=https://…?token=…]`).
+ * So the URL, not the message, is what gets dropped.
+ */
+internal fun describeDownloadFailure(error: Throwable): String {
+    if (error is HttpRequestTimeoutException) return "the request timed out after 30 s"
+    val message = error.message
+        ?.replace(URL_IN_MESSAGE, "<url>")
+        ?.replace(SECRET_IN_MESSAGE, "$1<redacted>")
+        ?.trim()
+        .orEmpty()
+    if (message.isEmpty()) return "network error (${error::class.simpleName ?: "unknown"})"
+    return message
+}
+
 /**
  * Downloads an http(s) URL into the platform Downloads folder.
  *
@@ -319,6 +344,13 @@ object DownloadFileToDownloadsTool {
 
     private const val MAX_REDIRECTS = 5
 
+    /**
+     * One client for the process. `create()` runs inside `getAvailableTools()` on every chat turn
+     * (twice per request) and nothing ever closes the tools, so a client per call would leak a
+     * dispatcher and a connection pool each time.
+     */
+    private val sharedClient: HttpClient by lazy { newClient() }
+
     val toolInfo = ToolInfo(
         id = ID,
         name = "Download File",
@@ -327,7 +359,7 @@ object DownloadFileToDownloadsTool {
         descriptionRes = Res.string.tool_download_file_description,
     )
 
-    fun create(sink: DownloadsSink, client: HttpClient = defaultClient()): Tool = object : Tool {
+    fun create(sink: DownloadsSink, client: HttpClient = sharedClient): Tool = object : Tool {
 
         // A 25 MB file on a slow link outlives the default 30s tool timeout.
         override val timeout = 120.seconds
@@ -399,7 +431,7 @@ object DownloadFileToDownloadsTool {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail("download failed: ${e.message}")
+                fail("download failed: ${describeDownloadFailure(e)}")
             }
         }
 
@@ -411,7 +443,7 @@ object DownloadFileToDownloadsTool {
 
     private fun fail(error: String): Map<String, Any?> = mapOf("success" to false, "error" to error)
 
-    private fun defaultClient(): HttpClient = httpClient {
+    private fun newClient(): HttpClient = httpClient {
         // Redirects are followed by hand so every hop's host is checked before connecting.
         followRedirects = false
         install(HttpTimeout) {

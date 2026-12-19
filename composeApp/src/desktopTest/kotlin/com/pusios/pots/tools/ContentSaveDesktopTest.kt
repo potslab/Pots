@@ -161,6 +161,19 @@ class ContentSaveDesktopTest {
         assertEquals(File(dir, "invoice.pdf").absolutePath, result["path"])
     }
 
+    @Test
+    fun `repeated tool registration reuses one client instead of leaking threads`() = runTest {
+        val dir = tempDir("pots-downloads")
+        fun dispatcherThreads() = Thread.getAllStackTraces().keys.count { it.name.startsWith("DefaultDispatcher") }
+
+        // The first registrations construct the one shared client; the rest must reuse it.
+        repeat(5) { DownloadFileToDownloadsTool.create(DownloadsDirSink(dir)) }
+        val settled = dispatcherThreads()
+        repeat(50) { DownloadFileToDownloadsTool.create(DownloadsDirSink(dir)) }
+
+        assertTrue(dispatcherThreads() - settled <= 2, "threads grew from $settled to ${dispatcherThreads()}")
+    }
+
     // --- save_to_notes -----------------------------------------------------
 
     private fun settingsWithVault(vault: File?): AppSettings = AppSettings(MapSettings()).apply {

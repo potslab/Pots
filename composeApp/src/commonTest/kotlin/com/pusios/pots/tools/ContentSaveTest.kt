@@ -3,6 +3,7 @@ package com.pusios.pots.tools
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -10,6 +11,7 @@ import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -289,6 +291,54 @@ class ContentSaveTest {
 
         assertEquals(false, result["success"])
         assertEquals(emptyList(), sink.saved)
+    }
+
+    // --- failure text never carries the signed url ------------------------
+
+    private val signedUrl = "https://cdn.example.com/file.zip?token=SEKRET123&sig=abc"
+
+    @Test
+    fun `a timeout keeps the signed url out of the tool result`() = runTest {
+        // Ktor's own exception repeats the request url in its message: see HttpTimeout.kt.
+        val engine = MockEngine { throw HttpRequestTimeoutException(signedUrl, 30_000) }
+        val tool = DownloadFileToDownloadsTool.create(RecordingSink(), HttpClient(engine))
+
+        val result = tool.execute(mapOf("url" to signedUrl)) as Map<*, *>
+
+        val error = result["error"].toString()
+        assertEquals(false, result["success"])
+        assertFalse(error.contains("SEKRET123"), error)
+        assertFalse(error.contains("cdn.example.com"), error)
+        assertTrue(error.contains("timed out"), error)
+    }
+
+    @Test
+    fun `any other failure drops the url from its message but keeps the diagnosis`() = runTest {
+        val engine = MockEngine {
+            throw IllegalStateException("Request timeout has expired [url=$signedUrl, request_timeout=30000 ms]")
+        }
+        val tool = DownloadFileToDownloadsTool.create(RecordingSink(), HttpClient(engine))
+
+        val result = tool.execute(mapOf("url" to signedUrl)) as Map<*, *>
+
+        val error = result["error"].toString()
+        assertFalse(error.contains("SEKRET123"), error)
+        assertFalse(error.contains("https://"), error)
+        assertTrue(error.contains("request_timeout=30000"), error)
+    }
+
+    @Test
+    fun `bare query credentials are redacted even without a url`() {
+        val text = describeDownloadFailure(RuntimeException("connection reset while reading ?token=SEKRET123&sig=abc"))
+
+        assertFalse(text.contains("SEKRET123"), text)
+        assertFalse(text.contains("sig=abc"), text)
+        assertTrue(text.contains("connection reset"), text)
+    }
+
+    @Test
+    fun `a message-less failure still names the error class`() {
+        assertEquals("network error (IllegalStateException)", describeDownloadFailure(IllegalStateException()))
     }
 
     private fun mockClient(status: HttpStatusCode, body: String, headers: io.ktor.http.Headers): HttpClient = HttpClient(
