@@ -45,7 +45,14 @@ private val MEDIA_NAMES = setOf(
     "search_photos",
     "import_photo",
 )
-private val FILE_NAMES = setOf("open_file", "save_to_downloads", "list_downloads", "vector_search_storage")
+private val FILE_NAMES = setOf(
+    "open_file",
+    "save_to_downloads",
+    "save_to_notes",
+    "download_file_to_downloads",
+    "list_downloads",
+    "vector_search_storage",
+)
 private val CALENDAR_NAMES = setOf(
     "create_calendar_event",
     "list_calendar_events",

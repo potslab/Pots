@@ -54,9 +54,11 @@ import com.pusios.pots.tools.ContactDialTool
 import com.pusios.pots.tools.ContactsSearchTool
 import com.pusios.pots.tools.CreateCalendarEventTool
 import com.pusios.pots.tools.DeleteCalendarEventTool
+import com.pusios.pots.tools.DownloadFileToDownloadsTool
 import com.pusios.pots.tools.ImportPhotoTool
 import com.pusios.pots.tools.ListCalendarEventsTool
 import com.pusios.pots.tools.ListDownloadsTool
+import com.pusios.pots.tools.MediaStoreDownloadsSink
 import com.pusios.pots.tools.NotificationHelper
 import com.pusios.pots.tools.NotificationTools
 import com.pusios.pots.tools.ObsidianListNotesTool
@@ -67,6 +69,7 @@ import com.pusios.pots.tools.OpenFileTool
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.tools.ProcessManagerTool
 import com.pusios.pots.tools.SaveToDownloadsTool
+import com.pusios.pots.tools.SaveToNotesTool
 import com.pusios.pots.tools.SearchPhotosTool
 import com.pusios.pots.tools.SendNotificationTool
 import com.pusios.pots.tools.SetAlarmTool
@@ -271,6 +274,8 @@ actual fun getPlatformToolDefinitions(): List<ToolInfo> = CommonTools.commonTool
         ContactCreateTool.toolInfo,
         ContactDialTool.toolInfo,
         SaveToDownloadsTool.toolInfo,
+        SaveToNotesTool.toolInfo,
+        DownloadFileToDownloadsTool.toolInfo,
         ListDownloadsTool.toolInfo,
         OpenFileTool.toolInfo,
         ShellCommandTool.toolInfo,
@@ -378,6 +383,16 @@ actual fun getAvailableTools(): List<Tool> {
         if (appSettings.isToolEnabled(SaveToDownloadsTool.ID)) {
             val sandboxManager: LinuxSandboxManager by inject(LinuxSandboxManager::class.java)
             add(SaveToDownloadsTool.create(context, sandboxManager))
+        }
+
+        // Generated text and notes need no sandbox: both write through MediaStore / SAF, so they
+        // stay available on a device where the Linux sandbox was never installed.
+        if (appSettings.isToolEnabled(SaveToNotesTool.ID)) {
+            add(SaveToNotesTool.create(context, appSettings))
+        }
+
+        if (appSettings.isToolEnabled(DownloadFileToDownloadsTool.ID)) {
+            add(DownloadFileToDownloadsTool.create(MediaStoreDownloadsSink(context)))
         }
 
         if (appSettings.isToolEnabled(ListDownloadsTool.ID)) {

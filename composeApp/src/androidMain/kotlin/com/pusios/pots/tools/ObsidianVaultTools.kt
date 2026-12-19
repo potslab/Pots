@@ -34,7 +34,7 @@ private data class VaultFile(
     val document: DocumentFile,
 )
 
-private fun vaultRoot(context: Context, appSettings: AppSettings): DocumentFile? {
+internal fun vaultRoot(context: Context, appSettings: AppSettings): DocumentFile? {
     val uri = appSettings.getObsidianVaultUri()
     if (uri.isBlank()) return null
     return runCatching { DocumentFile.fromTreeUri(context, Uri.parse(uri)) }.getOrNull()

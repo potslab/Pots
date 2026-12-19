@@ -221,7 +221,11 @@
     <string name="tool_import_photo_name">Импорт фото</string>
     <string name="tool_import_photo_description">Скопировать фото из галереи в песочницу</string>
     <string name="tool_save_to_downloads_name">Сохранить в Загрузки</string>
-    <string name="tool_save_to_downloads_description">Скопировать файл из песочницы в папку Загрузки</string>
+    <string name="tool_save_to_downloads_description">Сохранить созданный текст или файл из песочницы в папку Загрузки</string>
+    <string name="tool_save_to_notes_name">Сохранить в заметки</string>
+    <string name="tool_save_to_notes_description">Сохранить готовую заметку в настроенное хранилище заметок</string>
+    <string name="tool_download_file_name">Скачать файл</string>
+    <string name="tool_download_file_description">Скачать файл по ссылке в папку Загрузки</string>
     <string name="tool_list_downloads_name">Список Загрузок</string>
     <string name="tool_list_downloads_description">Показать файлы, которые Pots сохранил в Загрузки</string>
     <string name="tool_obsidian_list_name">Список заметок Obsidian</string>

@@ -312,7 +312,11 @@
     <string name="tool_import_photo_name">Import Photo</string>
     <string name="tool_import_photo_description">Copy a photo from the device library into the sandbox</string>
     <string name="tool_save_to_downloads_name">Save to Downloads</string>
-    <string name="tool_save_to_downloads_description">Copy a sandbox file into the device Downloads folder</string>
+    <string name="tool_save_to_downloads_description">Save generated text or a sandbox file into the device Downloads folder</string>
+    <string name="tool_save_to_notes_name">Save to Notes</string>
+    <string name="tool_save_to_notes_description">Save a generated note into the configured notes vault</string>
+    <string name="tool_download_file_name">Download File</string>
+    <string name="tool_download_file_description">Download a file from a link into the Downloads folder</string>
     <string name="tool_list_downloads_name">List Downloads</string>
     <string name="tool_list_downloads_description">List files that Pots saved to Downloads</string>
     <string name="tool_obsidian_list_name">List Obsidian Notes</string>

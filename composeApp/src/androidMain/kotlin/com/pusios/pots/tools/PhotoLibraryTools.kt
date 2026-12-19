@@ -27,7 +27,7 @@ import java.io.File
 import java.time.Instant
 
 private const val PHOTO_IMPORT_DIR = "imports/photos"
-private const val DOWNLOAD_SUBDIR = "Pots"
+internal const val DOWNLOAD_SUBDIR = "Pots"
 
 private data class PhotoRecord(
     val id: Long,
@@ -303,7 +303,7 @@ object SaveToDownloadsTool {
     val toolInfo = ToolInfo(
         id = ID,
         name = "Save to Downloads",
-        description = "Copy a sandbox file into the device Downloads folder",
+        description = "Save generated text or a sandbox file into the device Downloads folder",
         nameRes = Res.string.tool_save_to_downloads_name,
         descriptionRes = Res.string.tool_save_to_downloads_description,
     )
@@ -311,18 +311,60 @@ object SaveToDownloadsTool {
     fun create(context: Context, sandboxManager: LinuxSandboxManager): Tool = object : Tool {
         override val schema = ToolSchema(
             name = ID,
-            description = "Copy a file from the sandbox /root into the shared Downloads folder under " +
-                "Download/Pots. The user can then open it from Files or another app. Only available " +
-                "on Android 10 and newer.",
+            description = "Save a file the user asked for into Download/Pots on the device. For a file " +
+                "you wrote yourself (HTML landing page, Markdown, JSON, CSV, code) pass content and " +
+                "filename — do not paste the whole file into the chat. Pass path to copy an existing " +
+                "sandbox file instead. The name is sanitized and never overwrites: a duplicate " +
+                "becomes name-1.ext. Generated text is capped at 8 MB. Requires Android 10 or newer.",
             parameters = mapOf(
-                "path" to ParameterSchema("string", "Sandbox path relative to /root, e.g. report.pdf", true),
-                "filename" to ParameterSchema("string", "Optional filename to show in Downloads", false),
+                "content" to ParameterSchema("string", "Full file content, written as UTF-8", false),
+                "filename" to ParameterSchema(
+                    "string",
+                    "File name with extension, e.g. landing.html. Defaults to pots-<timestamp>.txt",
+                    false,
+                ),
+                "path" to ParameterSchema("string", "Sandbox path relative to /root, e.g. report.pdf", false),
             ),
         )
 
         override suspend fun execute(args: Map<String, Any>): Any {
-            val path = (args["path"] as? String)?.trim()
-                ?: return mapOf("success" to false, "error" to "path is required")
+            val content = args["content"] as? String
+            val path = (args["path"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            val filename = (args["filename"] as? String)?.takeIf { it.isNotBlank() }
+            return when {
+                content != null -> saveContent(content, filename)
+                path != null -> copySandboxFile(path, filename)
+                else -> mapOf("success" to false, "error" to "content or path is required — pass the generated text in content")
+            }
+        }
+
+        private suspend fun saveContent(content: String, filename: String?): Map<String, Any?> {
+            val bytes = content.encodeToByteArray()
+            if (bytes.size > MAX_SAVED_CONTENT_BYTES) {
+                val megabytes = (bytes.size + (1024 * 1024) - 1) / (1024 * 1024)
+                return mapOf(
+                    "success" to false,
+                    "error" to "The content is about $megabytes MB; the limit is 8 MB. Trim it or split the file.",
+                )
+            }
+            val name = planSaveFileName(filename, currentTimestampSeconds()) { downloadsEntryExists(context, it) }
+            val mime = mimeTypeForFileName(name)
+            val saved = MediaStoreDownloadsSink(context).save(bytes, name, mime)
+            return buildMap<String, Any?> {
+                put("success", saved.success)
+                put("filename", saved.filename)
+                put("bytes", saved.bytes)
+                put("mime_type", mime)
+                saved.uri?.let { put("uri", it) }
+                saved.path?.let {
+                    put("path", it)
+                    put("location", it)
+                }
+                saved.error?.let { put("error", it) }
+            }
+        }
+
+        private fun copySandboxFile(path: String, filename: String?): Map<String, Any?> {
             val source = resolveSandboxFile(sandboxManager.homePath, path)
                 ?: return mapOf("success" to false, "error" to "Invalid path: must be relative to /root")
             if (!source.isFile) {
@@ -332,8 +374,7 @@ object SaveToDownloadsTool {
                 return mapOf("success" to false, "error" to "Saving to Downloads requires Android 10 or newer.")
             }
 
-            val requestedName = (args["filename"] as? String)?.let { sanitizeFilename(it) }
-            val name = requestedName ?: sanitizeFilename(source.name)
+            val name = planSaveFileName(filename ?: source.name, currentTimestampSeconds()) { downloadsEntryExists(context, it) }
             val mime = source.guessMimeType()
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -363,8 +404,10 @@ object SaveToDownloadsTool {
                     "success" to true,
                     "uri" to uri.toString(),
                     "filename" to name,
-                    "location" to "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOAD_SUBDIR/$name",
+                    "bytes" to source.length(),
                     "size_bytes" to source.length(),
+                    "location" to "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOAD_SUBDIR/$name",
+                    "path" to "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOAD_SUBDIR/$name",
                 )
             } catch (e: Exception) {
                 context.contentResolver.delete(uri, null, null)

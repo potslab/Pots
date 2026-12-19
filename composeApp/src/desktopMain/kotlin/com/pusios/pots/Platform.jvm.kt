@@ -28,13 +28,18 @@ import com.pusios.pots.mcp.McpServerManager
 import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.network.tools.ToolInfo
 import com.pusios.pots.tools.CommonTools
+import com.pusios.pots.tools.DownloadFileToDownloadsTool
+import com.pusios.pots.tools.DownloadsDirSink
 import com.pusios.pots.tools.ObsidianListNotesTool
 import com.pusios.pots.tools.ObsidianReadNoteTool
 import com.pusios.pots.tools.ObsidianSearchNotesTool
 import com.pusios.pots.tools.ObsidianWriteNoteTool
 import com.pusios.pots.tools.ProcessManagerTool
+import com.pusios.pots.tools.SaveToDownloadsTool
+import com.pusios.pots.tools.SaveToNotesTool
 import com.pusios.pots.tools.ShellCommandTool
 import com.pusios.pots.tools.buildAgentToolSet
+import com.pusios.pots.tools.defaultDownloadsDirectory
 import com.pusios.pots.ui.potsik.PotsikStage
 import com.russhwolf.settings.Settings
 import io.github.vinceglb.filekit.FileKit
@@ -150,7 +155,7 @@ actual fun createSecureSettings(): Settings = EncryptedFileSettings()
 
 actual fun createLegacySettings(): Settings? = null // Same storage location, no migration needed
 
-actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions
+actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo, SaveToDownloadsTool.toolInfo, SaveToNotesTool.toolInfo, DownloadFileToDownloadsTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions
 
 actual fun getAvailableTools(): List<Tool> {
     val appSettings: AppSettings by inject(AppSettings::class.java)
@@ -202,6 +207,17 @@ actual fun getAvailableTools(): List<Tool> {
         }
         if (appSettings.isToolEnabled(ObsidianSearchNotesTool.ID)) {
             add(ObsidianSearchNotesTool.create(appSettings))
+        }
+
+        // Saving generated content needs no sandbox on the desktop either: both tools write files.
+        if (appSettings.isToolEnabled(SaveToDownloadsTool.ID)) {
+            add(SaveToDownloadsTool.create())
+        }
+        if (appSettings.isToolEnabled(SaveToNotesTool.ID)) {
+            add(SaveToNotesTool.create(appSettings))
+        }
+        if (appSettings.isToolEnabled(DownloadFileToDownloadsTool.ID)) {
+            add(DownloadFileToDownloadsTool.create(DownloadsDirSink(defaultDownloadsDirectory())))
         }
     }
 }
