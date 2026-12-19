@@ -156,6 +156,11 @@ object SaveToNotesTool {
 
         override suspend fun execute(args: Map<String, Any>): Any {
             val content = args["content"] as? String ?: return fail("content is required")
+            val bytes = content.encodeToByteArray()
+            if (bytes.size > MAX_SAVED_CONTENT_BYTES) {
+                val megabytes = (bytes.size + (1024 * 1024) - 1) / (1024 * 1024)
+                return fail("The note is about $megabytes MB; the limit is 8 MB. Trim it or split the file.")
+            }
             val target = planNoteTarget(
                 filename = args["filename"] as? String,
                 folder = args["folder"] as? String,
