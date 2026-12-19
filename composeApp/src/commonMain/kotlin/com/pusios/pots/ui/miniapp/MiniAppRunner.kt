@@ -187,6 +187,7 @@ fun MiniAppRunnerScreen(
                 subtitle = app.description,
                 canGoBack = !backStack.isAtRoot,
                 onBack = goBack,
+                onExit = onExit,
                 onEdit = { onEdit(app.id) },
                 onReload = {
                     repository.reload()

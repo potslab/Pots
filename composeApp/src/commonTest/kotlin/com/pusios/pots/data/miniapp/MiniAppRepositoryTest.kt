@@ -3,6 +3,7 @@ package com.pusios.pots.data.miniapp
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.TaskStore
 import com.pusios.pots.data.miniAppTaskPrefix
+import com.pusios.pots.ui.miniapp.agentNeeds
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -234,6 +235,45 @@ class MiniAppRepositoryTest {
         val restored = assertNotNull(repository.get("app-1"))
         assertFalse(restored.visible)
         assertEquals(created, restored.createdAt)
+    }
+
+    @Test
+    fun launchTargetSeesDataDeclaredAfterTheLastSave() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+
+        // Chat and editor declarations for an already saved app land in the app
+        // row and do not append a version, yet a launch must show them: the
+        // runner builds its "needs the agent" state from the launch target.
+        repository.setDraftCapabilities("app-1", listOf("llm"))
+        repository.addAutomation("app-1", MiniAppAutomation(id = "a1", title = "Daily check", prompt = "Check"))
+        repository.declareCollection("app-1", MiniAppCollection(name = "tasks"))
+
+        val launch = assertNotNull(repository.launchTarget("app-1"))
+        assertEquals(listOf("llm"), launch.capabilities)
+        assertEquals(listOf("Daily check"), launch.automations.map { it.title })
+        assertEquals(listOf("tasks"), launch.collections.map { it.name })
+        assertEquals(
+            listOf("capability: llm", "automation: Daily check"),
+            agentNeeds(launch).map { it.reason },
+        )
+        // Declarations rewrite app-level metadata only, so the version tree is
+        // untouched and the screens still come from the saved snapshot.
+        assertEquals(1, repository.versionCount("app-1"))
+        assertEquals(listOf("Home"), launch.screens.map { it.title })
+    }
+
+    @Test
+    fun droppingADeclaredCapabilityDropsTheAgentBanner() {
+        val repository = repository()
+        repository.saveDraft(draft(name = "Tracker"))
+        repository.setDraftCapabilities("app-1", listOf("llm"))
+
+        repository.setDraftCapabilities("app-1", emptyList())
+
+        val launch = assertNotNull(repository.launchTarget("app-1"))
+        assertTrue(launch.capabilities.isEmpty())
+        assertTrue(agentNeeds(launch).isEmpty())
     }
 
     @Test

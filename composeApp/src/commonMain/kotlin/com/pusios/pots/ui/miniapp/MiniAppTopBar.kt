@@ -48,10 +48,16 @@ import pots.composeapp.generated.resources.mini_app_versions
 /**
  * One toolbar for every mini-app: running, editing, previewing.
  *
- * Left is back/exit — [canGoBack] is the runner's screen stack, so the same
- * button first walks the screens and only then closes the app. The title block
- * takes the remaining width and truncates, which is what keeps the buttons from
- * colliding on a phone: every action is a 48 dp target and the text gives way.
+ * Back and exit are two different actions, so they get two slots: [onBack]
+ * walks the runner's screen stack and may be disabled while a request is in
+ * flight, while [onExit] closes the mini-app and stays available at all times —
+ * on desktop there is no system back gesture, so a disabled exit would trap the
+ * user inside the editor. At the root of the stack the back button doubles as
+ * exit when no separate [onExit] is given.
+ *
+ * The title block takes the remaining width and truncates, which is what keeps
+ * the buttons from colliding on a phone: every action is a 48 dp target and the
+ * text gives way.
  */
 @Composable
 fun MiniAppTopBar(
@@ -61,6 +67,7 @@ fun MiniAppTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     backEnabled: Boolean = true,
+    onExit: (() -> Unit)? = null,
     subtitle: String? = null,
     onEdit: (() -> Unit)? = null,
     onReload: (() -> Unit)? = null,
@@ -76,14 +83,31 @@ fun MiniAppTopBar(
         modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(48.dp).handCursor()) {
-            if (canGoBack) {
+        if (canGoBack) {
+            IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(48.dp).handCursor()) {
                 Icon(
                     BackIcon,
                     contentDescription = stringResource(Res.string.interactive_back_content_description),
                     tint = actionsColor,
                 )
-            } else {
+            }
+        }
+        when {
+            onExit != null -> IconButton(onClick = onExit, modifier = Modifier.size(48.dp).handCursor()) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = stringResource(Res.string.mini_app_close),
+                    tint = actionsColor,
+                )
+            }
+
+            // No separate exit: the single leading button goes back, and at the
+            // root of the stack that same button closes the app.
+            !canGoBack -> IconButton(
+                onClick = onBack,
+                enabled = backEnabled,
+                modifier = Modifier.size(48.dp).handCursor(),
+            ) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = stringResource(Res.string.mini_app_close),

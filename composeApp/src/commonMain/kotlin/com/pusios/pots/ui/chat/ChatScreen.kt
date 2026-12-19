@@ -829,14 +829,16 @@ private fun InteractiveModeTopBar(
 ) {
     val iconColor = MaterialTheme.colorScheme.onSurface
 
-    // The editor and the runner share one toolbar: left is back/exit, the title
-    // block truncates, and the studio controls sit on the right.
+    // The editor and the runner share one toolbar: back walks the session
+    // history and pauses mid-request, exit closes the editor and never pauses —
+    // on desktop there is no system back gesture to fall back on.
     MiniAppTopBar(
         title = title,
         icon = icon,
         canGoBack = showBack,
-        onBack = { if (showBack) onBack() else onExit() },
+        onBack = onBack,
         backEnabled = !isLoading,
+        onExit = onExit,
         trailing = {
             IconButton(
                 onClick = onNew,

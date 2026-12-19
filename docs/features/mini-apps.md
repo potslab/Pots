@@ -127,15 +127,20 @@ remembered across restarts.
 
 Saved apps open full-screen in the runner. Launching from the library or the
 toolbar always opens the **newest saved version** (`MiniAppRepository.launchTarget`
-reads the top of the version tree, not a draft), and the runner makes no model
-call: it renders the saved screen with the ordinary `pots-ui` renderer and wires
-local actions to the app's SQLite store, so records written there survive a
-restart.
+takes the screens and files from the top of the version tree, never from a
+draft), and the runner makes no model call: it renders the saved screen with the
+ordinary `pots-ui` renderer and wires local actions to the app's SQLite store, so
+records written there survive a restart. App-level metadata — name, icon,
+description, collections, automations, capabilities — is read from the app row,
+because the agent edits it in place without appending a version; that is what
+keeps the "needs the agent" banner honest after a declaration made in the chat.
 
 Run mode, the editor and the preview share one toolbar, `MiniAppTopBar`: left is
-back/exit with the app's icon and name, right is **Edit**, **Reload** and an
+back and close with the app's icon and name, right is **Edit**, **Reload** and an
 overflow with **Version history**, **Export** and **Delete**. Back first walks the
-screens the user visited, and only an empty screen stack closes the app —
+screens the user visited, while close leaves the mini-app at once; close stays
+enabled even while the editor is waiting for a response, because the toolbar is
+the only way out on desktop. Only an empty screen stack makes back close the app —
 the system back gesture does the same. Text truncates and every action is a 48 dp
 target, so the bar holds up on a narrow window. Leaving the runner disposes the
 session, so no store work or subscription outlives the screen.
@@ -170,8 +175,11 @@ not already have.
 - `store_put`, `store_delete`, `navigate` and `host_call` work offline in a saved
   app; a `callback` needs the agent and is offered through the editor instead of
   being sent silently.
-- The library, the toolbar and the runner all resolve an app id to its newest
-  saved version, so a save from the editor or from the chat is launchable at once.
+- The library, the toolbar and the runner all resolve an app id through
+  `launchTarget`: screens and files come from the newest saved version, app-level
+  declarations (name, icon, description, collections, automations, capabilities)
+  from the app row, so a save or a declaration from the editor or from the chat is
+  launchable at once.
 - Restoring a version writes a new node on top of the history and keeps the app's
   current visibility and creation time; the restored content becomes the newest
   version, which is what a launch opens.

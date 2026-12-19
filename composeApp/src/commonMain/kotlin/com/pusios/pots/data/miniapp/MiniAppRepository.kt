@@ -64,16 +64,33 @@ class MiniAppRepository(
     fun get(id: String): MiniApp? = persistence.loadApps().firstOrNull { it.id == id }
 
     /**
-     * What a launch opens: the newest saved snapshot.
+     * What a launch opens: the newest saved snapshot, with the app's current
+     * declaration on top.
      *
-     * Every save writes the app row and appends a version together, so this is
-     * the same manifest the menu lists — read from the version tree it stays
-     * pinned to something the user actually saved, never to an unsaved draft.
+     * Screens and files come from the top of the version tree, so a launch is
+     * pinned to something the user actually saved and never to an unsaved draft.
+     * App-level metadata — name, description, icon, collections, automations,
+     * capabilities — is edited in place (`declareCollection`, `addAutomation`,
+     * `setDraftCapabilities` write the app row without appending a version), so
+     * the row is the authority for it; otherwise the runner would judge an app
+     * by a stale snapshot and keep a false "needs the agent" banner.
      */
     fun launchTarget(id: String): MiniApp? {
         val app = get(id) ?: return null
         val snapshot = versions(id).maxByOrNull { it.version }?.snapshot?.takeIf { it.id == id }
-        return snapshot?.copy(visible = app.visible) ?: app
+            ?: return app
+        return snapshot.copy(
+            name = app.name,
+            description = app.description,
+            icon = app.icon,
+            accent = app.accent,
+            collections = app.collections,
+            automations = app.automations,
+            capabilities = app.capabilities,
+            createdAt = app.createdAt,
+            updatedAt = app.updatedAt,
+            visible = app.visible,
+        )
     }
 
     fun versionCount(id: String): Int = persistence.loadVersions(id).size
