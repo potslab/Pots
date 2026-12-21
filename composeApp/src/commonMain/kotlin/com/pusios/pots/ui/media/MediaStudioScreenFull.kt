@@ -821,15 +821,15 @@ fun MediaStudioScreenFull(
         MediaHistorySheet(
             entries = historyEntries,
             onDismiss = { showHistory = false },
-            onOpen = { entry ->
-                val source = entry.localPath ?: entry.resultUrl ?: return@MediaHistorySheet
+            onOpen = { entry, trackIndex ->
+                val source = entry.trackSource(trackIndex) ?: return@MediaHistorySheet
                 lightboxIsVideo = entry.isVideo
                 lightboxIsAudio = entry.isAudio
                 lightboxUrl = source
             },
-            onSave = viewModel::saveToGallery,
+            onSave = { localId, trackIndex -> viewModel.saveToGallery(localId, trackIndex) },
             onRepeat = viewModel::repeat,
-            onPlaceOnCanvas = viewModel::placeOnCanvas,
+            onPlaceOnCanvas = { localId, trackIndex -> viewModel.placeOnCanvas(localId, trackIndex) },
             onDelete = viewModel::deleteFromHistory,
             onClearFinished = viewModel::clearFinishedHistory,
         )

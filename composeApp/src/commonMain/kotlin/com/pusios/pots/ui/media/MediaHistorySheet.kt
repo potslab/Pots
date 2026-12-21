@@ -74,10 +74,10 @@ import kotlin.time.Clock
 internal fun MediaHistorySheet(
     entries: List<MediaHistoryEntry>,
     onDismiss: () -> Unit,
-    onOpen: (MediaHistoryEntry) -> Unit,
-    onSave: (String) -> Unit,
+    onOpen: (MediaHistoryEntry, Int) -> Unit,
+    onSave: (String, Int) -> Unit,
     onRepeat: (String) -> Unit,
-    onPlaceOnCanvas: (String) -> Unit,
+    onPlaceOnCanvas: (String, Int) -> Unit,
     onDelete: (String) -> Unit,
     onClearFinished: () -> Unit,
 ) {
@@ -85,60 +85,22 @@ internal fun MediaHistorySheet(
     var showClearDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Журнал генераций", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        historySummary(entries),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (entries.any { !it.isActive }) {
-                    TextButton(onClick = { showClearDialog = true }, modifier = Modifier.handCursor()) {
-                        Text("Очистить")
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            if (entries.isEmpty()) {
-                HistoryEmptyState()
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth().height(520.dp),
-                ) {
-                    items(entries, key = { it.localId }) { entry ->
-                        HistoryCard(
-                            entry = entry,
-                            onOpen = { onOpen(entry) },
-                            onSave = { onSave(entry.localId) },
-                            onRepeat = { onRepeat(entry.localId) },
-                            onPlaceOnCanvas = { onPlaceOnCanvas(entry.localId) },
-                            onDelete = { pendingDelete = entry },
-                        )
-                    }
-                    item { Spacer(Modifier.height(24.dp)) }
-                }
-            }
-        }
+        MediaHistorySheetBody(
+            entries = entries,
+            onOpen = onOpen,
+            onSave = onSave,
+            onRepeat = onRepeat,
+            onPlaceOnCanvas = onPlaceOnCanvas,
+            onDelete = { entry -> pendingDelete = entry },
+            onRequestClear = { showClearDialog = true },
+        )
     }
 
     pendingDelete?.let { entry ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Удалить из журнала?") },
-            text = {
-                Text(
-                    if (entry.isActive) {
-                        "Генерация ещё идёт. Запись исчезнет из журнала, но задача у провайдера продолжится и может списать деньги."
-                    } else {
-                        "Запись пропадёт из журнала. Файл на телефоне и элемент на холсте останутся."
-                    },
-                )
-            },
+            text = { Text(historyDeleteMessage(entry)) },
             confirmButton = {
                 TextButton(onClick = {
                     onDelete(entry.localId)
@@ -169,6 +131,63 @@ internal fun MediaHistorySheet(
     }
 }
 
+/**
+ * The sheet body without the ModalBottomSheet host (an AWT dialog on desktop,
+ * cannot run headless) — Compose UI tests render this directly.
+ */
+@Composable
+internal fun MediaHistorySheetBody(
+    entries: List<MediaHistoryEntry>,
+    onOpen: (MediaHistoryEntry, Int) -> Unit,
+    onSave: (String, Int) -> Unit,
+    onRepeat: (String) -> Unit,
+    onPlaceOnCanvas: (String, Int) -> Unit,
+    onDelete: (MediaHistoryEntry) -> Unit,
+    onRequestClear: () -> Unit,
+) {
+    val rows = remember(entries) { historyRows(entries) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Журнал генераций", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    historySummary(entries),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (entries.any { !it.isActive }) {
+                TextButton(onClick = onRequestClear, modifier = Modifier.handCursor()) {
+                    Text("Очистить")
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (entries.isEmpty()) {
+            HistoryEmptyState()
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().height(520.dp),
+            ) {
+                items(rows, key = { it.key }) { row ->
+                    HistoryCard(
+                        entry = row.entry,
+                        trackIndex = row.trackIndex,
+                        onOpen = { onOpen(row.entry, row.trackIndex) },
+                        onSave = { onSave(row.entry.localId, row.trackIndex) },
+                        onRepeat = { onRepeat(row.entry.localId) },
+                        onPlaceOnCanvas = { onPlaceOnCanvas(row.entry.localId, row.trackIndex) },
+                        onDelete = { onDelete(row.entry) },
+                    )
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HistoryEmptyState() {
     Column(
@@ -194,6 +213,7 @@ private fun HistoryEmptyState() {
 @Composable
 private fun HistoryCard(
     entry: MediaHistoryEntry,
+    trackIndex: Int,
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onRepeat: () -> Unit,
@@ -213,7 +233,7 @@ private fun HistoryCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
-            HistoryThumb(entry, onOpen)
+            HistoryThumb(entry, trackIndex, onOpen)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -235,7 +255,7 @@ private fun HistoryCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    buildMetaLine(entry),
+                    historyMetaLine(entry, trackIndex),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -306,32 +326,33 @@ private fun HistoryCard(
 }
 
 @Composable
-private fun HistoryThumb(entry: MediaHistoryEntry, onOpen: () -> Unit) {
-    val source = entry.localPath ?: entry.resultUrl
+private fun HistoryThumb(entry: MediaHistoryEntry, trackIndex: Int, onOpen: () -> Unit) {
+    val source = entry.trackSource(trackIndex)
+    val previewable = entry.status == MediaHistoryStatus.Success && source != null
     Box(
         Modifier
             .size(72.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = entry.hasPreview, onClick = onOpen)
+            .clickable(enabled = previewable, onClick = onOpen)
             .handCursor(),
         contentAlignment = Alignment.Center,
     ) {
         when {
-            entry.hasPreview && entry.isAudio -> Icon(
+            previewable && entry.isAudio -> Icon(
                 Icons.Filled.MusicNote,
                 contentDescription = "Открыть аудио",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            entry.hasPreview && !entry.isVideo && source != null -> AsyncImage(
+            previewable && !entry.isVideo && source != null -> AsyncImage(
                 model = rememberImageModel(source),
                 contentDescription = "Открыть результат",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            entry.hasPreview -> Icon(
+            previewable -> Icon(
                 Icons.Filled.Movie,
                 contentDescription = "Открыть видео",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -415,7 +436,7 @@ private fun HistoryAction(
     }
 }
 
-private fun buildMetaLine(entry: MediaHistoryEntry): String {
+internal fun historyMetaLine(entry: MediaHistoryEntry, trackIndex: Int = 0): String {
     // Local synthesis carries a friendly engine name and the «локально» mark
     // instead of a provider (spec §14).
     val modelLabel = if (entry.model.isLocalTtsId()) localTtsDisplayName(entry.model) else entry.model
@@ -425,6 +446,7 @@ private fun buildMetaLine(entry: MediaHistoryEntry): String {
         val label = if (entry.priceRub != null) "списано" else "оценка"
         parts += "${formatRub(price)} ($label)"
     }
+    if (entry.trackCount > 1) parts += "версия ${trackIndex + 1} из ${entry.trackCount}"
     return parts.joinToString(" · ")
 }
 
@@ -433,9 +455,23 @@ private fun formatRub(value: Double): String {
     return "$rounded ₽"
 }
 
-private fun historySummary(entries: List<MediaHistoryEntry>): String {
+/** One journal card per result track: multi-track generations split into N rows. */
+internal data class HistoryRow(val entry: MediaHistoryEntry, val trackIndex: Int) {
+    val key: String get() = "${entry.localId}:$trackIndex"
+}
+
+internal fun historyRows(entries: List<MediaHistoryEntry>): List<HistoryRow> = entries.flatMap { entry -> (0 until entry.trackCount).map { index -> HistoryRow(entry, index) } }
+
+internal fun historyDeleteMessage(entry: MediaHistoryEntry): String = when {
+    entry.isActive -> "Генерация ещё идёт. Запись исчезнет из журнала, но задача у провайдера продолжится и может списать деньги."
+    entry.trackCount > 1 -> "Запись пропадёт из журнала — удаляются обе версии. Файлы на телефоне и элементы на холсте останутся."
+    else -> "Запись пропадёт из журнала. Файл на телефоне и элемент на холсте останутся."
+}
+
+internal fun historySummary(entries: List<MediaHistoryEntry>): String {
     val active = entries.count { it.isActive }
-    val done = entries.count { it.status == MediaHistoryStatus.Success }
+    // «готово» counts result tracks: one Suno generation yields two tracks.
+    val done = entries.filter { it.status == MediaHistoryStatus.Success }.sumOf { it.trackCount }
     val spent = entries.sumOf { it.priceRub ?: 0.0 }
     val parts = mutableListOf<String>()
     if (active > 0) parts += "в работе: $active"

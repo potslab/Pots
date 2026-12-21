@@ -303,13 +303,19 @@ class MediaStudioViewModel(
         viewModelScope.launch {
             repository.jobs.collect { map ->
                 _jobs.value = map
-                // Auto-place finished results on the canvas once.
+                // Auto-place finished results on the canvas once — every track of a multi-track result.
                 map.values.filter { it.status == MediaJobStatus.Success }
                     .forEach { state ->
-                        if (_elements.value.none { it is MediaLayer && it.jobId == state.jobId }) {
-                            addElement(state)
-                            _justFinished.value = state
+                        var placedAny = false
+                        state.resultUrls.indices.forEach { index ->
+                            val url = jobTrackUrl(state, index) ?: return@forEach
+                            val localPath = jobTrackLocalPath(state, index)
+                            if (_elements.value.findJobTrackLayer(state.jobId, url, localPath) == null) {
+                                addElement(state, index)
+                                placedAny = true
+                            }
                         }
+                        if (placedAny) _justFinished.value = state
                     }
             }
         }
@@ -609,7 +615,9 @@ class MediaStudioViewModel(
             jobId = null,
             priceRub = null,
             resultUrl = null,
+            resultUrls = emptyList(),
             localPath = null,
+            localPaths = emptyList(),
             failMsg = null,
             progress = null,
         )
@@ -634,12 +642,14 @@ class MediaStudioViewModel(
         }
     }
 
-    /** Saves a finished journal entry to the device gallery. */
-    fun saveToGallery(localId: String) {
+    /** Saves a finished journal entry (selected track) to the device gallery. */
+    fun saveToGallery(localId: String, trackIndex: Int = 0) {
         val entry = history.entries.value.firstOrNull { it.localId == localId } ?: return
+        val localPath = entry.trackLocalPath(trackIndex)
+        val resultUrl = entry.trackUrl(trackIndex)
         viewModelScope.launch {
-            val bytes = entry.localPath?.let { withContext(Dispatchers.Default) { readAppStorageBytes(it) } }
-                ?: entry.resultUrl?.let { runCatching { repository.download(apiKeyProvider(), it) }.getOrNull() }
+            val bytes = localPath?.let { withContext(Dispatchers.Default) { readAppStorageBytes(it) } }
+                ?: resultUrl?.let { runCatching { repository.download(apiKeyProvider(), it) }.getOrNull() }
             if (bytes == null) {
                 _error.value = MediaStudioError(
                     "Файл ещё не скачан",
@@ -648,7 +658,7 @@ class MediaStudioViewModel(
                 )
                 return@launch
             }
-            saveFileToDevice(bytes, "pots-${entry.localId.take(8)}", galleryExtension(entry.localPath, entry.isVideo, entry.isAudio))
+            saveFileToDevice(bytes, galleryBaseName(entry.localId, trackIndex, entry.trackCount), galleryExtension(localPath, entry.isVideo, entry.isAudio))
         }
     }
 
@@ -661,22 +671,22 @@ class MediaStudioViewModel(
         history.clearFinished()
     }
 
-    /** Adds a finished journal result to the canvas. */
-    fun placeOnCanvas(localId: String) {
+    /** Adds a finished journal result (selected track) to the canvas. */
+    fun placeOnCanvas(localId: String, trackIndex: Int = 0) {
         val entry = history.entries.value.firstOrNull { it.localId == localId } ?: return
         if (entry.status != MediaHistoryStatus.Success) return
+        val jobId = entry.jobId ?: return
         val state = MediaJobState(
-            jobId = entry.jobId ?: return,
+            jobId = jobId,
             status = MediaJobStatus.Success,
-            kind = when {
-                entry.isAudio -> MediaKind.Audio
-                entry.isVideo -> MediaKind.Video
-                else -> MediaKind.Image
-            },
-            resultUrls = listOfNotNull(entry.resultUrl),
-            localPath = entry.localPath,
+            kind = entry.mediaKind(),
+            resultUrls = entry.trackUrls,
+            localPaths = entry.trackPaths,
+            localPath = entry.trackLocalPath(0),
         )
-        if (_elements.value.none { it is MediaLayer && it.jobId == state.jobId }) addElement(state)
+        val url = jobTrackUrl(state, trackIndex) ?: return
+        val localPath = jobTrackLocalPath(state, trackIndex)
+        if (_elements.value.findJobTrackLayer(jobId, url, localPath) == null) addElement(state, trackIndex)
     }
 
     /** True while a submit is in flight, a job is still running, or a local synthesis is busy; the create button stays locked meanwhile. */
@@ -1131,8 +1141,9 @@ class MediaStudioViewModel(
 
     private fun nowMs(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
-    fun addElement(state: MediaJobState) {
-        val url = state.resultUrls.firstOrNull() ?: return
+    fun addElement(state: MediaJobState, trackIndex: Int = 0) {
+        val url = jobTrackUrl(state, trackIndex) ?: return
+        val localPath = jobTrackLocalPath(state, trackIndex)
         val isAudio = state.kind == MediaKind.Audio || state.kind == MediaKind.Music || AUDIO_EXTENSIONS.any { url.endsWith(it, ignoreCase = true) }
         val isVideo = !isAudio && (state.kind == MediaKind.Video || url.endsWith(".mp4"))
         val id = Uuid.random().toString()
@@ -1142,14 +1153,14 @@ class MediaStudioViewModel(
                 id = id,
                 jobId = state.jobId,
                 url = url,
-                localPath = state.localPath,
+                localPath = localPath,
                 isVideo = isVideo,
                 isAudio = isAudio,
                 x = list.size * 32f,
                 y = list.size * 32f,
             )
         }
-        if (isVideo) probeAspectFor(id, state.localPath ?: url)
+        if (isVideo) probeAspectFor(id, localPath ?: url)
     }
 
     /** The one place that turns "which kind of result is this" into a layer type. */
@@ -1761,4 +1772,24 @@ class MediaStudioViewModel(
             return "Проект, ${date.dayOfMonth} ${RU_MONTHS_SHORT[date.monthNumber - 1]}"
         }
     }
+}
+
+/** Remote URL of the result track [trackIndex]. */
+internal fun jobTrackUrl(state: MediaJobState, trackIndex: Int): String? = state.resultUrls.getOrNull(trackIndex)
+
+/** Local copy of the result track [trackIndex]; legacy `localPath` serves index 0 only. */
+internal fun jobTrackLocalPath(state: MediaJobState, trackIndex: Int): String? = state.cachedLocalPath(trackIndex)
+
+/** A canvas layer that already represents this job track (matched by job id and url/local path). */
+internal fun List<CanvasLayer>.findJobTrackLayer(jobId: String, url: String?, localPath: String?): MediaLayer? = asSequence().filterIsInstance<MediaLayer>().firstOrNull { layer ->
+    layer.jobId == jobId && (
+        (url != null && layer.url == url) ||
+            (localPath != null && layer.localPath == localPath)
+        )
+}
+
+/** Gallery file name; multi-track generations get a distinguishable `-vN` suffix. */
+internal fun galleryBaseName(localId: String, trackIndex: Int, trackCount: Int): String {
+    val base = "pots-${localId.take(8)}"
+    return if (trackCount > 1) "$base-v${trackIndex + 1}" else base
 }
