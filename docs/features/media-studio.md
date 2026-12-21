@@ -1,6 +1,6 @@
 # Media Studio
 
-**Last verified:** 2026-11-22
+**Last verified:** 2026-12-21
 
 Media Studio is the in-app creative surface for generating and editing images, video and audio with the currently active cloud media provider (PlusVibeAPI first). The main chat top bar switches to it: the media icon opens the studio, and while the studio is open the same slot shows a chat icon that returns to chat. The studio takes over the chat area. While it is open, the chat input is hidden: the studio has its own single prompt field in the dock. Speech output, if on, announces “генерация готова” in Russian when a job finishes.
 
@@ -35,6 +35,8 @@ A top-bar button (with a badge for active jobs) opens a sheet listing every gene
 * remove an entry from the list. Removing an entry does not cancel the provider job, and the user is warned.
 
 Queued and running entries show a progress bar, the model, the provider and the price. Errors are shown in Russian.
+
+A music provider can return several tracks for one generation (Suno returns up to two in `resultUrls`). The app downloads every track to its own indexed local file (`media/jobs/{jobId}/{index}.{ext}`), and every track of a finished result is auto-placed on the canvas as a separate audio layer. The journal shows each version as its own card with a unique list key and the meta line suffix “версия X из Y”; for a single-track entry the card looks unchanged. Open, save to gallery (files named `pots-<localId8>-v1`, `-v2`) and “place on canvas” act on the chosen version, while regenerate and delete act on the whole generation — the delete dialog says both versions are removed.
 
 ### Audio mode
 

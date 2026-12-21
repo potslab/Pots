@@ -1,7 +1,7 @@
 ---
 okf_version: "0.2"
 providers: [plusvibe]
-last_verified: 2026-11-17
+last_verified: 2026-12-21
 base_urls: [https://plusvibeapi.ru, https://gw.plusvibeapi.ru]
 ---
 
@@ -89,6 +89,8 @@ resultsExpireAt: ISO — 5 дней после completion; потом 410 media_
 errorCode / failMsg / failure{ code, advice, definitive, charged }
 stage: generating | completed | failed | submission_unknown
 ```
+
+`resultUrls` может содержать несколько файлов: Suno возвращает до двух треков (`GET /api/model-capabilities/suno` → `operations[0].outputContract.maxResults = 2`), а `source_track` у `suno-wav`, `suno-music-video` и других моделей — это номер дорожки в результате (индекс `resultUrls`: 0, 1, …). Приложение должно скачивать все URL из `resultUrls`, а не только первый.
 
 Идемпотентность и двойные списания (Pots, 2026-11-12): каждый повтор создания обязан переиспользовать тот же `Idempotency-Key` и то же тело (тот же `quote_id`/`max_price_rub`). Новый ключ на каждый повтор — причина двойных списаний. При таймауте создания задача может уже существовать: не отправлять заново, а опрашивать тот же `jobId` (статус `submitting`, `failure.advice: reconcile_first`). В приложении `localId` (UUID) первого запроса служит ключом; задача, которая уже списана или завершилась, при «повторить» получает новый ключ.
 
