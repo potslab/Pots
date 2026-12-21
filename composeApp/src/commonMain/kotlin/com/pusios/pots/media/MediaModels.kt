@@ -164,11 +164,25 @@ data class MediaJobState(
     val definitive: Boolean = false,
     /** Local copy path in app storage, set after download completes. */
     val localPath: String? = null,
+    /** Local copies aligned with [resultUrls]; a `null` entry is a track not downloaded (yet). */
+    val localPaths: List<String?> = emptyList(),
     /** Estimated progress 0..1 while processing, null when unknown. */
     val progress: Float? = null,
 ) {
     val isTerminal: Boolean get() = status == MediaJobStatus.Success || status == MediaJobStatus.Fail
     val isUncertainSubmission: Boolean get() = status == MediaJobStatus.Submitting
+
+    /** Indices of [resultUrls] that still have no local copy (legacy [localPath] counts for index 0). */
+    fun pendingTrackIndices(): List<Int> = resultUrls.indices.filter { index ->
+        cachedLocalPath(index) == null
+    }
+
+    fun cachedLocalPath(index: Int): String? {
+        if (index < localPaths.size) return localPaths[index]
+        // Legacy states carried a single `localPath` for the first result only.
+        if (index == 0 && localPaths.isEmpty()) return localPath
+        return null
+    }
 }
 
 /** Typed media errors mapped from provider HTTP codes; none of these imply a charge. */

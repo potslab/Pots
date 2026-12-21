@@ -59,6 +59,10 @@ data class MediaHistoryEntry(
     val resultUrl: String? = null,
     /** Local copy in app storage, set once the result is downloaded. */
     val localPath: String? = null,
+    /** All remote result URLs (Suno returns up to two tracks); mirrors the legacy first field. */
+    val resultUrls: List<String> = emptyList(),
+    /** Local copies aligned with [resultUrls]; `null` marks a track not downloaded. */
+    val localPaths: List<String?> = emptyList(),
     val failMsg: String? = null,
     /** The provider returned the money for the failed generation (GPTunnel `refunded`). */
     val refunded: Boolean = false,
@@ -68,7 +72,22 @@ data class MediaHistoryEntry(
 ) {
     val isActive: Boolean get() = status == MediaHistoryStatus.Sending || status == MediaHistoryStatus.Processing
     val canRepeat: Boolean get() = !isActive && droppedReferences == 0
-    val hasPreview: Boolean get() = status == MediaHistoryStatus.Success && (localPath != null || resultUrl != null)
+
+    /** Single source of truth for the UI: all result URLs, legacy single field as fallback. */
+    val trackUrls: List<String> get() = resultUrls.ifEmpty { listOfNotNull(resultUrl) }
+
+    val trackPaths: List<String?> get() = localPaths.ifEmpty { listOfNotNull(localPath) }
+
+    val trackCount: Int get() = maxOf(trackUrls.size, trackPaths.size, 1)
+
+    fun trackUrl(index: Int): String? = trackUrls.getOrNull(index)
+
+    fun trackLocalPath(index: Int): String? = trackPaths.getOrNull(index)
+
+    fun trackSource(index: Int): String? = trackLocalPath(index) ?: trackUrl(index)
+
+    val hasPreview: Boolean
+        get() = status == MediaHistoryStatus.Success && (0 until trackCount).any { trackSource(it) != null }
 
     /** A failed submit never got a jobId, so retrying it reuses [localId] safely. */
     val canRetrySubmit: Boolean get() = status == MediaHistoryStatus.Failed && jobId == null && droppedReferences == 0
@@ -187,19 +206,25 @@ class MediaHistoryStore(
         }
     }
 
-    private fun MediaHistoryEntry.applying(state: MediaJobState): MediaHistoryEntry = copy(
-        jobId = state.jobId,
-        status = when (state.status) {
-            MediaJobStatus.Success -> MediaHistoryStatus.Success
-            MediaJobStatus.Fail -> MediaHistoryStatus.Failed
-            MediaJobStatus.Submitting -> MediaHistoryStatus.Sending
-            MediaJobStatus.Processing -> MediaHistoryStatus.Processing
-        },
-        priceRub = state.priceRub.takeIf { it > 0.0 } ?: priceRub,
-        resultUrl = state.resultUrls.firstOrNull() ?: resultUrl,
-        localPath = state.localPath ?: localPath,
-        failMsg = if (state.status == MediaJobStatus.Fail) state.failMsg ?: failMsg else null,
-        refunded = state.refunded,
-        progress = state.progress,
-    )
+    internal fun MediaHistoryEntry.applying(state: MediaJobState): MediaHistoryEntry {
+        val urls = state.resultUrls.ifEmpty { resultUrls }
+        val paths = state.localPaths.ifEmpty { localPaths }
+        return copy(
+            jobId = state.jobId,
+            status = when (state.status) {
+                MediaJobStatus.Success -> MediaHistoryStatus.Success
+                MediaJobStatus.Fail -> MediaHistoryStatus.Failed
+                MediaJobStatus.Submitting -> MediaHistoryStatus.Sending
+                MediaJobStatus.Processing -> MediaHistoryStatus.Processing
+            },
+            priceRub = state.priceRub.takeIf { it > 0.0 } ?: priceRub,
+            resultUrl = urls.firstOrNull() ?: resultUrl,
+            resultUrls = urls,
+            localPath = state.localPath ?: paths.firstOrNull { it != null } ?: localPath,
+            localPaths = paths,
+            failMsg = if (state.status == MediaJobStatus.Fail) state.failMsg ?: failMsg else null,
+            refunded = state.refunded,
+            progress = state.progress,
+        )
+    }
 }

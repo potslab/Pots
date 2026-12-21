@@ -138,7 +138,7 @@ class MediaGenerationRepository(
                 onUpdate?.invoke(state)
                 if (state.isTerminal) {
                     MediaLog.i("Job terminal: jobId=$jobId status=${state.status} priceRub=${state.priceRub} fail=${state.failMsg ?: "-"}")
-                    if (state.status == MediaJobStatus.Success && state.localPath == null) {
+                    if (state.status == MediaJobStatus.Success && state.pendingTrackIndices().isNotEmpty()) {
                         downloadAndCache(apiKey, state, onUpdate)
                     }
                     break
@@ -162,7 +162,7 @@ class MediaGenerationRepository(
         onUpdate?.invoke(state)
         if (!state.isTerminal) {
             startPolling(apiKey, jobId, onUpdate)
-        } else if (state.status == MediaJobStatus.Success && state.localPath == null) {
+        } else if (state.status == MediaJobStatus.Success && state.pendingTrackIndices().isNotEmpty()) {
             downloadAndCache(apiKey, state, onUpdate)
         }
     }
@@ -180,19 +180,35 @@ class MediaGenerationRepository(
     suspend fun download(apiKey: String, url: String): ByteArray = provider.downloadResult(apiKey, url)
 
     suspend fun downloadAndCache(apiKey: String, state: MediaJobState, onUpdate: ((MediaJobState) -> Unit)? = null) {
-        val first = state.resultUrls.firstOrNull() ?: return
-        val bytes = try {
-            provider.downloadResult(apiKey, first)
-        } catch (e: Exception) {
-            // Keep remote URL; timeout/expired will surface on view.
-            MediaLog.w("Result download failed (keeping remote URL): jobId=${state.jobId} ${e.message}")
-            return
+        if (state.resultUrls.isEmpty()) return
+        val paths = MutableList<String?>(state.resultUrls.size) { index -> state.cachedLocalPath(index) }
+        var changed = false
+        state.resultUrls.forEachIndexed { index, url ->
+            if (paths[index] != null) return@forEachIndexed
+            val bytes = try {
+                provider.downloadResult(apiKey, url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep remote URL; timeout/expired will surface on view. Other tracks still download.
+                MediaLog.w("Result download failed (keeping remote URL): jobId=${state.jobId} index=$index ${e.message}")
+                changed = true
+                return@forEachIndexed
+            }
+            val ext = mediaResultExtension(url, state.kind)
+            val path = "media/jobs/${state.jobId}/$index.$ext"
+            if (!writeAppStorageBytes(path, bytes)) {
+                MediaLog.w("Result cache write failed: jobId=${state.jobId} path=$path")
+                changed = true
+                return@forEachIndexed
+            }
+            MediaLog.i("Result cached: jobId=${state.jobId} index=$index path=$path (${bytes.size} bytes)")
+            paths[index] = path
+            changed = true
         }
-        val ext = mediaResultExtension(first, state.kind)
-        val path = "media/jobs/${state.jobId}/0.$ext"
-        writeAppStorageBytes(path, bytes)
-        MediaLog.i("Result cached: jobId=${state.jobId} path=$path (${bytes.size} bytes)")
-        val cached = state.copy(localPath = path)
+        val firstPath = paths.firstOrNull { !it.isNullOrBlank() } ?: state.localPath
+        if (!changed && paths == state.localPaths && firstPath == state.localPath) return
+        val cached = state.copy(localPaths = paths, localPath = firstPath)
         _jobs.update { it + (state.jobId to cached) }
         onUpdate?.invoke(cached)
     }
