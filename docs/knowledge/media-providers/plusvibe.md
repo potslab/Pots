@@ -1,7 +1,7 @@
 ---
 okf_version: "0.2"
 providers: [plusvibe]
-last_verified: 2026-12-21
+last_verified: 2026-12-25
 base_urls: [https://plusvibeapi.ru, https://gw.plusvibeapi.ru]
 ---
 
@@ -111,13 +111,58 @@ stage: generating | completed | failed | submission_unknown
 | `negative_prompt` | string | Что исключить (qwen-image, wan-2-7) |
 | `guidance` / `seed` / `stability` | number | Guidance scale / seed / стабильность 0–1 |
 | `camera` | string | Движение камеры (`pan left`) |
-| `mode` | string | Маршрут **per-model**, значения у каждой модели свои. На снимке 2026-11-17 `mode` объявляют 38 моделей, 22 из них без `image-to-image` (`nano-banana`/`nano-banana-pro` — `[text-to-image, edit]`; `kling-v3.0` — `[std, pro, 4K]`). Чужое значение → 422. Pots отправляет только значение, объявленное самой моделью и принадлежащее её семейству (`image-to-image`, `image-to-video`, `image-to-3d`), плюс `edit` как image-маршрут — но только если модель его объявляет И каталог документирует `edit` с обязательным image-входом (`requiredInputs.operations[]` с `when.mode="edit"` и `anyOf` из `opts.image_url`/`opts.image_file_id`/`opts.image_base64`; так ходят nano-banana, nano-banana-pro, ideogram-v3, ideogram-character). Глобальным синонимом `edit` не является и в video/3d не применяется (`wan-2-7` объявляет `edit` с video-входом → остаётся `image-to-video`). Если у модели нет ни маршрута своего семейства, ни квалифицированного `edit` — ключ `mode` не отправляется вообще, действует default провайдера. Проверка на живом generate не выполнена (требует платного запроса) |
+| `mode` | string | Маршрут **per-model**, значения у каждой модели свои (снимок 2026-11-17: 38 моделей объявляют `mode`, 22 из них без `image-to-image`; `nano-banana`/`nano-banana-pro` — `[text-to-image, edit]`; `kling-v3.0` — `[std, pro, 4K]`). Чужое значение → 422. Для **изображений и 3D** Pots отправляет только значение, объявленное самой моделью и принадлежащее её семейству (`image-to-image`, `image-to-3d`), плюс `edit` как image-маршрут — только если модель его объявляет И каталог документирует `edit` с обязательным image-входом (`requiredInputs.operations[]` с `when.mode="edit"` и `anyOf` из `opts.image_url`/`opts.image_file_id`/`opts.image_base64`; так ходят nano-banana, nano-banana-pro, ideogram-v3, ideogram-character). Глобальным синонимом `edit` не является и в video/3d не применяется. С 3.24.2 у **video**-моделей маршрут выбирается автоматически по `requiredInputs.operations[]` (см. «Видео + референс»); legacy `modeForReferences()` для видео больше не добавляет `mode` (у `kling-v3.0` `mode` std/pro/4K — качество, у `wan-3-0-prime` рабочая ось — `input`, у `wan-2-7` — `mode`). Если у image/3d-модели нет ни маршрута своего семейства, ни квалифицированного `edit` — ключ `mode` не отправляется, действует default провайдера. Проверка на живом generate не выполнялась (требует платного запроса) |
 
 Неизвестный параметр игнорируется (в `strict` — 422). Машиночитаемый контракт: `GET /api/model-capabilities` / `GET /api/model-capabilities/{model}` и `GET /v1/model-capabilities/{model}` (`operations[].requestJsonSchema`).
 
 ## Свои файлы: base64 / Files API
 
-Поля с URL принимают только публичные `https://`; `data:…;base64` в таком поле → 400. Свой файл — в парное `*_base64` поле (`image_base64`, `mask_base64`, `input_base64[]` до 16 файлов, `audio_base64`, `video_base64`); значение — полная строка `data:<mime>;base64,…`. Альтернатива — id своего файла из `POST /v1/files` (`image_file_id`, `audio_file_id`, `video_file_id`, `mask_file_id`, `first_frame_file_id`/`last_frame_file_id`, `input_file_ids[]`, `reference_*_file_ids[]`). Какие id-поля принимает модель — в её `requestJsonSchema`.
+Поля с URL принимают только публичные `https://`; `data:…;base64` в таком поле → 400. Свой файл — в парное `*_base64` поле (`image_base64` заменяет `image_url`, `input_base64[]` заменяет `input_urls` — до 16 файлов, `video_base64` заменяет `video_url`, `audio_base64`, `mask_base64`); значение — полная строка `data:<mime>;base64,…`. Документированных `first_frame_base64`, `last_frame_base64`, `reference_image_base64` нет — для них только Files API.
+
+Files API (документирован в `https://plusvibeapi.ru/docs/files`, отсутствует в openapi):
+
+* `POST https://plusvibeapi.ru/v1/files`, `Authorization: Bearer <ключ>`, `multipart/form-data`: `purpose=user_data`, `file` (≤ 99 614 720 байт ≈ 95 MiB, иначе 413). Ответ содержит opaque id вида `file-pv-…`; файл хранится 7 дней и привязан к аккаунту.
+* `GET /v1/files/{id}`, `GET /v1/files/{id}/content`, `DELETE /v1/files/{id}`.
+* Ответ разбирается устойчиво: `id` / `file_id` / `file.id`; пусто → `MediaException.Unknown("Files API returned no file id")`.
+* Поля-id по докам: `image_file_id` вместо `image_url`; `first_frame_file_id`/`last_frame_file_id` вместо `first_frame_url`/`last_frame_url`; `input_file_ids` добавляются к `input_urls`; `reference_image_file_ids`/`reference_video_file_ids`/`reference_audio_file_ids` — к `reference_*_urls`; `video_file_id` вместо `video_url`.
+* Кэш Pots: `mime + ":" + sha256(bytes)` → file id; общий для quote и submit и повторных запросов, под `Mutex`; ошибки не кэшируются. В лог идут размер, mime и id — без base64 и ключей.
+
+## Видео + референс (снимок каталога 2026-12-25)
+
+Живой снимок: `docs/design/media-expansion/pots-media-catalog-live-2026-12-25.json` (243 модели: 68 image, 99 video, 56 audio, 13 music, 7 3д; sha256 `4aec6781405387afbd5cafdfad466e93816ebea5e5399321c0d3ad30ecae3c59`). У всех 99 video-моделей в `requiredInputs.operations[]` есть операции с осью маршрута:
+
+* `operations[]`: `{id, when: {axis: value}, allOf, anyOf, exactlyOneOf}` — `when` выбирает маршрут (`input=image-to-video`, `mode=reference-to-video`, `version=1.0 + input=image-to-video`).
+* `params[]`: `key, options, default, availableWhen: {axis: value | [values]}, maxItems`. `availableWhen` проверяется по эффективным opts: значение из запроса, иначе `default` параметра; неизвестное значение при заданном условии = поле недоступно. Непустой `anyOf` операции дополнительно объявляет допустимые поля входа (`opts.image_url`, `opts.first_frame_file_id`, …).
+* Ось маршрута ищется среди select-параметров, значения которых похожи на видео-маршруты; приоритет `input` → `mode` → `generationType` → остальные. Оси качества и служебные переключатели маршрутом не считаются: `mode` std/pro/4K (`kling-v3.0`), speed/cost/quality (`p-video-2-pro`), normal/fun/spicy (`grok-imagine-video`), `version`, `tier`, `omni_reference_task_type`, `video_mode`. Если у модели одновременно legacy `mode` и `input` (`wan-3-0-prime`) — выбирается `input`, `mode` не трогается.
+* `veo-3.1`: единственная операция с `when: {}`, ось `generationType` объявлена только в `params[]` (`TEXT_2_VIDEO` по умолчанию, `FIRST_AND_LAST_FRAMES_2_VIDEO` — 1–2 изображения, `REFERENCE_2_VIDEO` — 1–3). Поле только `imageUrls` (массив, публичные https URL; локальный файл/base64/file_id отклоняются `BadRequest` до загрузки). Поэтому axis-detector дополнительно смотрит на select-параметры с route-значениями, даже если их нет в `operations[].when`.
+* Поля берутся по `params` + `availableWhen` + `anyOf` выбранной операции; если у video-модели нет `operations` (дрейф каталога) — остаётся legacy-маппинг.
+
+Правила автопереключения (реализация — `VideoReferences.kt`, `planVideoReferences`):
+
+* 1 изображение → `image-to-video` (или `keyframe-to-video` у `kling-v4`), затем `reference-to-video`, `FIRST_AND_LAST_FRAMES_2_VIDEO`, `REFERENCE_2_VIDEO`; при 2 изображениях — одиночный primary (`image_url` → `first_frame_url` → `reference_image`) + второй кадр (`last_frame_url` → `end_image_url`), иначе plural с ёмкостью ≥ 2; при 3+ — только plural с ёмкостью ≥ n (`input_urls` → `image_urls` → `reference_image_urls`) и приоритет `reference-to-video`.
+* Изображения + видео → только `reference-to-video` (`reference_image_*` + `reference_video_*`); только видео → `reference-to-video`, иначе маршрут с `video_url` (`video-edit`/`edit`).
+* Reference-стиль (маршрут `reference-to-video`/`REFERENCE_2_VIDEO` или id операции содержит `reference-to-video`, например `p-video-2-pro-reference`) → для изображений предпочитается `reference_image_urls` (ёмкость `maxItems`, дефолт 16), иначе одиночные `image_url`/`first_frame_url`/`reference_image`.
+* Явный пользовательский выбор оси в `opts` не переопределяется: поля планируются под него, а если он не вмещает референсы — `BadRequest` с понятным текстом. Без явного выбора ось добавляется в `opts` (для видео legacy `modeForReferences()` не используется). Недопустимое число референсов (`grok-imagine-video` 1.0, `kling-v2.6`, `wan-2-5`, `vidu-q3`, `happyhorse-1.1` и т.п.) → `BadRequest` до платного вызова.
+* Ёмкости по умолчанию при `maxItems = null`: 16 для `input_urls`/`reference_image_urls`, 10 для `image_urls`, 3 для `imageUrls` (2 на маршруте `FIRST_AND_LAST_FRAMES_2_VIDEO`), 1 для одиночных полей.
+* `maxItems` не переполняется; один одиночный ключ никогда не получает два значения; массивные поля накапливаются в порядке референсов.
+
+| Выбранное поле | Публичный https URL | Локальный файл / data URI |
+|---|---|---|
+| `image_url` | `image_url` (string) | `image_base64` (data URI, string; лимит 8 МиБ и сжатие) |
+| `first_frame_url` | `first_frame_url` | upload → `first_frame_file_id` |
+| `last_frame_url` | `last_frame_url` | upload → `last_frame_file_id` |
+| `end_image_url` | `end_image_url` | UNSUPPORTED (`BadRequest`, только https) |
+| `reference_image` | `reference_image` | UNSUPPORTED |
+| `input_urls` | `input_urls` (array) | `input_base64` (array data URI) |
+| `reference_image_urls` | `reference_image_urls` (array) | upload → `reference_image_file_ids` (array) |
+| `image_urls` | `image_urls` (array) | upload → `input_file_ids` (array) |
+| `imageUrls` | `imageUrls` (array) | UNSUPPORTED (veo: только публичные https) |
+| `video_url` | `video_url` | upload → `video_file_id` |
+| `reference_video_urls` | `reference_video_urls` (array) | upload → `reference_video_file_ids` (array) |
+
+Особенности моделей снимка (правила общие, не список id): `kling-v4`/`kling-v4-flash` — `input` (`keyframe-to-video`: `image_url`, `keyframe_urls` до 8, `last_frame_url`; `reference-to-video`: `reference_image_urls` до 10, `reference_video_urls` до 5); `minimax-h3*` — `input` (`image-to-video`: `first_frame_url`+`last_frame_url`; `reference-to-video`: до 9 изображений/3 видео); `seedance-2.0/2.5/2.6/mini` — `input`, `image_url`/`last_frame_url`/`input_urls` до 16–30/`video_url`/`reference_video_urls`; `wan-2-7` — `mode` (`image-to-video`, `edit` — видео-вход, `reference-to-video`); `pixverse-v6/v7` — `mode` (`image-to-video`: `input_urls` max 1; `reference-to-video`: `reference_image_urls` до 30); `grok-imagine-video` — `version` 1.0/1.5 × `input`, `mode` normal/fun/spicy не маршрут; `p-video-2-pro-reference` — одна операция reference, `reference_image_urls` до 9 + `first_frame_url`/`last_frame_url`, `mode` speed/cost — качество; `happyhorse`/`flux-3`/`vidu-q3/q4`/`heygen-video-1`/`magi-2`/`gemini-omni-flash-1-2` — через `input`/`mode` и `reference_image_urls`/`input_urls`/`image_urls`; `kling-v3.0` — `mode` std/pro/4K только качество, `image_url`+`last_frame_url` доступны без переключения; `happywan`, `p-video-2`, `luma-ray-3-2`, `kling-ai-avatar` — одна операция, поля по `params`/`availableWhen`.
+
+Проверка: **живой платный `generate` не выполнялся** (требует ключа и денег). Покрытие — unit-тесты на снимке каталога 2026-12-25 (`VideoReferenceMappingTest`) и MockEngine-тесты Files API/quote/submit (`VideoReferenceUploadTest`); старые тесты image-пути и провайдеров зелёные.
 
 ## STT / TTS / pipeline (вне скоупа v1, но тот же эндпоинт)
 
@@ -134,7 +179,7 @@ stage: generating | completed | failed | submission_unknown
 
 ## Families
 
-Изображения (51), видео (82), аудио/TTS (41), музыка (11), 3D (7) — 192 модели на дату снапшота. Поиск по семействам: Seedance (`seedance-2.0`, `seedance-1`, `seedance-2-0-mini`), Wan (`wan-2-7`, `wan-2-6`, `wan-2-2`, `wan-animate`, `wan-speech-to-video`, `wan-2-7-image`), Hailuo (`hailuo-2-3`), Suno (`suno`), TTS (`tts`), 3D (`hunyuan3d`, `tripo`, `meshy`, `rodin`, `trellis`).
+Изображения (68), видео (99), аудио/TTS (56), музыка (13), 3D (7) — 243 модели на снимке 2026-12-25. Поиск по семействам: Seedance (`seedance-2.0`, `seedance-2.5`, `seedance-2.6`, `seedance-2-0-mini`), Wan (`wan-2-7`, `wan-3-0-prime`, `wan-2-6`, `wan-2-2`, `wan-speech-to-video`), Hailuo (`minimax-h3`, `minimax-h3-max`, `hailuo-2-3`), Suno (`suno`), TTS (`tts`), 3D (`hunyuan3d`, `tripo`, `meshy`, `rodin`, `trellis`).
 
 ## Ограничения и policy для Pots
 
