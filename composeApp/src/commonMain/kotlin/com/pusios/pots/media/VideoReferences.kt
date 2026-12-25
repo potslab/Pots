@@ -2,14 +2,14 @@ package com.pusios.pots.media
 
 import androidx.compose.runtime.Immutable
 
-// Video references (Pots 3.24.2): the live catalog (2026-12-25) describes every
-// video model with `requiredInputs.operations[]` (route axis in `when`) and
+// Video references (Pots 3.24.2): the live catalog (2026-12-25) describes video
+// models with `requiredInputs.operations[]` (route axis in `when`) and
 // `params[]` with `availableWhen`/`maxItems`. A video model is routed
 // automatically from the references the user attached — no manual route chips:
 //   * one image       → image-to-video / keyframe-to-video;
-//   * two images      → primary + last_frame_url pair;
+//   * two images      → primary + last_frame_url pair, else a plural field;
 //   * three and more  → reference-to-video (or a plural field with capacity);
-//   * images + videos → reference-to-video;
+//   * images + videos → reference-to-video only;
 //   * videos only     → reference-to-video, else a route taking video_url.
 //
 // Formats follow the provider contract (`docs/knowledge/media-providers/plusvibe.md`):
@@ -65,37 +65,61 @@ fun planVideoReferences(model: MediaModel, request: MediaJobRequest): VideoRefer
     val videoIndexes = refs.indices.filter { refs[it].isVideo }
     val imageCount = imageIndexes.size
     val videoCount = videoIndexes.size
+    val mixed = imageCount > 0 && videoCount > 0
 
     val axis = findVideoRouteAxis(model)
     if (axis == null) {
         val fields = VideoFields(model, request.opts)
-        val assignments = planForRoute(model, refs, imageIndexes, videoIndexes, fields, routeValue = null, axisKey = null)
-            ?: throw MediaException.BadRequest(unsupportedMessage(model, imageCount, videoCount))
+        var requirementMessage: String? = null
+        val assignments = planForRoute(
+            model = model,
+            request = request,
+            imageIndexes = imageIndexes,
+            videoIndexes = videoIndexes,
+            fields = fields,
+            routeValue = null,
+            axisKey = null,
+            onRequirementMiss = { requirementMessage = it },
+        ) ?: throw MediaException.BadRequest(requirementMessage ?: unsupportedMessage(model, imageCount, videoCount))
         return VideoReferencePlan(request.opts, assignments)
     }
 
     val routeParam = model.params.first { it.key == axis }
     val routeValues = routeParam.options.map { it.value }.filter { isVideoRouteValue(it, allowBareEdit = true) }
     val userValue = request.opts[axis]?.takeIf { it.isNotBlank() }
-    val candidates = if (userValue != null) {
-        listOf(userValue)
-    } else if (videoCount > 0) {
-        routeValues.sortedBy { videoRouteRank(it) }
-    } else {
-        routeValues.sortedBy { imageRouteRank(it, imageCount) }
+    val candidates = when {
+        userValue != null -> listOf(userValue)
+
+        // Images + videos are only accepted by a reference-to-video route.
+        mixed -> routeValues.filter { isReferenceRouteValue(it) }
+
+        else ->
+            routeValues
+                .filterNot { isTextOnlyRouteValue(it) }
+                .sortedBy { if (videoCount > 0) videoRouteRank(it) else imageRouteRank(it, imageCount) }
     }
 
+    var requirementMessage: String? = null
     for (routeValue in candidates) {
         val effectiveOpts = if (userValue != null) request.opts else request.opts + (axis to routeValue)
         val fields = VideoFields(model, effectiveOpts)
         // A candidate must be a declared operation of the model (an operation
         // without conditions, `when: {}`, matches any route — veo).
         if (model.operations.isNotEmpty() && fields.matchedOps.isEmpty()) continue
-        val assignments = planForRoute(model, refs, imageIndexes, videoIndexes, fields, routeValue, axis) ?: continue
+        val assignments = planForRoute(
+            model = model,
+            request = request,
+            imageIndexes = imageIndexes,
+            videoIndexes = videoIndexes,
+            fields = fields,
+            routeValue = routeValue,
+            axisKey = axis,
+            onRequirementMiss = { requirementMessage = it },
+        ) ?: continue
         return VideoReferencePlan(effectiveOpts, assignments)
     }
     val suffix = if (userValue != null) " при выбранном $axis=$userValue" else ""
-    throw MediaException.BadRequest(unsupportedMessage(model, imageCount, videoCount) + suffix)
+    throw MediaException.BadRequest(requirementMessage ?: unsupportedMessage(model, imageCount, videoCount) + suffix)
 }
 
 private fun unsupportedMessage(model: MediaModel, imageCount: Int, videoCount: Int): String = when {
@@ -148,6 +172,8 @@ private val STRONG_VIDEO_ROUTE_VALUES = setOf(
     "first-frame-to-video",
     "first-last-frame-to-video",
     "video-edit",
+    "extend",
+    "video-extend",
     "first_and_last_frames_2_video",
     "reference_2_video",
 )
@@ -155,15 +181,26 @@ private val STRONG_VIDEO_ROUTE_VALUES = setOf(
 /**
  * Route-looking values: `image-to-video`, `*-image-to-video` (flash-image-to-video),
  * `keyframe-to-video`, `reference-to-video`, `first-frame-to-video`,
- * `first-last-frame-to-video`, `video-edit`, the veo `*_2_VIDEO` family; bare
- * `edit` only when it comes from `operations[].when` (wan-2-7). Quality axes
- * (`std`, `pro`, `4K`, `speed`, `cost`, `normal`, `fun`, `spicy`) never match.
+ * `first-last-frame-to-video`, `video-edit`, `extend` (flux-3, pixverse-v6),
+ * the veo `*_2_VIDEO` family; bare `edit` only when it comes from
+ * `operations[].when` (wan-2-7). Quality axes (`std`, `pro`, `4K`, `speed`,
+ * `cost`, `normal`, `fun`, `spicy`) never match.
  */
 private fun isVideoRouteValue(value: String, allowBareEdit: Boolean): Boolean {
     val v = value.lowercase()
     if (v in STRONG_VIDEO_ROUTE_VALUES) return true
     if (v.endsWith("-image-to-video")) return true
     return allowBareEdit && v == "edit"
+}
+
+private fun isTextOnlyRouteValue(value: String): Boolean {
+    val v = value.lowercase()
+    return v == "text-to-video" || v == "text_2_video"
+}
+
+private fun isReferenceRouteValue(value: String): Boolean {
+    val v = value.lowercase()
+    return v == "reference-to-video" || v == "reference_2_video" || v.endsWith("-reference-to-video")
 }
 
 private fun imageRouteRank(raw: String, imageCount: Int): Int {
@@ -182,7 +219,7 @@ private fun imageRouteRank(raw: String, imageCount: Int): Int {
 
         v == "reference_2_video" -> if (imageCount >= 3) 30 else 50
 
-        v == "video-edit" || v == "edit" -> 60
+        v == "video-edit" || v == "edit" || v == "extend" || v == "video-extend" -> 60
 
         else -> 70
     }
@@ -192,7 +229,7 @@ private fun videoRouteRank(raw: String): Int {
     val v = raw.lowercase()
     return when {
         v == "reference-to-video" -> 10
-        v == "video-edit" || v == "edit" -> 20
+        v == "video-edit" || v == "edit" || v == "extend" || v == "video-extend" -> 20
         v == "text-to-video" || v == "text_2_video" -> 90
         else -> 40
     }
@@ -211,14 +248,21 @@ private class VideoFields(
         op.whenConditions.all { (axis, allowed) -> valueOf(axis)?.let { it in allowed } == true }
     }
 
-    private val anyOfRawKeys: Set<String> = matchedOps
+    /** Input fields named by any operation of the model: these belong to a route. */
+    private val routedFields: Set<String> = model.operations
         .flatMap { it.anyOf }
         .flatten()
-        .map { it.removePrefix("opts.") }
+        .map(::stripOpts)
         .filter { it.isNotBlank() }
         .toSet()
 
-    private val wildcardOperation: Boolean = matchedOps.any { it.anyOf.isEmpty() }
+    /** Input fields accepted by the operations matched under [effective]. */
+    private val matchedAnyOfFields: Set<String> = matchedOps
+        .flatMap { it.anyOf }
+        .flatten()
+        .map(::stripOpts)
+        .filter { it.isNotBlank() }
+        .toSet()
 
     private fun valueOf(axis: String): String? = effective[axis] ?: paramsByKey[axis]?.defaultValue
 
@@ -231,19 +275,46 @@ private class VideoFields(
     }
 
     /**
-     * A logical URL field is available when it exists in `params` with its
-     * `availableWhen` satisfied, or when the operation's `anyOf` names it
-     * (wan-3-0-prime lists `opts.image_url` without a `params` entry). When
-     * every matched operation carries `anyOf`, the field must be named there —
-     * [secondary] relaxes that for `last_frame_url`/`end_image_url` of a pair.
+     * A logical URL field is available when `params` declares it with its
+     * `availableWhen` satisfied (or the matched operation lists it in `anyOf`
+     * without a `params` entry). A field that some operation claims through
+     * `anyOf` belongs to that route: under a different route it is not
+     * available (happyhorse `video_url` belongs to `video-edit`, not
+     * `reference-to-video`). Fields no operation claims are supplementary
+     * (kling-v4-edit `reference_image_urls` next to a required `video_url`).
+     * [secondary] relaxes the route check for a pair's second frame.
      */
     fun isAvailable(logical: String, secondary: Boolean = false): Boolean {
         val inParams = paramsByKey.containsKey(logical)
-        val baseOk = if (inParams) paramAvailable(logical) else logical in anyOfRawKeys
-        if (!baseOk) return false
-        if (matchedOps.isEmpty() || wildcardOperation) return true
-        if (anyOfLists(anyOfRawKeys, logical)) return true
-        return secondary
+        val listedByMatched = logical in matchedAnyOfFields
+        val paramOk = inParams && paramAvailable(logical)
+        if (!paramOk && !listedByMatched) return false
+        if (logical in routedFields && matchedOps.isNotEmpty() && !listedByMatched && !secondary) return false
+        return true
+    }
+
+    /** True when a matched operation lists one of [logicalFields] in its `anyOf`. */
+    fun matchedOperationRequiresAny(logicalFields: List<String>): Boolean = matchedOps.any { op ->
+        op.anyOf.any { group -> group.any { stripOpts(it) in logicalFields } }
+    }
+
+    /**
+     * Checks the `anyOf` requirements of the matched operations against the
+     * planned assignments and the caller's `opts`. Returns a Russian message
+     * naming the missing input when no matched operation is satisfied.
+     */
+    fun requirementMessage(assignedFields: Set<String>, requestOpts: Map<String, String>): String? {
+        if (matchedOps.isEmpty()) return null
+        val provided = mutableSetOf<String>()
+        assignedFields.forEach { provided += fieldFamily(it) }
+        requestOpts.filterValues { it.isNotBlank() }.keys.forEach { provided += it }
+        val satisfied = matchedOps.any { op ->
+            op.anyOf.all { group -> group.any { stripOpts(it) in provided } }
+        }
+        if (satisfied) return null
+        val op = matchedOps.minByOrNull { it.anyOf.sumOf { group -> group.size } } ?: return null
+        val required = op.anyOf.joinToString("; ") { group -> group.joinToString(" или ") { stripOpts(it) } }
+        return "Модель ${model.id}: операция ${op.id} требует вход ($required) — добавьте его в opts"
     }
 
     fun capacity(logical: String, routeValue: String?): Int {
@@ -269,33 +340,39 @@ private class VideoFields(
     }
 }
 
-private fun anyOfLists(declared: Set<String>, logical: String): Boolean {
-    val candidates = when (logical) {
-        "image_url" -> listOf("image_url", "image_file_id", "image_base64")
-        "first_frame_url" -> listOf("first_frame_url", "first_frame_file_id")
-        "last_frame_url" -> listOf("last_frame_url", "last_frame_file_id")
-        "reference_image" -> listOf("reference_image", "reference_image_file_id", "reference_image_base64")
-        "input_urls" -> listOf("input_urls", "input_file_ids", "input_base64")
-        "reference_image_urls" -> listOf("reference_image_urls", "reference_image_file_ids")
-        "image_urls" -> listOf("image_urls", "input_file_ids")
-        "video_url" -> listOf("video_url", "video_file_id")
-        "reference_video_urls" -> listOf("reference_video_urls", "reference_video_file_ids")
-        else -> listOf(logical)
-    }
-    return candidates.any { it in declared }
+private fun stripOpts(raw: String): String = raw.removePrefix("opts.").trim()
+
+private val FIELD_FAMILIES: List<Set<String>> = listOf(
+    setOf("image_url", "image_file_id", "image_base64"),
+    setOf("first_frame_url", "first_frame_file_id"),
+    setOf("last_frame_url", "last_frame_file_id"),
+    setOf("reference_image", "reference_image_file_id", "reference_image_base64"),
+    setOf("input_urls", "input_file_ids", "input_base64"),
+    setOf("reference_image_urls", "reference_image_file_ids"),
+    setOf("image_urls", "input_file_ids"),
+    setOf("video_url", "video_file_id"),
+    setOf("reference_video_urls", "reference_video_file_ids"),
+)
+
+/** Every wire name that carries the same logical input as [field]. */
+private fun fieldFamily(field: String): Set<String> {
+    val family = FIELD_FAMILIES.firstOrNull { field in it } ?: return setOf(field)
+    return family + field
 }
 
 // ── Route planning ──────────────────────────────────────────────────────────
 
 private fun planForRoute(
     model: MediaModel,
-    refs: List<MediaReference>,
+    request: MediaJobRequest,
     imageIndexes: List<Int>,
     videoIndexes: List<Int>,
     fields: VideoFields,
     routeValue: String?,
     axisKey: String?,
+    onRequirementMiss: (String) -> Unit,
 ): List<ReferenceAssignment>? {
+    val refs = request.references
     if (axisKey == "generationType") {
         // veo-3.1: imageUrls only, 1–2 images for FIRST_AND_LAST_FRAMES_2_VIDEO,
         // 1–3 for REFERENCE_2_VIDEO; TEXT_2_VIDEO takes no references.
@@ -307,24 +384,35 @@ private fun planForRoute(
         }
         if (!fields.isAvailable("imageUrls")) return null
         if (imageIndexes.size > capacity) return null
-        return imageIndexes.map { index ->
+        val assignments = imageIndexes.map { index ->
             assignmentFor(model, index, refs[index], "imageUrls", plural = true)
         }
+        fields.requirementMessage(assignments.map { it.field }.toSet(), request.opts)?.let {
+            onRequirementMiss(it)
+            return null
+        }
+        return assignments
     }
 
-    val referenceStyle = isReferenceStyle(fields, routeValue)
+    val referenceStyle = isReferenceStyle(fields, routeValue) ||
+        (videoIndexes.isNotEmpty() && fields.isAvailable("reference_image_urls"))
     val assignments = mutableListOf<ReferenceAssignment>()
     if (imageIndexes.isNotEmpty()) {
         val images = if (referenceStyle) {
-            planReferenceStyleImages(model, refs, imageIndexes, fields, routeValue, strict = videoIndexes.isNotEmpty())
+            planReferenceStyleImages(model, refs, imageIndexes, fields, routeValue)
         } else {
             planNormalImages(model, refs, imageIndexes, fields, routeValue)
         } ?: return null
         assignments += images
     }
     if (videoIndexes.isNotEmpty()) {
-        val videos = planVideoReferencesOfModel(model, refs, videoIndexes, fields) ?: return null
+        val videos = planVideoReferencesOfModel(model, refs, videoIndexes, fields, referenceStyle) ?: return null
         assignments += videos
+    }
+    val missing = fields.requirementMessage(assignments.map { it.field }.toSet(), request.opts)
+    if (missing != null) {
+        onRequirementMiss(missing)
+        return null
     }
     return assignments.sortedBy { it.referenceIndex }
 }
@@ -341,7 +429,6 @@ private fun planReferenceStyleImages(
     indexes: List<Int>,
     fields: VideoFields,
     routeValue: String?,
-    strict: Boolean,
 ): List<ReferenceAssignment>? {
     val count = indexes.size
     if (fields.isAvailable("reference_image_urls")) {
@@ -352,7 +439,9 @@ private fun planReferenceStyleImages(
             }
         }
     }
-    if (strict) return null
+    // Fall back to single/plural fields the route declares (`image_url`,
+    // `image_urls`, `input_urls`); gemini-omni-flash-1-1-flow declares
+    // `image_urls` only under `input=reference-to-video`.
     return planNormalImages(model, refs, indexes, fields, routeValue)
 }
 
@@ -412,8 +501,23 @@ private fun planVideoReferencesOfModel(
     refs: List<MediaReference>,
     indexes: List<Int>,
     fields: VideoFields,
+    referenceStyle: Boolean,
 ): List<ReferenceAssignment>? {
     val count = indexes.size
+    val prefersVideoUrl = fields.matchedOperationRequiresAny(VIDEO_URL_FIELDS) || !referenceStyle
+    if (prefersVideoUrl && fields.isAvailable("video_url")) {
+        val rest = count - 1
+        if (rest == 0) {
+            return listOf(assignmentFor(model, indexes[0], refs[indexes[0]], "video_url", plural = false))
+        }
+        if (fields.isAvailable("reference_video_urls") && fields.capacity("reference_video_urls", routeValue = null) >= rest) {
+            return listOf(
+                assignmentFor(model, indexes[0], refs[indexes[0]], "video_url", plural = false),
+            ) + indexes.drop(1).map { index ->
+                assignmentFor(model, index, refs[index], "reference_video_urls", plural = true)
+            }
+        }
+    }
     if (fields.isAvailable("reference_video_urls")) {
         val capacity = fields.capacity("reference_video_urls", routeValue = null)
         if (count <= capacity) {
@@ -428,6 +532,7 @@ private fun planVideoReferencesOfModel(
     return null
 }
 
+private val VIDEO_URL_FIELDS = listOf("video_url", "video_file_id")
 private val SINGLE_IMAGE_FIELDS = listOf("image_url", "first_frame_url", "reference_image")
 private val SECOND_IMAGE_FIELDS = listOf("last_frame_url", "end_image_url")
 private val PLURAL_IMAGE_FIELDS = listOf("input_urls", "image_urls", "reference_image_urls")

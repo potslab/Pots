@@ -56,6 +56,10 @@ class VideoReferenceMappingTest {
 
     private fun remote(name: String) = MediaReference(url = "https://example.test/$name.png")
 
+    private fun localVideo() = MediaReference(base64DataUri = "data:video/mp4;base64,AAAA", isVideo = true)
+
+    private fun remoteVideo(name: String = "v") = MediaReference(url = "https://example.test/$name.mp4", isVideo = true)
+
     private fun body(
         modelId: String,
         references: List<MediaReference>,
@@ -336,6 +340,163 @@ class VideoReferenceMappingTest {
                 body(id, listOf(local("a"), local("b")))
             }
             assertTrue(failure.message.orEmpty().contains(id), "$id is named in the error: ${failure.message}")
+        }
+    }
+
+    // ── mixed image + video, edit models, extend, required inputs ───────────
+
+    @Test
+    fun wan27MixedReferencesUseReferenceRouteWithSingleImageField() {
+        val o = opts(body("wan-2-7", listOf(local("img"), localVideo()), uploaded = mapOf(1 to "file-pv-vid")))
+        assertEquals("reference-to-video", o.text("mode"))
+        assertEquals("data:image/png;base64,AAAA", o.text("image_base64"))
+        assertEquals("file-pv-vid", o.text("video_file_id"))
+    }
+
+    @Test
+    fun geminiOmniFlashFlowMixedReferencesUseImageUrlsAndReferenceVideo() {
+        val o = opts(body("gemini-omni-flash-1-1-flow", listOf(remote("a"), remoteVideo())))
+        assertEquals("reference-to-video", o.text("input"))
+        assertEquals(listOf("https://example.test/a.png"), o.array("image_urls"))
+        assertEquals(listOf("https://example.test/v.mp4"), o.array("reference_video_urls"))
+    }
+
+    @Test
+    fun happyhorseMixedReferencesAreRefused() {
+        val failure = assertFailsWith<MediaException.BadRequest> {
+            body("happyhorse", listOf(local("img"), localVideo()), uploaded = mapOf(0 to "f1", 1 to "f2"))
+        }
+        assertTrue(failure.message.orEmpty().contains("happyhorse"), failure.message.orEmpty())
+    }
+
+    @Test
+    fun klingV4EditAcceptsImageReferenceBesideVideo() {
+        val uploaded = mapOf(0 to "file-pv-img", 1 to "file-pv-vid")
+        listOf("kling-v4-edit", "kling-v4-flash-edit").forEach { id ->
+            val o = opts(body(id, listOf(local("img"), localVideo()), uploaded = uploaded))
+            assertEquals("file-pv-vid", o.text("video_file_id"), id)
+            assertEquals(listOf("file-pv-img"), o.array("reference_image_file_ids"), id)
+        }
+    }
+
+    @Test
+    fun editModelWithOnlyImageReportsTheRequiredVideoInput() {
+        val failure = assertFailsWith<MediaException.BadRequest> {
+            body("kling-v4-edit", listOf(local("img")), uploaded = mapOf(0 to "file-pv-img"))
+        }
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("video_url"), "message names required video input: $message")
+        assertFalse(message.contains("не поддерживает 1 изображений"), message)
+    }
+
+    @Test
+    fun klingV3OmniTransformationMapsImageAndVideo() {
+        val o = opts(
+            body(
+                "kling-v3-omni-transformation",
+                listOf(local("img"), localVideo()),
+                uploaded = mapOf(0 to "file-pv-img", 1 to "file-pv-vid"),
+            ),
+        )
+        assertEquals("file-pv-vid", o.text("video_file_id"))
+        assertEquals("data:image/png;base64,AAAA", o.text("image_base64"))
+    }
+
+    @Test
+    fun pVideoEditMapsImageReferenceAndVideo() {
+        val o = opts(
+            body(
+                "p-video-edit",
+                listOf(local("img"), localVideo()),
+                uploaded = mapOf(0 to "file-pv-img", 1 to "file-pv-vid"),
+            ),
+        )
+        assertEquals("file-pv-vid", o.text("video_file_id"))
+        assertEquals(listOf("data:image/png;base64,AAAA"), o.array("input_base64"))
+    }
+
+    @Test
+    fun ltxAudioToVideoNamesTheRequiredAudioInput() {
+        val failure = assertFailsWith<MediaException.BadRequest> {
+            body("ltx-2.5-audio-to-video", listOf(local("img")))
+        }
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("audio_url"), "message names required audio input: $message")
+    }
+
+    @Test
+    fun flux3AndPixverseV6VideoOnlyUseExtendRoute() {
+        listOf("flux-3", "pixverse-v6").forEach { id ->
+            val localBody = opts(body(id, listOf(localVideo()), uploaded = mapOf(0 to "file-pv-vid")))
+            assertEquals("extend", localBody.text("mode"), id)
+            assertEquals("file-pv-vid", localBody.text("video_file_id"), id)
+
+            val urlBody = opts(body(id, listOf(remoteVideo())))
+            assertEquals("extend", urlBody.text("mode"), id)
+            assertEquals("https://example.test/v.mp4", urlBody.text("video_url"), id)
+        }
+    }
+
+    @Test
+    fun pixverseV6ImageRoutesUseInputUrlsAndRefuseUnsupportedReferenceArray() {
+        val two = opts(body("pixverse-v6", listOf(local("a"), local("b"))))
+        assertEquals("image-to-video", two.text("mode"))
+        assertEquals(listOf("data:image/png;base64,AAAA", "data:image/png;base64,AAAA"), two.array("input_base64"))
+
+        val failure = assertFailsWith<MediaException.BadRequest> {
+            body("pixverse-v6", listOf(local("a"), local("b"), local("c")))
+        }
+        assertTrue(failure.message.orEmpty().contains("pixverse-v6"), failure.message.orEmpty())
+    }
+
+    @Test
+    fun everyVideoModelPlansOrRefusesCleanlyAcrossScenarios() {
+        val known = setOf(
+            "image_url", "image_base64", "first_frame_url", "first_frame_file_id",
+            "last_frame_url", "last_frame_file_id", "end_image_url", "reference_image",
+            "input_urls", "input_base64", "reference_image_urls", "reference_image_file_ids",
+            "image_urls", "input_file_ids", "imageUrls", "video_url", "video_file_id",
+            "reference_video_urls", "reference_video_file_ids",
+        )
+        val scenarios = listOf(
+            listOf(local("a")),
+            listOf(local("a"), local("b")),
+            listOf(local("a"), local("b"), local("c")),
+            listOf(remote("a")),
+            listOf(remote("a"), remote("b")),
+            listOf(remote("a"), remote("b"), remote("c")),
+            listOf(localVideo()),
+            listOf(local("a"), localVideo()),
+        )
+        val videoModels = catalog.filter { it.kind == MediaKind.Video }
+        assertEquals(99, videoModels.size)
+        videoModels.forEach { model ->
+            val declared = model.params.map { it.key }.toSet() +
+                model.operations.flatMap { it.anyOf }.flatten().map { it.removePrefix("opts.") }
+            val families = listOf(
+                setOf("image_url", "image_file_id", "image_base64"),
+                setOf("first_frame_url", "first_frame_file_id"),
+                setOf("last_frame_url", "last_frame_file_id"),
+                setOf("input_urls", "input_file_ids", "input_base64"),
+                setOf("reference_image_urls", "reference_image_file_ids"),
+                setOf("image_urls", "input_file_ids"),
+                setOf("video_url", "video_file_id"),
+                setOf("reference_video_urls", "reference_video_file_ids"),
+            )
+            // Documented format variants (image_base64, *_file_id, …) are wire
+            // keys of the logical URL field declared by the catalog.
+            val accepted = declared + families.filter { family -> family.any { it in declared } }.flatten()
+            scenarios.forEach scenario@{ refs ->
+                val plan = try {
+                    planVideoReferences(model, MediaJobRequest(model = model.id, prompt = "тест", references = refs))
+                } catch (e: MediaException.BadRequest) {
+                    return@scenario
+                }
+                plan.assignments.forEach { assignment ->
+                    assertTrue(assignment.field in known, "${model.id}: unknown field ${assignment.field}")
+                    assertTrue(assignment.field in accepted, "${model.id}: field ${assignment.field} is not declared by the catalog")
+                }
+            }
         }
     }
 
