@@ -2,9 +2,13 @@ package com.pusios.pots.media
 
 import com.pusios.pots.httpClient
 import com.pusios.pots.readAppStorageBytes
+import com.pusios.pots.update.sha256Hex
+import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.delete
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -12,7 +16,11 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -21,6 +29,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,9 +46,10 @@ import kotlin.uuid.Uuid
  */
 class PlusVibeMediaProvider(
     private val baseUrl: String = "https://plusvibeapi.ru",
+    clientOverride: HttpClient? = null,
 ) : MediaProvider {
 
-    private val client = httpClient {
+    private val client: HttpClient = clientOverride ?: httpClient {
         install(HttpTimeout) {
             requestTimeoutMillis = 180_000
             socketTimeoutMillis = 180_000
@@ -51,6 +61,10 @@ class PlusVibeMediaProvider(
 
     /** Catalog cache for reference mapping: which opts keys each model accepts. */
     private val modelsById = mutableMapOf<String, MediaModel>()
+
+    /** Files API ids of already uploaded bytes, keyed by `mime:sha256`; shared by quote and submit. */
+    private val uploadedFileIds = mutableMapOf<String, String>()
+    private val uploadedFilesMutex = Mutex()
 
     override suspend fun listModels(apiKey: String): List<MediaModel> {
         val body = client.get("$baseUrl/api/media-catalog") { authed(apiKey) }.bodyAsText()
@@ -104,7 +118,7 @@ class PlusVibeMediaProvider(
         val body = client.post("$baseUrl/api/media/price") {
             authed(apiKey)
             contentType(ContentType.Application.Json)
-            setBody(buildGenerateBody(request).toString())
+            setBody(prepareGenerateBody(apiKey, request).toString())
         }.bodyAsText()
         val root = json.parseToJsonElement(body).jsonObject
         val price = root["priceRub"]?.jsonPrimitive?.doubleOrNull
@@ -125,7 +139,7 @@ class PlusVibeMediaProvider(
             authed(apiKey)
             contentType(ContentType.Application.Json)
             request.idempotencyKey?.takeIf { it.isNotBlank() }?.let { header("Idempotency-Key", it) }
-            setBody(buildGenerateBody(request).toString())
+            setBody(prepareGenerateBody(apiKey, request).toString())
         }
         val body = response.bodyAsText()
         if (response.status.value == 202) {
@@ -242,18 +256,33 @@ class PlusVibeMediaProvider(
         if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey")
     }
 
-    /** Internal for tests: the exact JSON body sent to `/api/media/generate` and `/api/media/price`. */
-    internal fun buildGenerateBody(request: MediaJobRequest): JsonObject {
+    /**
+     * The exact JSON body sent to `/api/media/generate` and `/api/media/price`.
+     * Video models with catalog operations and references go through
+     * [planVideoReferences]; everything else keeps the legacy image mapping.
+     */
+    internal fun buildGenerateBody(request: MediaJobRequest, uploadedFileIds: Map<Int, String> = emptyMap()): JsonObject {
         val optsMap = mutableMapOf<String, JsonElement>()
-        request.opts.forEach { (k, v) -> optsMap[k] = JsonPrimitive(v) }
-        appendReferences(optsMap, request)
-        // Only a route the model itself declares, and only one of its own
-        // family: a foreign value (image-to-image on nano-banana) is a hard
-        // 422. No route of that family → no key at all, the provider default
-        // stands (see MediaModeOptions.kt).
-        val mode = modelsById[request.model]?.modeForReferences()
-        if (mode != null && request.references.isNotEmpty() && "mode" !in request.opts) {
-            optsMap["mode"] = JsonPrimitive(mode)
+        val modelInfo = modelsById[request.model]
+        val planned = modelInfo != null &&
+            modelInfo.kind == MediaKind.Video &&
+            modelInfo.operations.isNotEmpty() &&
+            request.references.isNotEmpty()
+        if (planned && modelInfo != null) {
+            val plan = planVideoReferences(modelInfo, request)
+            plan.opts.forEach { (k, v) -> optsMap[k] = JsonPrimitive(v) }
+            appendPlannedReferences(optsMap, plan, request, uploadedFileIds)
+        } else {
+            request.opts.forEach { (k, v) -> optsMap[k] = JsonPrimitive(v) }
+            appendReferences(optsMap, request)
+            // Only a route the model itself declares, and only one of its own
+            // family: a foreign value (image-to-image on nano-banana) is a hard
+            // 422. No route of that family → no key at all, the provider default
+            // stands (see MediaModeOptions.kt).
+            val mode = modelInfo?.modeForReferences()
+            if (mode != null && request.references.isNotEmpty() && "mode" !in request.opts) {
+                optsMap["mode"] = JsonPrimitive(mode)
+            }
         }
         val map = mutableMapOf<String, JsonElement>()
         map["model"] = JsonPrimitive(request.model)
@@ -263,6 +292,143 @@ class PlusVibeMediaProvider(
         request.maxPriceRub?.let { map["max_price_rub"] = JsonPrimitive(it) }
         return JsonObject(map)
     }
+
+    /**
+     * Suspend sibling of [buildGenerateBody]: uploads every video reference the
+     * plan routes through Files API and returns the body quote and submit share
+     * (same request → same uploads from the cache → identical body). Non-video
+     * models simply call [buildGenerateBody]; no network for inline formats.
+     */
+    internal suspend fun prepareGenerateBody(apiKey: String, request: MediaJobRequest): JsonObject {
+        val model = modelsById[request.model]
+        val planned = model != null &&
+            model.kind == MediaKind.Video &&
+            model.operations.isNotEmpty() &&
+            request.references.isNotEmpty()
+        if (!planned || model == null) return buildGenerateBody(request)
+        val plan = planVideoReferences(model, request)
+        val ids = mutableMapOf<Int, String>()
+        plan.assignments.filter { it.format == ReferenceFormat.FILE_ID }.forEach { assignment ->
+            val ref = request.references[assignment.referenceIndex]
+            val payload = referencePayload(ref)
+                ?: throw MediaException.BadRequest("Референс недоступен: файл не найден или не читается")
+            val id = uploadReferenceFile(apiKey, payload.bytes, payload.mime, payload.extension)
+            ids[assignment.referenceIndex] = id
+        }
+        return buildGenerateBody(request, ids)
+    }
+
+    private fun appendPlannedReferences(
+        opts: MutableMap<String, JsonElement>,
+        plan: VideoReferencePlan,
+        request: MediaJobRequest,
+        uploadedFileIds: Map<Int, String>,
+    ) {
+        plan.assignments.forEach { assignment ->
+            val ref = request.references[assignment.referenceIndex]
+            val value = when (assignment.format) {
+                ReferenceFormat.URL -> normalizeReferenceUrl(ref)
+                    ?: throw MediaException.BadRequest(
+                        "Референс ${assignment.referenceIndex + 1}: поле ${assignment.field} принимает только публичную https-ссылку",
+                    )
+
+                ReferenceFormat.BASE64 -> resolveDataUri(ref)
+                    ?: throw MediaException.BadRequest("Референс недоступен: файл не найден или не читается")
+
+                ReferenceFormat.FILE_ID -> uploadedFileIds[assignment.referenceIndex]
+                    ?: throw MediaException.BadRequest(
+                        "Референс ${assignment.referenceIndex + 1} требует загрузки в Files API (${assignment.field})",
+                    )
+
+                ReferenceFormat.UNSUPPORTED -> throw MediaException.BadRequest(
+                    assignment.message ?: "Модель ${request.model} не поддерживает этот референс",
+                )
+            }
+            if (assignment.plural) {
+                opts.appendToArray(assignment.field, value)
+            } else {
+                if (opts.containsKey(assignment.field)) {
+                    throw MediaException.BadRequest("Поле ${assignment.field} не может принимать два значения")
+                }
+                opts[assignment.field] = JsonPrimitive(value)
+            }
+        }
+    }
+
+    private class ReferencePayload(val bytes: ByteArray, val mime: String, val extension: String)
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun referencePayload(ref: MediaReference): ReferencePayload? {
+        val dataUri = ref.base64DataUri ?: ref.url?.takeIf { it.startsWith("data:") }
+        if (dataUri != null) {
+            val header = dataUri.substringAfter("data:", missingDelimiterValue = "")
+            val mime = header.substringBefore(';', missingDelimiterValue = "application/octet-stream")
+                .ifBlank { "application/octet-stream" }
+            val body = dataUri.substringAfter(";base64,", missingDelimiterValue = "")
+            if (body.isEmpty()) return null
+            val bytes = runCatching { Base64.decode(body) }.getOrNull() ?: return null
+            return ReferencePayload(bytes, mime, fileExtensionForMime(mime))
+        }
+        val path = ref.localPath ?: return null
+        val bytes = readAppStorageBytes(path) ?: return null
+        val mime = mediaMimeForPath(path)
+        val ext = path.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+            .takeIf { it in setOf("png", "jpg", "jpeg", "webp", "mp4", "mov") }
+            ?: fileExtensionForMime(mime)
+        return ReferencePayload(bytes, mime, ext)
+    }
+
+    /**
+     * Uploads one reference through `POST /v1/files` (`purpose=user_data`, ≤ 95 MiB)
+     * and returns its opaque `file-pv-…` id. Cached by `mime:sha256(bytes)` so a
+     * quote followed by submit uploads each file once; failures are not cached.
+     */
+    internal suspend fun uploadReferenceFile(apiKey: String, bytes: ByteArray, mime: String, extension: String): String {
+        if (bytes.size > MAX_UPLOAD_FILE_BYTES) {
+            throw MediaException.BadRequest(
+                "Файл референса больше ${MAX_UPLOAD_FILE_BYTES / 1024 / 1024} МБ — выбери файл меньше",
+            )
+        }
+        val cacheKey = "$mime:" + sha256Hex(bytes)
+        return uploadedFilesMutex.withLock {
+            uploadedFileIds[cacheKey]?.let { return@withLock it }
+            val response = client.post("$baseUrl/v1/files") {
+                authed(apiKey)
+                setBody(
+                    MultiPartFormDataContent(
+                        formData {
+                            append("purpose", "user_data")
+                            append(
+                                "file",
+                                bytes,
+                                Headers.build {
+                                    append(HttpHeaders.ContentType, mime)
+                                    append(HttpHeaders.ContentDisposition, "filename=\"ref.$extension\"")
+                                },
+                            )
+                        },
+                    ),
+                )
+            }
+            val body = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                MediaLog.w("File upload failed: HTTP ${response.status.value} size=${bytes.size} mime=$mime")
+                throw mapError(response.status.value, body)
+            }
+            val id = parseUploadedFileId(body)
+                ?: throw MediaException.Unknown("Files API returned no file id")
+            uploadedFileIds[cacheKey] = id
+            MediaLog.i("Uploaded reference: size=${bytes.size} mime=$mime id=$id")
+            id
+        }
+    }
+
+    private fun parseUploadedFileId(body: String): String? = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val direct = (root["id"] as? JsonPrimitive)?.contentOrNull ?: (root["file_id"] as? JsonPrimitive)?.contentOrNull
+        val nested = ((root["file"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+        (direct ?: nested)?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     /**
      * Maps user references onto the model's own opts keys (URL fields accept
@@ -406,7 +572,44 @@ class PlusVibeMediaProvider(
             acceptsVideoReference = acceptsVideo,
             acceptsAudioReference = acceptsAudio,
             imageInputModes = parseImageInputModes(obj),
+            operations = parseOperations(obj),
         )
+    }
+
+    /**
+     * Video route operations from `requiredInputs.operations[]`. Every step is
+     * a safe cast: a broken element (or field) is skipped — the model survives
+     * catalog drift.
+     */
+    private fun parseOperations(obj: JsonObject): List<MediaModelOperation> {
+        val operations = ((obj["requiredInputs"] as? JsonObject)?.get("operations") as? JsonArray) ?: return emptyList()
+        return operations.mapNotNull { el ->
+            val op = el as? JsonObject ?: return@mapNotNull null
+            val id = (op["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val whenMap = (op["when"] as? JsonObject).orEmpty()
+                .mapValues { (_, value) -> value.conditionValues() }
+                .filterValues { it.isNotEmpty() }
+            val allOf = (op["allOf"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                ?.toSet()
+                .orEmpty()
+            val anyOf = (op["anyOf"] as? JsonArray)
+                ?.mapNotNull { group ->
+                    (group as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        ?.takeIf { it.isNotEmpty() }
+                }
+                .orEmpty()
+            val exactlyOneOf = (op["exactlyOneOf"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                ?.toSet()
+                .orEmpty()
+            if (id.isBlank() && whenMap.isEmpty() && allOf.isEmpty() && anyOf.isEmpty() && exactlyOneOf.isEmpty()) {
+                null
+            } else {
+                MediaModelOperation(id, whenMap, allOf, anyOf, exactlyOneOf)
+            }
+        }
     }
 
     /**
@@ -482,10 +685,23 @@ class PlusVibeMediaProvider(
         // from the richer `axes` array are re-attached afterwards (quality
         // selector default and flat-price detection need them, spec §19.1).
         val axisOptionPrices = linkedMapOf<String, Map<String, Double>>()
-        fun add(key: String, label: String, type: String, defaultValue: String?, options: List<MediaCapValue>, required: Boolean) {
+        fun add(
+            key: String,
+            label: String,
+            type: String,
+            defaultValue: String?,
+            options: List<MediaCapValue>,
+            required: Boolean,
+            availableWhen: Map<String, Set<String>>,
+            maxItems: Int?,
+        ) {
             if (key.isBlank() || merged.containsKey(key)) return
-            merged[key] = MediaParamDef(key, label, type, defaultValue, options, required)
+            merged[key] = MediaParamDef(key, label, type, defaultValue, options, required, availableWhen, maxItems)
         }
+        fun availableWhen(o: JsonObject): Map<String, Set<String>> = (o["availableWhen"] as? JsonObject).orEmpty()
+            .mapValues { (_, value) -> value.conditionValues() }
+            .filterValues { it.isNotEmpty() }
+        fun maxItems(o: JsonObject): Int? = ((o["maxItems"] ?: o["max"]) as? JsonPrimitive)?.intOrNull
         fun fromAxes(arr: JsonArray?) {
             arr?.forEach { el ->
                 val o = el as? JsonObject ?: return@forEach
@@ -500,7 +716,16 @@ class PlusVibeMediaProvider(
                     }
                 }.orEmpty()
                 axisOptionPrices[key] = options.mapNotNull { option -> option.priceRub?.let { option.value to it } }.toMap()
-                add(key, label, type, defaultValue, options, o["required"]?.jsonPrimitive?.booleanOrNull == true)
+                add(
+                    key,
+                    label,
+                    type,
+                    defaultValue,
+                    options,
+                    o["required"]?.jsonPrimitive?.booleanOrNull == true,
+                    availableWhen(o),
+                    maxItems(o),
+                )
             }
         }
         fun fromParams(arr: JsonArray?) {
@@ -513,7 +738,16 @@ class PlusVibeMediaProvider(
                 val rawOptions = (o["options"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
                 val labels = (o["optionLabels"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
                 val options = rawOptions.mapIndexed { idx, v -> MediaCapValue(v, labels.getOrElse(idx) { v }) }
-                add(key, label, type, defaultValue, options, o["required"]?.jsonPrimitive?.booleanOrNull == true)
+                add(
+                    key,
+                    label,
+                    type,
+                    defaultValue,
+                    options,
+                    o["required"]?.jsonPrimitive?.booleanOrNull == true,
+                    availableWhen(o),
+                    maxItems(o),
+                )
             }
         }
         fromParams(obj["params"] as? JsonArray)
@@ -547,6 +781,8 @@ class PlusVibeMediaProvider(
             429 -> MediaException.RateLimited(detail = detail)
 
             410 -> MediaException.Expired(detail)
+
+            413 -> MediaException.BadRequest(detail ?: "Файл слишком большой")
 
             503 -> MediaException.Unavailable(detail)
 

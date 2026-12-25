@@ -38,6 +38,26 @@ data class MediaParamDef(
     val defaultValue: String? = null,
     val options: List<MediaCapValue> = emptyList(),
     val required: Boolean = false,
+    /** Axes of `opts` this parameter is only available under (`{"input": {"image-to-video"}}`). */
+    val availableWhen: Map<String, Set<String>> = emptyMap(),
+    /** How many items an array parameter accepts; null when the catalog is silent. */
+    val maxItems: Int? = null,
+)
+
+/**
+ * One route of a video model from `requiredInputs.operations[]`:
+ * `{id, when: {axis: value}, allOf, anyOf, exactlyOneOf}`. [whenConditions]
+ * holds the opts that select the route (`input=image-to-video`), [anyOf] lists
+ * groups of input fields at least one of which the operation needs
+ * (`opts.image_url`, `opts.first_frame_file_id`, …).
+ */
+@Immutable
+data class MediaModelOperation(
+    val id: String = "",
+    val whenConditions: Map<String, Set<String>> = emptyMap(),
+    val allOf: Set<String> = emptySet(),
+    val anyOf: List<List<String>> = emptyList(),
+    val exactlyOneOf: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -99,6 +119,8 @@ data class MediaModel(
      * [modeForReferences]; empty when the shape is absent or drifts.
      */
     val imageInputModes: Set<String> = emptySet(),
+    /** Video route operations from `requiredInputs.operations[]`; empty on drifted catalogs. */
+    val operations: List<MediaModelOperation> = emptyList(),
 )
 
 @Immutable

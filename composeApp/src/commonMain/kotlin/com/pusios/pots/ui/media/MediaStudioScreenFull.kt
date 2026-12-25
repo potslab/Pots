@@ -365,7 +365,8 @@ fun MediaStudioScreenFull(
         scope.launch {
             val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@launch
             val isVideo = file.name.endsWith(".mp4", ignoreCase = true) || file.name.endsWith(".mov", ignoreCase = true)
-            val path = "media/refs/${kotlin.time.Clock.System.now().toEpochMilliseconds()}." + if (isVideo) "mp4" else "png"
+            val ext = com.pusios.pots.media.referenceFileExtension(file.name, isVideo)
+            val path = "media/refs/${kotlin.time.Clock.System.now().toEpochMilliseconds()}.$ext"
             if (com.pusios.pots.writeAppStorageBytes(path, bytes)) {
                 viewModel.addReference(MediaReference(localPath = path, isVideo = isVideo))
             }
@@ -411,10 +412,12 @@ fun MediaStudioScreenFull(
                             onAddReference = { referencePicker.launch() },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
-                        // Honest reference support: the model declares `mode` but no
-                        // route of its own family, so the request carries no mode and
-                        // the provider default applies (see MediaModeOptions.kt).
-                        if (currentModel != null && currentModel.modeHasNoReferenceRoute()) {
+                        // Honest reference support for image/3d: the model declares `mode`
+                        // but no route of its own family, so the request carries no mode
+                        // and the provider default applies (see MediaModeOptions.kt).
+                        // Video models pick a route from the catalog operations instead
+                        // (VideoReferences.kt), so the old warning is false for them.
+                        if (currentModel != null && currentModel.kind != MediaKind.Video && currentModel.modeHasNoReferenceRoute()) {
                             Text(
                                 text = "Модель ${currentModel.id} не переключается в режим референса — запрос уйдёт без него",
                                 style = MaterialTheme.typography.bodySmall,
