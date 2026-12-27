@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 
 /** One HTTP request as the MCP endpoint sees it; headers are lower-cased. */
 data class DeviceHttpRequest(
@@ -49,6 +50,14 @@ class DeviceMcpEndpoint(
     private val legacyVersions: List<String> = listOf("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"),
     /** Idle lifetime of a legacy `Mcp-Session-Id`; sessions are stateless state we can forget. */
     private val legacySessionTtlSeconds: Long = 30 * 60L,
+    /** Inbound request budget: refuses bursts beyond the protocol defaults with `429`. */
+    private val rateLimiter: DeviceRateLimiter = DeviceRateLimiter(
+        DeviceControlProtocol.MAX_REQUESTS_PER_WINDOW,
+        DeviceControlProtocol.RATE_LIMIT_WINDOW_SECONDS,
+        clock,
+    ),
+    /** Concurrent `tools/call` executions; a fifth concurrent call gets `429` instead of a queue. */
+    private val concurrentCalls: Semaphore = Semaphore(DeviceControlProtocol.MAX_CONCURRENT_CALLS),
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -60,6 +69,40 @@ class DeviceMcpEndpoint(
     private val legacySessions = ConcurrentHashMap<String, Long>()
 
     fun handle(request: DeviceHttpRequest): DeviceHttpResponse {
+        if (!rateLimiter.tryAcquire()) {
+            return DeviceHttpResponse(
+                status = 429,
+                headers =
+                mapOf(
+                    "Content-Type" to "application/json",
+                    "Retry-After" to rateLimiter.retryAfterSeconds().toString(),
+                ),
+                body =
+                errorBody(
+                    null,
+                    RATE_LIMITED,
+                    "Rate limit exceeded: at most ${DeviceControlProtocol.MAX_REQUESTS_PER_WINDOW} requests per " +
+                        "${DeviceControlProtocol.RATE_LIMIT_WINDOW_SECONDS} seconds",
+                ).toString(),
+            )
+        }
+        val response = handleRequest(request)
+        if (response.body.encodeToByteArray().size > DeviceControlProtocol.MAX_RESPONSE_BYTES) {
+            return DeviceHttpResponse(
+                status = 200,
+                headers = mapOf("Content-Type" to "application/json"),
+                body =
+                errorBody(
+                    null,
+                    INTERNAL_ERROR,
+                    "Response exceeds the agent limit of ${DeviceControlProtocol.MAX_RESPONSE_BYTES} bytes",
+                ).toString(),
+            )
+        }
+        return response
+    }
+
+    private fun handleRequest(request: DeviceHttpRequest): DeviceHttpResponse {
         if (request.method != "POST") {
             return DeviceHttpResponse(405, mapOf("Allow" to "POST"))
         }
@@ -300,6 +343,14 @@ class DeviceMcpEndpoint(
             tools.find(name)
                 ?: return rpcError(200, id, INVALID_PARAMS, "Invalid params: unknown tool '$name'")
         val arguments = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+        if (!concurrentCalls.tryAcquire()) {
+            return rpcError(
+                429,
+                id,
+                RATE_LIMITED,
+                "Too many concurrent tool calls (limit ${DeviceControlProtocol.MAX_CONCURRENT_CALLS})",
+            )
+        }
         val startedAt = clock()
         val startedNanos = System.nanoTime()
         return try {
@@ -312,6 +363,7 @@ class DeviceMcpEndpoint(
                     summary = summarize(arguments),
                     ok = true,
                     durationMs = durationMs,
+                    destructive = tool.destructive,
                 ),
             )
             rpcResult(id, toolResult(result.toString(), result, isError = false, legacy = legacy))
@@ -325,12 +377,15 @@ class DeviceMcpEndpoint(
                     ok = false,
                     durationMs = durationMs,
                     error = e.message,
+                    destructive = tool.destructive,
                 ),
             )
             rpcResult(
                 id,
                 toolResult(e.message ?: "tool failed", null, isError = true, legacy = legacy),
             )
+        } finally {
+            concurrentCalls.release()
         }
     }
 
@@ -386,22 +441,28 @@ class DeviceMcpEndpoint(
         code: Int,
         message: String,
         data: JsonElement? = null,
-    ): DeviceHttpResponse {
-        val body =
+    ): DeviceHttpResponse = DeviceHttpResponse(
+        status,
+        mapOf("Content-Type" to "application/json"),
+        errorBody(id, code, message, data).toString(),
+    )
+
+    private fun errorBody(
+        id: JsonElement?,
+        code: Int,
+        message: String,
+        data: JsonElement? = null,
+    ): JsonObject = buildJsonObject {
+        put("jsonrpc", JsonPrimitive("2.0"))
+        put("id", id ?: JsonNull)
+        put(
+            "error",
             buildJsonObject {
-                put("jsonrpc", JsonPrimitive("2.0"))
-                put("id", id ?: JsonNull)
-                put(
-                    "error",
-                    buildJsonObject {
-                        put("code", JsonPrimitive(code))
-                        put("message", JsonPrimitive(message))
-                        if (data != null) put("data", data)
-                    },
-                )
-            }
-        val headers = if (status in 200..299) mapOf("Content-Type" to "application/json") else emptyMap()
-        return DeviceHttpResponse(status, headers, body.toString())
+                put("code", JsonPrimitive(code))
+                put("message", JsonPrimitive(message))
+                if (data != null) put("data", data)
+            },
+        )
     }
 
     private fun summarize(arguments: JsonObject): String {
@@ -423,6 +484,8 @@ class DeviceMcpEndpoint(
         const val PARSE_ERROR = -32700
         const val HEADER_MISMATCH = -32020
         const val UNSUPPORTED_PROTOCOL_VERSION = -32022
+        const val RATE_LIMITED = -32029
+        const val INTERNAL_ERROR = -32603
 
         private const val BASE64_PREFIX = "=?base64?"
         private const val BASE64_SUFFIX = "?="

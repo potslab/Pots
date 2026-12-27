@@ -206,8 +206,15 @@ object DeviceCrypto {
                     init(store, keyPassword)
                 }.keyManagers
             }
-        return SSLContext.getInstance("TLSv1.3").apply {
+        return sslContextInstance().apply {
             init(keyManagers, arrayOf(trustFactory()), SecureRandom())
         }
+    }
+
+    /** `TLSv1.3` where the platform has it (JVM, Android 10+); older Android falls back to `TLS`. */
+    private fun sslContextInstance(): SSLContext = try {
+        SSLContext.getInstance("TLSv1.3")
+    } catch (_: java.security.NoSuchAlgorithmException) {
+        SSLContext.getInstance("TLS")
     }
 }

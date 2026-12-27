@@ -1,5 +1,9 @@
 package com.pusios.pots.devicecontrol
 
-// Android's controller side arrives with the Android agent card; until then the section shows
-// no devices and the device tools stay out of the agent's set.
-actual fun createDeviceControlBridge(): DeviceControlBridge? = null
+import com.pusios.pots.getAppFilesDirectory
+import java.io.File
+
+// Android controller: the shared JVM manager over the app's private files directory. Discovery
+// uses mDNS first (best effort: Android needs a Wi-Fi multicast lock) and falls back to the
+// pinned TLS address scan; installer sharing stays desktop-only in this slice.
+actual fun createDeviceControlBridge(): DeviceControlBridge? = DeviceControlManager(File(getAppFilesDirectory(), "device-control"))

@@ -101,4 +101,9 @@ dependencies {
     implementation(libs.compose.components.uiToolingPreview)
     debugImplementation(libs.compose.ui.tooling)
     "playStoreImplementation"(libs.play.review)
+    // Device control agent/controller unit tests: plain JVM tests against the Android classes
+    // (no device, no emulator, loopback/mock network only).
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:${libs.versions.kotlin.get()}")
+    testImplementation(libs.kotlinx.serialization.json)
 }

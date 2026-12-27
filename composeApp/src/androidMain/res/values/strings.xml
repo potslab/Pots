@@ -7,6 +7,9 @@
     <string name="daemon_channel_name">Pots Background Service</string>
     <string name="daemon_channel_description">Keeps Pots running for scheduled task execution</string>
     <string name="daemon_notification_text">Daemon is running</string>
+    <string name="device_agent_channel_name">Pots Device Agent</string>
+    <string name="device_agent_channel_description">Keeps this device reachable for remote control from your other Pots installation on the local network</string>
+    <string name="device_agent_notification_text">Device agent is running on this device</string>
     <string name="download_channel_name">Model Downloads</string>
     <string name="download_channel_description">Shows progress while downloading AI models</string>
     <string name="download_notification_text">Downloading model…</string>
