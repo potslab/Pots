@@ -3,10 +3,12 @@
 **Last verified:** 2026-12-27
 
 "Device control" lets one Pots installation (the phone in the owner's pocket) control other
-machines on the local network: Windows, Linux, macOS and Android (phone/tablet/TV). Every target
+machines on the local network: Windows, Linux and Android (phone/tablet/TV). Every target
 runs a **Pots Device Agent** — an MCP server that speaks the stateless `2026-07-28` revision over
 Streamable HTTP, wrapped in mutually authenticated TLS 1.3. An agent is bound to exactly one Pots
 installation (the *controller*): another Pots installation neither sees it nor can manage it.
+macOS is deferred: the protocol keeps its wire value, but the UI (OS picker, guide, package
+sharing) does not offer it yet.
 
 Scope of 3.26: **LAN only**. The identity model (controller key pair, controller-signed client
 certificates, pinned agent certificates, signed provisioning) is the part a future relay must
@@ -29,7 +31,7 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`) including the last known tool list per device, enable/disable, forget, tool calls |
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
 | Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)` |
-| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker, link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; honest unsupported card on platforms without a bridge (Android/iOS/wasm) |
+| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (Android/iOS/wasm) show only the honest unsupported card — no guide or master-toggle hint there |
 | QR code of the download link | done: pure-Kotlin encoder (`ui/qr/QrCode.kt`, byte mode, ECC M, versions 1–10, no native dependency), verified against a reference encoder module for module |
 | Master toggle `device_control` in Settings → Tools | done: off by default, added to `getPlatformToolDefinitions()` on desktop; gating covered by a test over the real `buildAgentToolSet` |
 | Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list |
@@ -158,10 +160,11 @@ containing the signed `provisioning.json` and a short README (data directory per
 enrolment, expiry). The returned `DeviceInstallerShare.artifactUrl` is the one-time LAN URL shown
 as a link and encoded in the QR code; `manifestUrl` is the signed manifest next to it.
 
-What does **not** exist yet: the OS installers themselves (MSI/EXE, pkg/dmg, tar.gz + service
-unit, APK) and signing/notarization, and the receiver-side flow that unpacks the package and runs
-the installer automatically. Those are separate packaging cards; the Settings section already
-shares the provisioned package they will consume.
+What does **not** exist yet: the OS installers themselves (Windows/Linux self-contained package
+with a bundled runtime, the Android agent as a self-contained APK with no root or extra apps, and
+signing), and the receiver-side flow that unpacks the package and runs the installer
+automatically. Those are separate packaging cards; the Settings section already shares the
+provisioned package they will consume. macOS is deferred and is not offered in the picker.
 
 ## Settings section «Контроль устройств»
 
@@ -170,9 +173,10 @@ desktop app today and visible everywhere with an honest state:
 
 - Intro card: what the mode does, the three-step guide, and a note that the agent tools stay
   inactive until the master toggle `device_control` is switched on in Settings → Tools.
-- Platforms without a bridge (Android, iOS, wasm today): an «Not available on this platform yet»
-  card and no controls — no fake list or button that would fail.
-- Install the agent card: OS picker (Windows / Linux / macOS / Android), per-OS privilege hint,
+- Platforms without a bridge (Android, iOS, wasm today): only the «Not available on this platform
+  yet» card and no controls — no guide, no toggle hint, no fake list or button that would fail.
+- Install the agent card: OS picker (Windows / Linux / Android; macOS is deferred and not offered
+  — no macOS hint, string or picker entry), per-OS privilege hint,
   «Show link and QR code» → `shareInstaller(os)` starts the LAN share and the card shows the link,
   the QR code, «Copy link» and «Stop sharing». A link too long for the encoder (over the version-10
   capacity) still shows the link with a clear note instead of a broken QR.
@@ -267,10 +271,11 @@ the address scan).
 
 ## Not implemented yet (follow-up phases)
 
-- **OS installers** (MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK) and signing (Authenticode,
-  Apple notarization, Android signing): the Settings section shares the provisioned package (ZIP
-  with `provisioning.json` + README) and the signed manifest; producing a real installer that
-  embeds that block and sets up autostart is a separate packaging card.
+- **OS installers** — Windows/Linux self-contained (bundled runtime) and Android as a
+  self-contained APK (no root, no extra apps), plus signing (Authenticode, Android signing): the
+  Settings section shares the provisioned package (ZIP with `provisioning.json` + README) and the
+  signed manifest; producing a real installer that embeds that block and sets up autostart is a
+  separate packaging card (`t_a2023b05`). macOS is deferred and not offered in the UI.
 - **mDNS responder in a packaged agent**: `MdnsCodec` + `DeviceMdnsResponder`/`DeviceMdnsQuerier`
   exist, the codec is tested and `DeviceAgentRuntime` starts the responder on a LAN bind; the
   responder's socket loop itself is not exercised by `desktopTest` (no guaranteed multicast in

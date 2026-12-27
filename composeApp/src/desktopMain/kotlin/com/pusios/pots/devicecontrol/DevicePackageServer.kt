@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DevicePackageServer(
     private val controller: ControllerIdentity,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val newExecutor: () -> ExecutorService = { Executors.newFixedThreadPool(2) },
 ) {
     class Share(
         val token: String,
@@ -40,6 +42,9 @@ class DevicePackageServer(
     private var server: HttpServer? = null
     private var boundAddress: InetSocketAddress? = null
 
+    /** Held so [stop] can shut the pool down: `HttpServer.stop` leaves its executor threads alive. */
+    private var executor: ExecutorService? = null
+
     val boundPort: Int get() = boundAddress?.port ?: 0
 
     fun start(
@@ -49,15 +54,19 @@ class DevicePackageServer(
         check(server == null) { "package server already started" }
         val http = HttpServer.create(InetSocketAddress(host, port), 0)
         http.createContext("/p/") { exchange -> handle(exchange) }
-        http.executor = Executors.newFixedThreadPool(2)
+        val pool = newExecutor()
+        http.executor = pool
         http.start()
         server = http
+        executor = pool
         boundAddress = http.address
     }
 
     fun stop() {
         server?.stop(0)
         server = null
+        executor?.shutdownNow()
+        executor = null
     }
 
     /** Publishes one artifact; the returned URLs are what the QR code encodes. */

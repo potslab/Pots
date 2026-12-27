@@ -1547,12 +1547,12 @@
     <string name="device_control_guide_step_3">3. Установите пакет и запустите агента — устройство появится в списке ниже.</string>
     <string name="device_control_master_hint">Агент видит устройства только при включённом переключателе «Контроль устройств» в Настройки → Инструменты.</string>
     <string name="device_control_unsupported_title">Пока недоступно на этой платформе</string>
-    <string name="device_control_unsupported_body">Контроль устройств работает в десктопном приложении (Windows, Linux, macOS). Android и iOS появятся вместе с Android-агентом.</string>
+    <string name="device_control_unsupported_body">Контроль устройств работает в десктопном приложении (Windows, Linux). Android и iOS появятся вместе с Android-агентом.</string>
     <string name="device_control_installer_title">Установка агента</string>
     <string name="device_control_os_label">Операционная система</string>
     <string name="device_control_os_hint_windows">Запустите установщик от имени администратора для полного контроля; обычный пользователь получает доступ только к своим файлам и процессам.</string>
     <string name="device_control_os_hint_linux">Запустите установщик от root (sudo) для полного контроля; обычный пользователь получает доступ только к своим файлам и процессам.</string>
-    <string name="device_control_os_hint_macos">Разрешите «Универсальный доступ», «Запись экрана» и «Мониторинг ввода», когда macOS спросит; администратор получает полный контроль.</string>
+    <string name="device_control_os_unsupported">macOS пока не поддерживается.</string>
     <string name="device_control_os_hint_android">Установите APK, откройте его и выдайте запрошенные разрешения; агент работает как foreground-сервис.</string>
     <string name="device_control_show_qr">Показать ссылку и QR-код</string>
     <string name="device_control_hide_qr">Остановить раздачу</string>
@@ -1586,6 +1586,6 @@
     <string name="device_control_fingerprint">Отпечаток: %1$s</string>
     <string name="device_control_os_search">Поиск систем</string>
     <string name="device_control_os_empty">Нет такой системы</string>
-    <string name="device_control_os_empty_hint">Выберите Windows, Linux, macOS или Android.</string>
+    <string name="device_control_os_empty_hint">Выберите Windows, Linux или Android.</string>
     <string name="device_control_clear_search">Очистить</string>
 </resources>

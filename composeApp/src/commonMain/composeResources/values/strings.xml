@@ -1546,12 +1546,12 @@
     <string name="device_control_guide_step_3">3. Install the package and start the agent — the device appears in the list below.</string>
     <string name="device_control_master_hint">The agent sees these devices only while the «Device control» switch is on in Settings → Tools.</string>
     <string name="device_control_unsupported_title">Not available on this platform yet</string>
-    <string name="device_control_unsupported_body">Device control currently works in the desktop app (Windows, Linux, macOS). Android and iOS arrive with the Android agent.</string>
+    <string name="device_control_unsupported_body">Device control currently works in the desktop app (Windows, Linux). Android and iOS arrive with the Android agent.</string>
     <string name="device_control_installer_title">Install the agent</string>
     <string name="device_control_os_label">Operating system</string>
     <string name="device_control_os_hint_windows">Run the installer as administrator for full control; a normal user gets access only to their own files and processes.</string>
     <string name="device_control_os_hint_linux">Run the installer as root (sudo) for full control; a normal user gets access only to their own files and processes.</string>
-    <string name="device_control_os_hint_macos">Grant Accessibility, Screen Recording and Input Monitoring when macOS asks; an administrator gets full control.</string>
+    <string name="device_control_os_unsupported">macOS is not supported yet.</string>
     <string name="device_control_os_hint_android">Install the APK, open it and grant the requested permissions; the agent runs as a foreground service.</string>
     <string name="device_control_show_qr">Show link and QR code</string>
     <string name="device_control_hide_qr">Stop sharing</string>
@@ -1585,6 +1585,6 @@
     <string name="device_control_fingerprint">Fingerprint: %1$s</string>
     <string name="device_control_os_search">Search systems</string>
     <string name="device_control_os_empty">No such system</string>
-    <string name="device_control_os_empty_hint">Pick Windows, Linux, macOS or Android.</string>
+    <string name="device_control_os_empty_hint">Pick Windows, Linux or Android.</string>
     <string name="device_control_clear_search">Clear</string>
 </resources>

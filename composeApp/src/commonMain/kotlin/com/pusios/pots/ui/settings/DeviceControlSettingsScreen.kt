@@ -54,7 +54,9 @@ import com.pusios.pots.ui.components.PotsSearchField
 import com.pusios.pots.ui.qr.QrCode
 import com.pusios.pots.ui.rememberCopyToClipboard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import pots.composeapp.generated.resources.Res
@@ -82,10 +84,10 @@ import pots.composeapp.generated.resources.device_control_os_empty
 import pots.composeapp.generated.resources.device_control_os_empty_hint
 import pots.composeapp.generated.resources.device_control_os_hint_android
 import pots.composeapp.generated.resources.device_control_os_hint_linux
-import pots.composeapp.generated.resources.device_control_os_hint_macos
 import pots.composeapp.generated.resources.device_control_os_hint_windows
 import pots.composeapp.generated.resources.device_control_os_label
 import pots.composeapp.generated.resources.device_control_os_search
+import pots.composeapp.generated.resources.device_control_os_unsupported
 import pots.composeapp.generated.resources.device_control_privilege_admin
 import pots.composeapp.generated.resources.device_control_privilege_root
 import pots.composeapp.generated.resources.device_control_privilege_unknown
@@ -153,7 +155,9 @@ fun DeviceControlSettingsScreen(
                     discovering = true
                     discoverError = null
                     try {
-                        bridge.discover()
+                        // Discovery touches sockets and may block (mDNS window, host probes): never on
+                        // the Main dispatcher that Compose's rememberCoroutineScope() hands us.
+                        withContext(Dispatchers.IO) { bridge.discover() }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         discoverError = e.message ?: e::class.simpleName ?: "error"
@@ -212,6 +216,25 @@ internal fun DeviceControlSettingsContent(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // A platform without a bridge gets only the honest note: the guide and the master-toggle
+        // hint describe desktop-only controls that do not exist there.
+        if (!available) {
+            SettingsCard {
+                Text(
+                    text = stringResource(Res.string.device_control_unsupported_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(Res.string.device_control_unsupported_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Column
+        }
+
         SettingsCard {
             Text(
                 text = stringResource(Res.string.device_control_title),
@@ -236,23 +259,6 @@ internal fun DeviceControlSettingsContent(
             )
         }
 
-        if (!available) {
-            SettingsCard {
-                Text(
-                    text = stringResource(Res.string.device_control_unsupported_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(Res.string.device_control_unsupported_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Column
-        }
-
         SettingsCard {
             Text(
                 text = stringResource(Res.string.device_control_installer_title),
@@ -274,7 +280,7 @@ internal fun DeviceControlSettingsContent(
                 emptyTitle = stringResource(Res.string.device_control_os_empty),
                 emptyHint = { stringResource(Res.string.device_control_os_empty_hint) },
                 clearSearchLabel = stringResource(Res.string.device_control_clear_search),
-                items = DeviceOs.entries,
+                items = DeviceOs.selectable,
                 itemKey = { it.wire },
                 itemLabel = { it.label },
                 selectedKey = selectedOs.wire,
@@ -386,7 +392,7 @@ private fun osHint(os: DeviceOs): String = stringResource(
     when (os) {
         DeviceOs.Windows -> Res.string.device_control_os_hint_windows
         DeviceOs.Linux -> Res.string.device_control_os_hint_linux
-        DeviceOs.MacOS -> Res.string.device_control_os_hint_macos
+        DeviceOs.MacOS -> Res.string.device_control_os_unsupported
         DeviceOs.Android -> Res.string.device_control_os_hint_android
     },
 )

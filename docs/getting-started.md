@@ -62,9 +62,9 @@ See [Multi-Service](features/multi-service.md) for the full details on providers
 
 ## Device Control (Desktop)
 
-Pots can drive other Windows, Linux, macOS and Android devices on the same local network through
+Pots can drive other Windows, Linux and Android devices on the same local network through
 a small **Pots Device Agent** installed with a provisioning package issued by this Pots
-installation.
+installation (macOS is not offered yet).
 
 1. Open **Settings → Device control** and pick the operating system of the device to control.
 2. Press **Show link and QR code** and open the one-time LAN link (or scan the QR code) on that

@@ -36,8 +36,11 @@ import pots.composeapp.generated.resources.device_control_discover
 import pots.composeapp.generated.resources.device_control_discover_failed
 import pots.composeapp.generated.resources.device_control_empty
 import pots.composeapp.generated.resources.device_control_forget
+import pots.composeapp.generated.resources.device_control_guide_step_1
 import pots.composeapp.generated.resources.device_control_hide_qr
+import pots.composeapp.generated.resources.device_control_intro
 import pots.composeapp.generated.resources.device_control_link_label
+import pots.composeapp.generated.resources.device_control_master_hint
 import pots.composeapp.generated.resources.device_control_no_matches
 import pots.composeapp.generated.resources.device_control_privilege_admin
 import pots.composeapp.generated.resources.device_control_privilege_root
@@ -146,6 +149,19 @@ class DeviceControlSettingsUiTest {
         onAllNodesWithText(text(Res.string.device_control_show_qr)).assertCountEquals(0)
         onAllNodesWithText(text(Res.string.device_control_discover)).assertCountEquals(0)
         onAllNodesWithText(text(Res.string.device_control_empty)).assertCountEquals(0)
+        // The guide and the master-toggle hint describe desktop-only controls: no trace of them.
+        onAllNodesWithText(text(Res.string.device_control_intro)).assertCountEquals(0)
+        onAllNodesWithText(text(Res.string.device_control_guide_step_1)).assertCountEquals(0)
+        onAllNodesWithText(text(Res.string.device_control_master_hint)).assertCountEquals(0)
+    }
+
+    @Test
+    fun `a platform with a bridge shows the guide and the master toggle hint`() = runComposeUiTest {
+        setContent { MaterialTheme { TestScreen(available = true) } }
+
+        onNodeWithText(text(Res.string.device_control_intro)).assertIsDisplayed()
+        onNodeWithText(text(Res.string.device_control_guide_step_1)).assertIsDisplayed()
+        onNodeWithText(text(Res.string.device_control_master_hint)).assertIsDisplayed()
     }
 
     @Test
@@ -224,12 +240,14 @@ class DeviceControlSettingsUiTest {
     }
 
     @Test
-    fun `the operating system picker offers all four systems`() = runComposeUiTest {
+    fun `the operating system picker offers Windows, Linux and Android but not macOS`() = runComposeUiTest {
         var picked: DeviceOs? = null
         setContent { MaterialTheme { TestScreen(onSelectOs = { picked = it }) } }
 
         onNodeWithText(text(Res.string.device_control_show_qr))
         onNodeWithText(DeviceOs.Windows.label).performClick()
+        onAllNodesWithText(DeviceOs.MacOS.label).assertCountEquals(0)
+        onNodeWithText(DeviceOs.Android.label).assertIsDisplayed()
         onNodeWithText(DeviceOs.Linux.label).performClick()
 
         assertEquals(DeviceOs.Linux, picked)

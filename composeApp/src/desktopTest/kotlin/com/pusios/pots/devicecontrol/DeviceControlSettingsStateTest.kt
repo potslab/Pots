@@ -121,6 +121,13 @@ class DeviceControlSettingsStateTest {
     }
 
     @Test
+    fun `the picker offers Windows, Linux and Android and leaves macOS out`() {
+        assertEquals(listOf(DeviceOs.Windows, DeviceOs.Linux, DeviceOs.Android), DeviceOs.selectable)
+        assertTrue(DeviceOs.MacOS in DeviceOs.entries, "the protocol still knows the macOS wire value")
+        assertTrue(DeviceOs.MacOS !in DeviceOs.selectable, "macOS is deferred and not offered in the picker")
+    }
+
+    @Test
     fun `an unsupported bridge reports itself unavailable and shares nothing`() {
         assertTrue(!UnsupportedDeviceControlBridge.available)
         assertTrue(UnsupportedDeviceControlBridge.devices.value.isEmpty())

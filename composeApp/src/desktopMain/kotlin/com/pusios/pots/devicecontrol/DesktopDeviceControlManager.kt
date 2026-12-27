@@ -1,9 +1,12 @@
 package com.pusios.pots.devicecontrol
 
 import com.pusios.pots.mcp.McpToolDefinition
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -96,9 +99,13 @@ class DesktopDeviceControlManager(
      * fingerprint pinned, so a spoofed record fails the pin check or the controller id check.
      */
     private suspend fun discoverViaMdns(): List<DeviceRecord> {
+        // The querier parks on a blocking MulticastSocket.receive for the whole window: keep it off
+        // the caller's dispatcher so a UI-triggered discovery never freezes the frame loop.
         val services =
             try {
-                DeviceMdnsQuerier().query(mdnsQueryMillis)
+                withContext(Dispatchers.IO) { DeviceMdnsQuerier().query(mdnsQueryMillis) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyList()
             }
