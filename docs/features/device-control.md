@@ -33,7 +33,11 @@ Implemented and covered by `:composeApp:desktopTest`:
 | mDNS advertisement/query (`_pots-agent._tcp.local`) | codec (`MdnsCodec`) + JVM responder/querier; `DeviceAgentRuntime` starts the responder on a LAN bind |
 | Settings UI «Контроль устройств» | not in this change |
 | Installers / signing (MSI, pkg, tar.gz, APK) | not in this change |
-| Android agent (foreground service, Accessibility, MediaProjection, TV) | not in this change |
+| Android agent (enrolment, foreground service, mTLS socket server, tools, TV entry, boot restore) | done in `androidMain`; see «Android agent» below — verified by JVM unit tests and loopback mTLS tests, not yet on a physical device |
+| Android controller bridge (`createDeviceControlBridge()`) | done: the shared `DeviceControlManager` over the app's files directory; installer sharing stays desktop-only |
+| Rate limits and hardening (request/call budgets, response cap, concurrent-call cap, destructive audit) | done on the shared agent core and the controller manager, covered by unit tests |
+| Android AccessibilityService / MediaProjection / screen capture / input injection | not implemented and **not advertised** (`capabilities_detail` says `false`) |
+| Android package sharing (`DevicePackageServer`) | desktop only (JDK HTTP server); Android shares no installers yet |
 
 ## Phase 0 findings
 
@@ -65,8 +69,9 @@ Implemented and covered by `:composeApp:desktopTest`:
 1. On first use the controller generates a random `installation_id` and a P-256 key pair `C`,
    plus a self-signed **controller certificate** (`CN=pots-controller-<first 32 hex of cid>`,
    `CA:true`). `controller_id` (`cid`) = SHA-256 of the public key encoding. Stored in
-   `ControllerIdentityStore` (JSON, mode `0600`, never exported; Android Keystore wrapping is a
-   platform task for the UI phase).
+   `ControllerIdentityStore` (JSON, mode `0600`, never exported). On Android the file lives in
+   the app-private files directory (`files/device-control/`); wrapping the controller key with
+   Android Keystore is still open, the agent key is already wrapped (see below).
 2. A **provisioning block** (`DeviceProvisioning`) carries `installation_id`, `cid`, `C_pub`,
    the controller certificate, `issued_at`, `expires_at` (default 30 min), a random `nonce` and an
    ECDSA signature over the canonical JSON without the signature field. It contains no private
@@ -117,6 +122,13 @@ certificate during the TLS handshake; and its `cid` does not match, so discovery
 - Guards: `GET` → `405`; any `Origin` header → `403` (native clients send none); bodies over
   1 MiB → `413`; the agent binds only to a LAN/loopback address and answers only clients from a
   private/loopback address (`DeviceLanGuard`; a non-LAN bind host is refused at `start()`).
+- Hardening: at most `60` requests per `10` seconds per endpoint (`429`, `Retry-After`, JSON-RPC
+  `-32029`); at most `4` concurrent `tools/call` executions (the fifth gets `429` `-32029`); a
+  response body over `512 KiB` is replaced by a JSON-RPC `-32603` error instead of being sent.
+  Every tool call is audited with a `destructive` flag so shell/destructive calls stand out in
+  `audit.jsonl`; the controller still asks the owner before calling a destructive or unannotated
+  tool (`DeviceToolPolicy`), and the controller itself caps connect/call attempts at `30` per
+  `10` seconds (`DeviceControlRateLimitedException`).
 - Tools advertise annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint: false`,
   `openWorldHint: false`. The controller's `DeviceToolPolicy` requires owner confirmation for
   anything marked destructive or not explicitly read-only, and for tools whose annotations are
@@ -139,6 +151,24 @@ The agent reports the privilege level it actually has (`root` for `user.name == 
 `user`; Windows elevation detection arrives with the Windows installer phase) and never claims a
 capability it does not expose. Screen capture, input injection, power and installer tools are not
 advertised until their OS hooks exist.
+
+### Android tool set (phone / tablet / TV)
+
+The Android agent offers `device_info`, `network_info`, `files_list`, `files_read`,
+`process_list` and `exec`, with the same MCP names/annotations as the desktop set — but bounded by
+what Android actually allows and honest about it:
+
+| Tool | Android behavior |
+|---|---|
+| `device_info` | `os: "android"`, release, `sdk_int`, manufacturer/model, arch, host name, `privilege` (`user` unless `su` exists), `capabilities`, and `capabilities_detail` (files scope, processes scope, `screen_capture`/`input_control`/`accessibility`/`media_projection` all `false`) |
+| `network_info` | hostname + `NetworkInterface` list, same shape as desktop |
+| `files_list` / `files_read` | **Scoped Storage**: only the app's own directories (`filesDir` and `getExternalFilesDir(null)`); canonical-path check refuses `..` traversal, symlink escapes and sibling prefixes with an explicit «Scoped Storage» error |
+| `process_list` | own app process plus whatever `/proc` exposes to the app uid; result carries `restricted: true` and a `scope` note |
+| `exec` | **only when `su` is present** (`root`); otherwise `capabilities` omits `exec`, `capabilities_detail.exec = false` and a call fails with a clear error telling the owner the agent has no root and ADB is not reachable from inside the app. When root exists: bounded output (64 KiB), timeout 1–60 s, `timed_out`/`truncated` reported |
+
+AccessibilityService input, MediaProjection screen capture, `app_*`, `system_power` and clipboard
+tools are **not implemented in this slice and not advertised**: the agent never claims a
+capability it lacks.
 
 ## Package sharing (server and verifier ready; the download flow is not wired)
 
@@ -176,8 +206,14 @@ device tools are grouped under the `devices` category in `ToolCatalog`. The `dev
 master toggle lives in `AppSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled =
 false)`; the UI switch that flips it arrives with the Settings section.
 
-Android/iOS/wasm have no controller implementation yet (`createDeviceControlBridge()` returns
-`null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`).
+iOS and wasm have no controller implementation yet (`createDeviceControlBridge()` returns
+`null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`). Android returns the
+shared `DeviceControlManager` stored under the app's files directory (`files/device-control/`):
+discovery uses the same mDNS query (best effort — Android needs a Wi-Fi multicast lock, which
+this bridge does not hold yet) and falls back to the pinned TLS address scan, the registry and
+tool cache are the same code as desktop. The Android bridge does **not** expose
+`shareInstaller`: `DevicePackageServer` is built on the JDK HTTP server; sharing installers from
+Android is a follow-up.
 
 ## Agent runtime and entry point (desktop JVM)
 
@@ -189,6 +225,57 @@ provisioning anchor only. It then opens the mTLS MCP endpoint, appends tool call
 `pots-device-agent [--data-dir DIR] [--host 0.0.0.0] [--port 47100] [--name NAME] [--no-mdns]`;
 the default data directory follows the OS (`%LOCALAPPDATA%\pots-agent`,
 `~/Library/Application Support/pots-agent`, `~/.local/share/pots-agent`).
+
+## Android agent (phone / tablet / TV)
+
+The Android agent runs inside the Pots app (`androidMain`, package
+`com.pusios.pots.devicecontrol`); the MCP core is the same shared JVM code as desktop — only the
+HTTP carrier differs, because Android has no `com.sun.net.httpserver`. `DeviceAgentSocketServer`
+serves the identical `DeviceMcpEndpoint` over an `SSLServerSocket` (TLS 1.3, `needClientAuth`,
+controller certificate as trust anchor, LAN-only client address check, `Connection: close`).
+
+- **Enrolment**: `AndroidDeviceAgent.enroll(context, input)` accepts the provisioning block as raw
+  JSON (a file) or as a `potsdevice://provision?data=<base64url>` link (`DeviceProvisioningLink`;
+  QR codes encode the same link). The link is routed by the `potsdevice` intent-filter on
+  `MainActivity`, verified off the main thread and enrolled once (`DeviceAgentProvisioning.enroll`).
+- **Identity storage**: `agent-identity.json` lives in the app-private `files/device-agent/`
+  directory. The P-256 private key is sealed with an Android Keystore AES-GCM key
+  (`AndroidKeystoreSecretBox`, alias `pots_device_agent_wrap`) before it is written; the sealed
+  value carries `sealed:v1:`. Losing the file loses the device identity (re-provision from the
+  phone). The device id and TLS fingerprint survive app restarts and the 30-minute provisioning
+  TTL (only the anchor is re-checked).
+- **Foreground service**: `DeviceAgentService` (`foregroundServiceType="specialUse"`, permission
+  `FOREGROUND_SERVICE`, permanent notification in the agent channel, RU/EN strings) starts only
+  when an enrolled, enabled identity exists and the device is Android 10+ (TLS 1.3). It binds
+  `0.0.0.0:47100`, falls back to an ephemeral port if 47100 is taken, and starts the mDNS
+  responder when a LAN IPv4 address exists (holding a Wi-Fi multicast lock). Stopping the service
+  closes the port and the responder.
+- **Boot restore**: `DeviceAgentBootReceiver` (permission `RECEIVE_BOOT_COMPLETED`) restarts the
+  same foreground service on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`, only when the agent is
+  enrolled and enabled; nothing is escalated.
+- **TV**: the manifest declares `android.software.leanback` and `android.hardware.touchscreen` as
+  `required="false"` and adds the `LEANBACK_LAUNCHER` category, so the same APK installs and
+  appears on an Android TV home screen; the agent is controlled over LAN with no TV keyboard.
+- **State for the Settings UI**: `AndroidDeviceAgent.status(context)` returns `DeviceAgentStatus`
+  (enrolled, enabled, running, device name, controller id, fingerprint, port, privilege,
+  lastError), and `start`/`stop`/`setEnabled`/`forget` are the controls the UI card can call.
+- **Not verified on a device**: everything above is covered by JVM unit tests, a loopback mTLS
+  round trip of `DeviceAgentSocketServer`, and manifest/string checks; the Keystore wrapping, the
+  foreground-service wake-up and boot restore need a real device run.
+
+### Owner's guide (Android)
+
+1. On the controller phone open **Settings → Контроль устройств**, pick **Android** and get the
+   provisioning link (QR or shared text) for this Pots installation.
+2. On the Android device that should become the agent, install the same Pots APK, open the link
+   (or scan the QR): the provisioning block is verified and the device enrols; the persistent
+   notification «Агент устройства запущен» confirms the agent is serving.
+3. On the controller phone run discovery: the device appears only for the Pots installation that
+   issued the link (another Pots installation is refused at TLS). Read-only tools (`device_info`,
+   `files_list`, `files_read`, `process_list`, `network_info`) are available directly; `exec`
+   requires the owner's confirmation and works only on a rooted device.
+4. To revoke the device, forget it on the controller and, on the device, turn the agent off /
+   forget it in Settings (or uninstall the app).
 
 ## Discovery
 
@@ -223,14 +310,25 @@ the address scan).
 - **Installers and signing**: MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK; Authenticode /
   Apple notarization / Android signing; SHA-256 manifest is in place. The artifact packaging step
   that embeds the provisioning block into a real installer also does not exist yet.
-- **Android agent** (foreground service, AccessibilityService, MediaProjection, TV build) and the
-  **Android controller side** (`createDeviceControlBridge()` returns `null` there).
-- **mTLS enrollment storage on Android**: `ControllerIdentityStore` and `AgentIdentityStore` are
-  0600 files on the JVM; wrapping keys in Android Keystore belongs to the Android phase.
-- **Server-side denial-of-service guards**: request body size (1 MiB) and LAN-only bind/client
-  checks exist; per-client rate limiting, concurrent-call caps and per-tool server-side timeouts are
-  not implemented yet (Phase 3 hardening). Tool `exec` itself has a 1–60 s timeout and a 64 KiB
-  output cap.
+- **Android agent** accessibility / screen / input tools: `AccessibilityService` input injection,
+  MediaProjection capture, `app_*`, clipboard and `system_power` are not implemented; the Android
+  agent advertises only `device_info`, `network_info`, `files_*` (Scoped Storage),
+  `process_list` (restricted) and root-only `exec`.
+- **Android package sharing**: `DevicePackageServer` is desktop-only (JDK HTTP server); serving a
+  provisioned APK from a phone and the QR/download UI are not wired.
+- **Android controller identity in Keystore**: the controller key is an app-private file on
+  Android; wrapping it with Android Keystore (as the agent key already is) is open.
+- **Android mDNS via NSD**: the shared `DeviceMdnsQuerier`/`Responder` use multicast sockets; on
+  Android they are best effort (the agent service holds a multicast lock, the controller bridge
+  does not yet). NSD is the planned Android-native path.
+- **Android multi-user / verified boot / foreground-service exemptions**: battery-optimisation
+  exemption prompt for the agent is not implemented yet (the app already has the permission for
+  the sandbox).
+- **Server-side denial-of-service guards**: request body (1 MiB), response body (512 KiB), request
+  rate (60/10 s), concurrent tool calls (4) and controller call rate (30/10 s) are in place with
+  tests. Per-client (per certificate) buckets and per-tool server-side timeouts are not: `exec`
+  has its own 1–60 s timeout and 64 KiB output cap, the other tools are bounded by their list/read
+  limits.
 - **Relay** (out of 3.26): OAuth 2.1 profile per MCP `2026-07-28`, outbound tunnel, E2E payload
   encryption; the identity model above is the invariant it must preserve.
 
@@ -258,15 +356,34 @@ the address scan).
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceCrypto.kt` | P-256 keys, ECDSA sign/verify, X.509 certificate issuance, SHA-256, SSL context |
 | `composeApp/src/jvmShared/.../devicecontrol/ControllerIdentity.kt` | Controller identity, client certificate, key store, provisioning/manifest signing, 0600 store |
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceProvisioningVerifier.kt` | Provisioning and manifest verification rules |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceProvisioningLink.kt` | Provisioning input: raw JSON or `potsdevice://provision?data=<base64url>` link |
 | `composeApp/src/jvmShared/.../devicecontrol/PinnedMtlsTransport.kt` | TLS 1.3 mTLS HTTP transport with certificate pinning |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentServer.kt` | Agent identity, mTLS HTTPS server, provisioning entry point, enrolment store (`AgentIdentityStore`), LAN guard |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceMcpEndpoint.kt` | MCP core: `server/discover`, `tools/list`, `tools/call`, legacy `initialize`, header validation, `resultType` |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceTools.kt` | Tool registry, desktop tools, audit log |
-| `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceDiscovery.kt` | Pinned TLS probe/scan and `DeviceMcpConnector` |
-| `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Controller-side manager: registry, discovery, connect, call, enable/disable, forget, share |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceMdns.kt` | DNS-SD codec, mDNS responder (agent) and querier (controller) |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceAgentIdentity.kt` | `AgentIdentity`, `DeviceAgentProvisioning` (enrolment), `AgentIdentityStore` (optional `DeviceSecretBox` sealing), `DeviceLanGuard` |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceMcpEndpoint.kt` | MCP core: `server/discover`, `tools/list`, `tools/call`, legacy `initialize`, header validation, `resultType`, rate/concurrency/response limits |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceToolRegistry.kt` | `DeviceTool`, `DeviceToolRegistry`, `DeviceAuditLog` |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceRateLimiter.kt` | Sliding-window limiter shared by agent endpoint and controller manager |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceAgentSocketServer.kt` | mTLS `SSLServerSocket` carrier of the endpoint for Android (TLS 1.3, pinning, LAN guard) |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceControlManager.kt` | Shared controller manager: registry, discovery, connect, call, controller-side rate limit |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceDiscovery.kt` | Pinned TLS probe/scan and `DeviceMcpConnector` |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceMdns.kt` | DNS-SD codec, mDNS responder (agent) and querier (controller) |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentServer.kt` | Desktop mTLS HTTPS server (JDK `com.sun.net.httpserver`) |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceTools.kt` | Desktop tool registry and desktop `device_info`/`exec`/`files_*`/`process_list`/`network_info` |
+| `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN (desktop) |
+| `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Desktop controller manager: shared manager plus installer sharing |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Desktop agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceTools.kt` | Android tool set: Scoped Storage files, restricted processes, root-only `exec`, honest capabilities |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceAgent.kt` | Android enrolment, Keystore AES-GCM key sealing (`AndroidKeystoreSecretBox`), root runner, status/prefs |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentService.kt` | Foreground service (`specialUse`) serving the Android agent with mDNS + multicast lock |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentBootReceiver.kt` | Restores the enabled/enrolled agent after reboot / package update |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceControlBridge.android.kt` | Android controller bridge (`createDeviceControlBridge()` → shared `DeviceControlManager`) |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpHardeningTest.kt` | Rate limit `429`, concurrency cap, response cap, destructive audit |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceRateLimiterTest.kt` | Sliding-window semantics with a fake clock |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentSocketServerTest.kt` | Loopback mTLS round trip of the Android carrier; foreign controller, wrong pin, plain HTTP refused |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceControlManagerRateLimitTest.kt` | Controller-side call budget and window recovery |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceProvisioningLinkTest.kt` | Provisioning link encode/parse and malformed inputs |
+| `androidApp/src/test/.../devicecontrol/AndroidDeviceToolsTest.kt` | Android tool behavior, Scoped Storage traversal/symlink refusals, exec capability honesty |
+| `androidApp/src/test/.../devicecontrol/AndroidDeviceAgentStoreTest.kt` | Sealed agent key storage, wrong/unconfigured box, TTL/restart semantics |
+| `androidApp/src/test/.../devicecontrol/DeviceAgentManifestTest.kt` | Manifest service/receiver/intent-filter/TV entries and RU/EN agent strings |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMdnsTest.kt` | mDNS query/response wire format round trip and malformed packets |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentRuntimeTest.kt` | Enrollment from `provisioning.json`, restart after TTL, CLI args |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceProvisioningTest.kt` | Signing, expiry, foreign key, store round trip and permissions |

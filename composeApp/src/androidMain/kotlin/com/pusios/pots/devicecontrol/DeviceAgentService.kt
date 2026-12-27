@@ -1,0 +1,203 @@
+package com.pusios.pots.devicecontrol
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import com.pusios.pots.shared.R
+import java.io.File
+import java.net.BindException
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+/**
+ * Foreground service that keeps the Pots Device Agent reachable on the LAN.
+ *
+ * The agent is opt-in: it only starts from an enrolled, enabled identity ([AndroidDeviceAgent]).
+ * The notification is permanent while the agent serves (Android requires it for a foreground
+ * service) and opens the app; stopping the service closes the port and the mDNS responder.
+ */
+class DeviceAgentService : Service() {
+
+    private val lock = Any()
+    private var server: DeviceAgentSocketServer? = null
+    private var responder: DeviceMdnsResponder? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var worker: Thread? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        val foreground =
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else {
+                    startForeground(NOTIFICATION_ID, buildNotification())
+                }
+            }.isSuccess
+        if (!foreground) {
+            stopSelf()
+            return
+        }
+        val enrolled = AndroidDeviceAgent.enrollment(this)
+        if (enrolled == null) {
+            AndroidDeviceAgent.markRunning(null)
+            stopSelf()
+            return
+        }
+        worker =
+            Thread({ startAgent(enrolled) }, "pots-agent-service").apply {
+                isDaemon = true
+                start()
+            }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        synchronized(lock) {
+            responder?.stop()
+            responder = null
+            server?.stop()
+            server = null
+        }
+        multicastLock?.let { lock -> runCatching { lock.release() } }
+        multicastLock = null
+        AndroidDeviceAgent.markRunning(null)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    private fun startAgent(enrolled: EnrolledAgent) {
+        try {
+            val dataDir = AndroidDeviceAgent.dataDir(this).also { it.mkdirs() }
+            val tools = AndroidDeviceAgent.tools(this, enrolled)
+            val audit = DeviceAuditLog(File(dataDir, AndroidDeviceAgent.AUDIT_FILE))
+            val created = DeviceAgentSocketServer(
+                identity = enrolled.identity,
+                provisioning = enrolled.provisioning,
+                announcement = enrolled.announcement,
+                tools = tools,
+                audit = audit,
+                host = "0.0.0.0",
+                port = DeviceControlProtocol.DEFAULT_PORT,
+            )
+            val started =
+                try {
+                    created.start()
+                    created
+                } catch (_: BindException) {
+                    // Someone else holds the default port: fall back to an ephemeral one. mDNS
+                    // carries the actual port in its SRV record, and discovery scans this port
+                    // only through that announcement.
+                    val fallback = DeviceAgentSocketServer(
+                        identity = enrolled.identity,
+                        provisioning = enrolled.provisioning,
+                        announcement = enrolled.announcement,
+                        tools = tools,
+                        audit = audit,
+                        host = "0.0.0.0",
+                        port = 0,
+                    )
+                    fallback.start()
+                    fallback
+                }
+            synchronized(lock) { server = started }
+            AndroidDeviceAgent.markRunning(started.boundPort)
+            AndroidDeviceAgent.recordError(this, null)
+            startMdns(enrolled, started.boundPort)
+        } catch (e: Exception) {
+            AndroidDeviceAgent.recordError(this, e.message ?: "device agent failed to start")
+            AndroidDeviceAgent.markRunning(null)
+            stopSelf()
+        }
+    }
+
+    private fun startMdns(
+        enrolled: EnrolledAgent,
+        boundPort: Int,
+    ) {
+        val ipv4 = lanIpv4() ?: return
+        acquireMulticastLock()
+        val created =
+            DeviceMdnsResponder(
+                announcement = enrolled.announcement,
+                port = boundPort,
+                ipv4 = ipv4.address,
+                hostName = "${enrolled.name.lowercase().replace(Regex("[^a-z0-9-]"), "-")}.local",
+            )
+        try {
+            created.start()
+            synchronized(lock) { responder = created }
+        } catch (_: Exception) {
+            // No multicast on this network: the controller's address scan still finds us.
+        }
+    }
+
+    private fun acquireMulticastLock() {
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        multicastLock =
+            runCatching {
+                wifi.createMulticastLock(MULTICAST_LOCK_TAG).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.getOrNull()
+    }
+
+    private fun lanIpv4(): Inet4Address? = try {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { DeviceLanGuard.isLanOrLoopback(it) && !it.isLoopbackAddress }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.device_agent_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.device_agent_channel_description)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.device_agent_notification_text))
+            .setSmallIcon(android.R.drawable.ic_menu_manage)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "pots_device_agent"
+        const val NOTIFICATION_ID = 9003
+        private const val MULTICAST_LOCK_TAG = "pots-device-agent-mdns"
+    }
+}

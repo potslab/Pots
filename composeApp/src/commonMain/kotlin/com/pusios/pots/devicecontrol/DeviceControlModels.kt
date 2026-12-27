@@ -28,6 +28,16 @@ object DeviceControlProtocol {
     const val PROVISIONING_TTL_SECONDS = 30 * 60L
 
     const val MAX_REQUEST_BYTES = 1_048_576
+
+    /** Cap on one agent response body; a tool that would exceed it gets a clear error instead. */
+    const val MAX_RESPONSE_BYTES = 524_288
+
+    /** Requests accepted from one client in [RATE_LIMIT_WINDOW_SECONDS] before `429`. */
+    const val MAX_REQUESTS_PER_WINDOW = 60
+    const val RATE_LIMIT_WINDOW_SECONDS = 10L
+
+    /** Concurrent `tools/call` executions an agent runs at once. */
+    const val MAX_CONCURRENT_CALLS = 4
 }
 
 /** Operating systems the owner can pick an installer for. */
@@ -152,6 +162,8 @@ data class DeviceAuditEntry(
     val ok: Boolean,
     val durationMs: Long,
     val error: String? = null,
+    /** True when the tool was annotated destructive/shell: the audit log flags dangerous calls. */
+    val destructive: Boolean = false,
 )
 
 /** Signed manifest of a downloadable installer: the signature covers the artifact hash. */

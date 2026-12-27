@@ -3,6 +3,9 @@
     <string name="daemon_channel_name">Фоновая служба Потс</string>
     <string name="daemon_channel_description">Поддерживает работу Потс для выполнения запланированных задач</string>
     <string name="daemon_notification_text">Фоновая служба работает</string>
+    <string name="device_agent_channel_name">Агент устройства Pots</string>
+    <string name="device_agent_channel_description">Делает это устройство доступным для удалённого управления из другого приложения Pots в локальной сети</string>
+    <string name="device_agent_notification_text">Агент устройства запущен на этом устройстве</string>
     <string name="download_channel_name">Загрузки моделей</string>
     <string name="download_channel_description">Показывает прогресс при загрузке моделей ИИ</string>
     <string name="download_notification_text">Загрузка модели…</string>

@@ -25,6 +25,7 @@ import androidx.navigation.compose.rememberNavController
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.ThemeMode
+import com.pusios.pots.devicecontrol.AndroidDeviceAgent
 import com.pusios.pots.ui.DarkColorScheme
 import com.pusios.pots.ui.LightColorScheme
 import io.github.vinceglb.filekit.FileKit
@@ -33,6 +34,7 @@ import nl.marc_apps.tts.TextToSpeechEngine
 import nl.marc_apps.tts.TextToSpeechFactory
 import nl.marc_apps.tts.TextToSpeechInstance
 import org.koin.android.ext.android.get
+import kotlin.concurrent.thread
 
 class MainActivity : FragmentActivity() {
 
@@ -151,6 +153,21 @@ class MainActivity : FragmentActivity() {
             // ChatViewModel has already consumed it.
             intent.action = null
             intent.removeExtra(Intent.EXTRA_TEXT)
+        }
+        // Pots Device Agent provisioning: `potsdevice://provision?data=<base64url>` from a QR code
+        // or a link. The block is verified and enrolled off the main thread (EC crypto + disk),
+        // then the foreground service starts; failure lands in the agent's last-error slot.
+        val provisionLink = intent?.dataString
+        if (intent?.data?.scheme == "potsdevice" && provisionLink != null) {
+            val appContext = applicationContext
+            thread(name = "pots-device-enroll") {
+                runCatching { AndroidDeviceAgent.enroll(appContext, provisionLink) }
+                    .onSuccess { AndroidDeviceAgent.start(appContext) }
+                    .onFailure { error ->
+                        AndroidDeviceAgent.recordError(appContext, error.message ?: "provisioning rejected")
+                    }
+            }
+            intent.data = null
         }
     }
 }

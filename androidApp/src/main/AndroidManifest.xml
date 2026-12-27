@@ -30,6 +30,9 @@
    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+   <!-- Restores the Pots Device Agent foreground service after a reboot, but only when the
+        user enrolled the device and left the agent enabled. -->
+   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
    <!-- Desktop pet: the character standing on the desktop in a system overlay
         window while the app is in the background (opt-in, off by default). -->
    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
@@ -58,6 +61,11 @@
    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
+    <!-- Android TV: the app runs on phones/tablets without Leanback and on TV boxes without a
+         touchscreen, so neither is required. The LEANBACK_LAUNCHER category below puts Pots on
+         the TV home screen. -->
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
 
     <!-- Package visibility for the camera entry in the attachment chooser. -->
     <queries>
@@ -87,6 +95,24 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- TV home screen entry (Android TV / Leanback). -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <!-- Provisioning hand-off of the Pots Device Agent: a QR code or a link opened on the
+                 device carries the signed provisioning block. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="provision"
+                    android:scheme="potsdevice" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
@@ -166,6 +192,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the app process alive so scheduled tasks, heartbeat and email polling run in the background" />
         </service>
+        <!-- Pots Device Agent: an MCP server on the LAN (mTLS) that this Pots installation owns.
+             Opt-in, started only from an enrolled identity; specialUse for the same reason as the
+             other keep-alive services (dataSync is capped at six hours a day on Android 15+). -->
+        <service
+            android:name="com.pusios.pots.devicecontrol.DeviceAgentService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Pots Device Agent reachable on the local network for the owner's other Pots installation" />
+        </service>
+        <receiver
+            android:name="com.pusios.pots.devicecontrol.DeviceAgentBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- The sandbox's own keep-alive: its own service so that stopping the
              sandbox does not stop the task daemon, and the other way round. -->
         <service
