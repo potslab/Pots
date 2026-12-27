@@ -3,6 +3,7 @@ package com.pusios.pots.ui.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pusios.pots.camera.CameraCaptureResult
+import com.pusios.pots.camera.CameraFrame
 import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.Attachment
@@ -432,13 +433,13 @@ class ChatViewModel(
                 // (button or voice auto-send — both funnel through here). The controller
                 // bounds the capture to ~1.2 s; on failure the text still goes out.
                 // Regenerations (no new question) never trigger a new shutter.
-                val cameraAttachments = if (!strippedQuestion.isNullOrBlank()) captureRequestCameraAttachment() else emptyList()
+                val cameraFrames = if (!strippedQuestion.isNullOrBlank()) captureRequestCameraFrames() else emptyList()
                 dataRepository.ask(
                     strippedQuestion,
                     files,
                     uiSubmission,
                     activeSkillId,
-                    extraAttachments = cameraAttachments,
+                    cameraFrames = cameraFrames,
                 )
 
                 // Auto-retry in interactive mode if the response has no valid pots-ui — but only
@@ -477,18 +478,11 @@ class ChatViewModel(
      * empty list when the camera is off (old behaviour), and shows a soft snackbar when the
      * shutter failed — the request itself is never delayed past the controller's timeout.
      */
-    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-    private suspend fun captureRequestCameraAttachment(): List<Attachment> {
+    private suspend fun captureRequestCameraFrames(): List<CameraFrame> {
         val controller = cameraController ?: return emptyList()
         if (!controller.state.value.enabled) return emptyList()
         return when (val result = controller.captureForRequest()) {
-            is CameraCaptureResult.Attached -> listOf(
-                Attachment(
-                    data = kotlin.io.encoding.Base64.encode(result.frame.jpegBytes),
-                    mimeType = result.frame.mimeType,
-                    fileName = "camera-${result.frame.id}.jpg",
-                ),
-            )
+            is CameraCaptureResult.Attached -> listOf(result.frame)
 
             is CameraCaptureResult.Failed -> {
                 _state.update { it.copy(snackbarMessage = Res.string.hands_free_camera_sent_without_frame) }

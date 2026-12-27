@@ -3,6 +3,7 @@ package com.pusios.pots.testutil
 import com.pusios.pots.build.SandboxHermes
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.asAttachment
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
@@ -272,17 +273,22 @@ class FakeDataRepository : DataRepository {
         uiSubmission: com.pusios.pots.data.UiSubmission?,
         activeSkillId: String?,
         origin: com.pusios.pots.data.TurnOrigin,
-        extraAttachments: List<com.pusios.pots.data.Attachment>,
+        cameraFrames: List<com.pusios.pots.camera.CameraFrame>,
     ) {
         askOrigins.add(origin)
         askCalls.add(question to files)
         lastActiveSkillId = activeSkillId
-        lastAskExtraAttachments = extraAttachments
+        lastAskCameraFrames = cameraFrames
         askGate?.await()
         askException?.let { throw it }
         if (question != null) {
             chatHistory.update { history ->
-                history + History(role = History.Role.USER, content = question, uiSubmission = uiSubmission, attachments = extraAttachments.toImmutableList())
+                history + History(
+                    role = History.Role.USER,
+                    content = question,
+                    uiSubmission = uiSubmission,
+                    attachments = cameraFrames.map { it.asAttachment() }.toImmutableList(),
+                )
             }
         }
         chatHistory.update { history ->
@@ -476,7 +482,7 @@ class FakeDataRepository : DataRepository {
     }
 
     var lastActiveSkillId: String? = null
-    var lastAskExtraAttachments: List<com.pusios.pots.data.Attachment> = emptyList()
+    var lastAskCameraFrames: List<com.pusios.pots.camera.CameraFrame> = emptyList()
     var skills: List<com.pusios.pots.skills.SkillManifest> = emptyList()
 
     override fun getInstalledSkills(): List<com.pusios.pots.skills.SkillManifest> = skills

@@ -88,7 +88,7 @@ class ChatViewModelCameraTest {
         advanceUntilIdle()
 
         assertEquals(1, fakeRepository.askCalls.size)
-        assertTrue(fakeRepository.lastAskExtraAttachments.isEmpty())
+        assertTrue(fakeRepository.lastAskCameraFrames.isEmpty())
         assertEquals(0, gateway.captures)
     }
 
@@ -103,15 +103,16 @@ class ChatViewModelCameraTest {
         vm.state.value.actions.ask("что это?")
         advanceUntilIdle()
 
-        val attachment = fakeRepository.lastAskExtraAttachments.single()
-        assertEquals("image/jpeg", attachment.mimeType)
-        assertEquals(Base64.encode(byteArrayOf(9, 0xFF.toByte(), 0xD8.toByte())), attachment.data)
-        assertTrue(attachment.fileName?.startsWith("camera-frame-") == true)
+        val frame = fakeRepository.lastAskCameraFrames.single()
+        assertEquals("image/jpeg", frame.mimeType)
+        assertEquals(9.toByte(), frame.jpegBytes.first())
         assertEquals(1, gateway.captures)
         // The same frame is attached to the stored user message so later turns can see it.
         val userMessage = fakeRepository.chatHistory.value.last { it.role == History.Role.USER }
-        assertEquals(1, userMessage.attachments.size)
-        assertEquals(attachment.data, userMessage.attachments.single().data)
+        val attachment = userMessage.attachments.single()
+        assertEquals("image/jpeg", attachment.mimeType)
+        assertEquals(Base64.encode(frame.jpegBytes), attachment.data)
+        assertTrue(attachment.fileName?.startsWith("camera-frame-") == true)
         assertNull(vm.state.value.snackbarMessage)
     }
 
@@ -126,7 +127,7 @@ class ChatViewModelCameraTest {
         advanceUntilIdle()
 
         assertEquals(1, fakeRepository.askCalls.size)
-        assertTrue(fakeRepository.lastAskExtraAttachments.isEmpty())
+        assertTrue(fakeRepository.lastAskCameraFrames.isEmpty())
         assertNotNull(vm.state.value.snackbarMessage)
         assertNull(controller.state.value.error)
     }
@@ -142,7 +143,7 @@ class ChatViewModelCameraTest {
         vm.state.value.actions.ask("посмотри на меня")
         advanceUntilIdle()
 
-        assertEquals(1, fakeRepository.lastAskExtraAttachments.size)
+        assertEquals(1, fakeRepository.lastAskCameraFrames.size)
     }
 
     @Test
@@ -155,6 +156,6 @@ class ChatViewModelCameraTest {
         advanceUntilIdle()
 
         assertEquals(0, gateway.captures)
-        assertTrue(fakeRepository.lastAskExtraAttachments.isEmpty())
+        assertTrue(fakeRepository.lastAskCameraFrames.isEmpty())
     }
 }

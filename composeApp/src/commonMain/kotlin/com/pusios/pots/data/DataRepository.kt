@@ -83,8 +83,12 @@ interface DataRepository {
         uiSubmission: UiSubmission? = null,
         activeSkillId: String? = null,
         origin: TurnOrigin = TurnOrigin.APP,
-        /** Ready attachments (the live-camera frame) added alongside [files]. */
-        extraAttachments: List<Attachment> = emptyList(),
+        /**
+         * Live-camera frames taken at send time. The repository decides how they reach the
+         * model: an attachment on the user row for a vision model, a local vision description
+         * or an honest text-only note for a text-only model.
+         */
+        cameraFrames: List<com.pusios.pots.camera.CameraFrame> = emptyList(),
     )
     fun clearHistory()
     fun currentService(): Service?

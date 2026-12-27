@@ -5,6 +5,7 @@ package com.pusios.pots.data
 import com.pusios.pots.SandboxController
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.CameraFrame
 import com.pusios.pots.camera.CameraFrameInbox
 import com.pusios.pots.camera.CameraObservationBuilder
 import com.pusios.pots.camera.CameraVisionDescriber
@@ -12,6 +13,7 @@ import com.pusios.pots.camera.CameraVisionRoute
 import com.pusios.pots.camera.CameraVisionRouter
 import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.camera.LocalLiteRTVisionDescriber
+import com.pusios.pots.camera.asAttachment
 import com.pusios.pots.compressImageBytes
 import com.pusios.pots.currentPlatform
 import com.pusios.pots.data.HeadlessRunElement
@@ -1047,7 +1049,7 @@ class RemoteDataRepository(
         uiSubmission: UiSubmission?,
         activeSkillId: String?,
         origin: TurnOrigin,
-        extraAttachments: List<Attachment>,
+        cameraFrames: List<CameraFrame>,
     ) {
         // The active skill (if any) is consumed for this single turn only — stored in a
         // field rather than a parameter on getActiveSystemPrompt so the existing internal
@@ -1060,7 +1062,7 @@ class RemoteDataRepository(
         pendingActiveSkillId = resolvedSkillId
         pendingTurnOrigin = origin
         try {
-            askInternal(question, files, uiSubmission, extraAttachments)
+            askInternal(question, files, uiSubmission, cameraFrames)
         } finally {
             pendingActiveSkillId = null
             pendingTurnOrigin = TurnOrigin.APP
@@ -1089,7 +1091,7 @@ class RemoteDataRepository(
         question: String?,
         files: List<PlatformFile>,
         uiSubmission: UiSubmission?,
-        extraAttachments: List<Attachment> = emptyList(),
+        cameraFrames: List<CameraFrame> = emptyList(),
     ) {
         // Allocate a conversation id immediately for fresh chats. Without this,
         // the very first tool call lands here with _currentConversationId.value
@@ -1151,9 +1153,13 @@ class RemoteDataRepository(
             }
         }.toImmutableList()
 
-        // Attachments that did not come in as platform files — the live camera frame taken at
-        // send time is already a compressed, EXIF-free JPEG built by the controller.
-        val allAttachments = if (extraAttachments.isEmpty()) attachments else (attachments + extraAttachments).toImmutableList()
+        // Live-camera frames taken at send time: they ride on the user row only when the
+        // active model really sees images. A text-only model gets an observation row below
+        // (local vision description when available, otherwise an honest text-only note), so
+        // an image attachment never reaches a model that would reject it.
+        val visionSupported = activeChatVisionSupported()
+        val cameraAttachments = if (visionSupported) cameraFrames.map { it.asAttachment() } else emptyList()
+        val allAttachments = if (cameraAttachments.isEmpty()) attachments else (attachments + cameraAttachments).toImmutableList()
 
         if (question != null) {
             chatHistory.update {
@@ -1168,6 +1174,15 @@ class RemoteDataRepository(
                     )
                 }
             }
+        }
+
+        if (cameraFrames.isNotEmpty() && !visionSupported) {
+            appendCameraObservations(
+                history = chatHistory,
+                frames = cameraFrames,
+                activeChatIsLocal = currentService()?.isOnDevice == true,
+                visionSupported = false,
+            )
         }
 
         compactHistoryIfNeeded()
@@ -1553,6 +1568,22 @@ class RemoteDataRepository(
     }
 
     /**
+     * True when the active chat model accepts image attachments: a local vision bundle or a
+     * cloud service whose active model is multimodal. Decides whether a live-camera frame can
+     * ride on the user row or has to become a text observation.
+     */
+    private fun activeChatVisionSupported(): Boolean {
+        val service = currentService() ?: return false
+        val modelId = currentModelId()
+        return if (service.isOnDevice) {
+            localInferenceEngine?.getAvailableModels()?.firstOrNull { it.id == modelId }?.supportsImages == true ||
+                com.pusios.pots.inference.MODEL_CATALOG.firstOrNull { it.id == modelId }?.supportsImages == true
+        } else {
+            service.supportsImages && modelSupportsImages(modelId)
+        }
+    }
+
+    /**
      * Moves frames from [cameraFrameInbox] into the conversation as `[camera observation]`
      * user rows. A vision model gets the JPEG attached; a cloud text-only model gets a
      * local vision description when one is available and enabled (bounded by a short wait,
@@ -1566,6 +1597,16 @@ class RemoteDataRepository(
     ) {
         val inbox = cameraFrameInbox ?: return
         val frames = inbox.drain()
+        if (frames.isEmpty()) return
+        appendCameraObservations(history, frames, activeChatIsLocal, visionSupported)
+    }
+
+    private suspend fun appendCameraObservations(
+        history: MutableStateFlow<List<History>>,
+        frames: List<CameraFrame>,
+        activeChatIsLocal: Boolean,
+        visionSupported: Boolean,
+    ) {
         if (frames.isEmpty()) return
         val localVisionAvailable = !activeChatIsLocal &&
             localInferenceEngine != null &&

@@ -39,15 +39,7 @@ object CameraObservationBuilder {
             !description.isNullOrBlank() -> " Local vision description: $description"
             else -> " The active model cannot see images and no local vision description is available; the picture itself is not attached."
         }
-        val attachment = if (visionSupported) {
-            Attachment(
-                data = Base64.encode(frame.jpegBytes),
-                mimeType = frame.mimeType,
-                fileName = "camera-${frame.id}.jpg",
-            )
-        } else {
-            null
-        }
+        val attachment = if (visionSupported) frame.asAttachment() else null
         return CameraObservation(
             text = head + reason + body,
             attachment = attachment,
@@ -55,6 +47,13 @@ object CameraObservationBuilder {
         )
     }
 }
+
+/** The frame as a provider attachment: oriented JPEG built by the controller, no EXIF. */
+fun CameraFrame.asAttachment(): Attachment = Attachment(
+    data = Base64.encode(jpegBytes),
+    mimeType = mimeType,
+    fileName = "camera-$id.jpg",
+)
 
 /**
  * Which route a captured frame takes to the active chat model.
