@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, decode worker thread)
+**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, silent windows never decoded, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
@@ -148,10 +148,16 @@ streaming engine is cut:
 - **Windows.** A segment grows to the whole utterance up to **30 s** (≈960 KB
   PCM) and is closed by its own silent state: a phrase pause of **1.2 s**
   after at least 4 s of speech, or the 30 s limit. The limit cut prefers the
-  last real pause (≥ 80 ms of silence) before it, so words are not split; only
-  speech with no pause at all falls back to the quietest 20 ms frame in the
-  last 3 s. The old 300 ms pause / 12 s limit mangled boundaries (GigaAM v4 is
-  trained on a complete utterance).
+  last real pause (≥ 120 ms of silence that has speech before it) before it,
+  so words are not split; only speech with no pause at all falls back to the
+  quietest 20 ms frame in the last 3 s. The old 300 ms pause / 12 s limit
+  mangled boundaries (GigaAM v4 is trained on a complete utterance).
+- **Silence is never decoded.** A window whose every 20 ms frame is below
+  `silenceRms = 250` is committed/finalised as `""` without a decoder call:
+  GigaAM v4 answers 0.2–2.5 s of room noise with «Okay.»/«Yeah.», which used to
+  become an extra word at the end of a phrase. A fully silent segment is
+  dropped at the memory limit instead of being cut (the old limit cut produced
+  20 ms windows on every 64 ms chunk — 1408 decodes in 120 s of silence).
 - **Decode off the microphone thread.** The read loop only queues 2 KB PCM
   chunks (~4 min bounded queue); a separate decode thread feeds
   `StreamingDictationSession`. A slow decode adds latency, never dropped audio
@@ -159,7 +165,8 @@ streaming engine is cut:
 - **Partial preview.** The word-level preview updates at 1 s, then 2, 4, 8,
   16 s of the segment (the step grows with the window so partial decoding
   costs about RTF); the last word is held back, and partials never commit
-  text. `onFinalPcm` decodes the remainder on the same worker thread.
+  text. Partials on a silent prefix are skipped. `onFinalPcm` decodes the
+  remainder on the same worker thread.
 - **End of speech** still uses Vosk's rules (3 s of silence, 120 s cap), and
   `stop()` lets the queued tail finish; `cancel()` discards it. Continuous
   sessions (Пин) and manual dictation get finished fragments through

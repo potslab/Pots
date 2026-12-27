@@ -529,7 +529,30 @@ around the offline model were:
    * Piper TTS phrase «Открой заметки и запиши: купить молоко, хлеб, сыр и
      что-нибудь к чаю.» with 3.4 s room silence, old policy cut at the comma →
      `«…купить молоко, хлеб. Сыр…»` (comma lost, «Сыр» capitalised).
-2. **Decoding ran inline on the `AudioRecord` read loop.** `onPcm` decoded the
+2. **Windows made of silence were decoded.** GigaAM v4 on 0.2–1.0 s of
+   sub-threshold room noise (every 20 ms frame below `silenceRms = 250`, RMS
+   ≈ 150 i16) answers with a word instead of nothing — «Yeah.» at 0.2 s, 0.4 s
+   and «Okay.» at 0.6 s, 1.0 s on the uniform ±260 probe; the reviewer measured
+   5/5 non-empty on brown noise 0.2–1.4 s and 10/10 on 1.0 s white noise. The
+   session closed a segment by its 1.2 s trailing pause and then decoded the
+   all-silent remainder in `onFinalPcm` — that is the extra word at the end of a
+   phrase. Reproduced on `tts/p2.wav` (4.71 s) + 0.98 s of room noise (seed 7):
+   old policy → `Segment 4480 ms` + `Final 1214 ms` → final
+   `«Напомни мне завтра утром позвонить в поликлинику и записаться к врачу.
+   Okay.»`; the same with 1.0 s noise. (The reviewer's brown-noise case
+   `p2.wav + 3 s` had `Final 2193 ms` → «Okay.».) This also explains why the
+   symptom was intermittent: it depends on the noise colour and remainder
+   length — the same uniform noise returned `«»` for 1.4–3.2 s remainders.
+3. **Empty (silent) segments were cut into 20 ms windows.** `maxSegmentCutBytes`
+   looked for a pause from the end and, on a fully silent segment, found the
+   «pause» starting at frame 0 → `cut = 1 frame = 640 B`, while the remainder
+   stayed ≥ 30 s. The session then decoded a 20 ms window on every 64 ms chunk.
+   Measured on 120 s of sub-threshold room noise: **1408 decode calls**
+   (1407 of them 640 B) against 11 for the old 12 s policy, and one 20 ms decode
+   costs 70.7 ms of CPU for 64 ms of audio on the desktop — the decode thread
+   falls behind real time, the queue fills and `DecodeWorker.offer` blocks the
+   microphone read loop.
+4. **Decoding ran inline on the `AudioRecord` read loop.** `onPcm` decoded the
    growing window for partial output every 1 s of audio, and closed segments
    there too. Measured on the desktop CPU (2 threads): partial decode of the
    growing window at 1 s steps costs 0.27, 0.37, 0.63, 0.75, 0.93, **1.35,
@@ -549,12 +572,23 @@ around the offline model were:
   pause, not a 300 ms word gap), `cutSearchMs = 3 000`, `stepMs = 1 000`,
   `silenceRms = 250.0`. `RecognitionProfile.ManualDictation.segmentMs` raised
   from 15 s to 30 s; `forProfile(0)` uses the engine default.
-- At the 30 s limit the cut now prefers the **last real pause** (≥ 80 ms of
-  consecutive silent 20 ms frames) anywhere before the limit and cuts at its
-  start with one silent frame in the left part; only if there is no pause at
-  all does it fall back to the lowest-energy frame in the last 3 s
-  (`maxSegmentCutBytes`). The 35.1 s case now cuts at 23.2 s (the 0.6 s gap)
-  and both windows decode cleanly.
+- At the 30 s limit the cut now prefers the **last real pause** (≥ 120 ms of
+  consecutive silent 20 ms frames) that has speech before it anywhere before
+  the limit and cuts at its start with one silent frame in the left part; only
+  if there is no pause at all does it fall back to the lowest-energy frame in
+  the last 3 s (`maxSegmentCutBytes`). The 35.1 s case now cuts at 23.2 s (the
+  0.6 s gap) and both windows decode cleanly. (120 ms instead of 80 ms: 80 ms
+  coincides with the closure of a voiceless consonant inside a word.)
+- **Silence is never decoded** (`StreamingDictationSession.decodeSegment`): a
+  window whose every 20 ms frame is below `silenceRms` returns `""` without
+  calling the decoder, so a remainder made of room noise is finalised/committed
+  as empty instead of «Okay.»/«Yeah.», and partials on a silent prefix are
+  skipped. A fully silent segment is neither cut nor decoded: when it reaches
+  `maxSegmentBytes` it is dropped (memory stays bounded). Re-measured on
+  `p2.wav + 0.98 s` noise: old 2 decodes → final `«…к врачу. Okay.»`; new
+  1 decode, remainder `final-skip`, final `«…к врачу.»`. On 120 s of room
+  noise: old 1408 decodes (1407 × 640 B) → new **0 decodes**, no 640 B windows,
+  empty result; the identical audio spends 0 ms in the decoder.
 - Partial cadence grows with the window: 1 → 2 → 4 → 8 → 16 s
   (`partialStepBytes = max(step, window size at last decode)`), so partial
   decoding costs ≈ RTF instead of RTF × window; partials remain a preview and
@@ -584,6 +618,10 @@ around the offline model were:
   guaranteed capability.
 
 **Tests (targeted `:composeApp:desktopTest --tests …`):**
+`StreamingDictationSilenceTest` (tail noise after a phrase pause is finalised
+empty with zero silent decodes; 0.8 s of silence-only → `""`, 0 decoder calls;
+120 s of room noise under `ContinuousSession` → 0 decodes, no 640 B windows;
+speech after an 8 s silent prefix is still recognised),
 `StreamingDictationTest` (incl. partial cadence doubling 1→2→4→8→16 s),
 `DictationSegmentPolicyTest`, `StreamingDictationPausePolicyTest` (short gap
 does not split; 1.5 s pause closes once at its start with one silent frame;

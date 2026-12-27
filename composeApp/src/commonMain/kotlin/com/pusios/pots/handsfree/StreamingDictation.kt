@@ -102,14 +102,22 @@ data class DictationSegmentPolicy(
  *    сегмента может резать его.
  * 2. Сегмент закрывается по естественной паузе (после [minSegmentMs] в хвосте
  *    есть тишина >= [trailingSilenceMs]; режем в её начале) или по пределу
- *    [maxSegmentMs] (режем по кадру минимальной энергии в последних
- *    [cutSearchMs]). Режем только по границе кадра PCM16, поэтому следующее
- *    окно начинается с целого кадра, а не с середины слова.
+ *    [maxSegmentMs] (режем по последней паузе перед пределом, иначе по кадру
+ *    минимальной энергии в последних [cutSearchMs]). Режем только по границе
+ *    кадра PCM16, поэтому следующее окно начинается с целого кадра, а не с
+ *    середины слова.
  * 3. При закрытии левая часть декодируется один раз и её **полный** текст
  *    дописывается в `committed`; правая часть становится началом следующего
  *    сегмента.
  * 4. [onFinalPcm] декодирует остаток и дописывает его ровно один раз
  *    (идемпотентно).
+ * 5. Окно, в котором **все** кадры ниже [DictationSegmentPolicy.silenceRms],
+ *    в декодер не уходит вовсе: GigaAM v4 на 0.2–2.5 с комнатного шума
+ *    стабильно «договаривает» слово («Okay.»/«Yeah.» — лишнее слово в конце
+ *    фразы), а рез полностью тихого сегмента по пределу находил «паузу» с
+ *    кадра 0 и давал 20-мс окна на каждом чанке (шторм декодов в тишине).
+ *    Тихий остаток финализируется как `""`, а тихий сегмент, доросший до
+ *    предела, отбрасывается без декода и без реза.
  *
  * Сегменты ([onSegment] при [emitSegments]) — только НОВЫЕ слова относительно
  * уже отданных ([deltaFragment]); короткая дельта копится до gate-совместимой,
@@ -138,6 +146,12 @@ class StreamingDictationSession(
 
     private var sessionBytes: Long = 0
     private var bytesSinceDecode: Long = 0
+
+    /** Сколько полных кадров сегмента уже проверено на речь (инкрементально). */
+    private var scannedFrames: Int = 0
+
+    /** В сегменте есть хотя бы один кадр выше порога тишины. */
+    private var speechInSegment: Boolean = false
     private var partialStepBytes: Int = stepBytes
     private var stable: String = ""
     private var finalized: String? = null
@@ -167,8 +181,13 @@ class StreamingDictationSession(
         segment = segment + chunk.copyOf(length)
         sessionBytes += length
         bytesSinceDecode += length
+        scanNewFrames()
         if (closeSegmentIfDue()) return stable
         if (bytesSinceDecode < partialStepBytes) return stable
+        // Partial по одной тишине не декодируем: модель «договаривает» слово,
+        // а предпросмотру всё равно нечего показать. Шаг не сбрасываем — первая
+        // же речь в сегменте сразу даст partial.
+        if (segmentAllSilent()) return stable
         bytesSinceDecode = 0
         val decodedAtBytes = segment.size
         val text = decodeSegment(segment, DictationWindowKind.Partial)
@@ -193,9 +212,19 @@ class StreamingDictationSession(
      * Закрывает сегмент, если он дозрел: сначала ищем естественную паузу
      * (речь уже длится [DictationSegmentPolicy.minSegmentMs]), иначе режем по
      * пределу [DictationSegmentPolicy.maxSegmentMs].
-     * Возвращает true, если сегмент был закрыт.
+     * Тихий сегмент (комнатный шум без речи) не декодируется и не режется:
+     * доросший до предела отбрасывается, чтобы память оставалась ограничена.
+     * Возвращает true, если сегмент был закрыт или сброшен.
      */
     private fun closeSegmentIfDue(): Boolean {
+        if (segmentAllSilent()) {
+            if (segment.size < maxSegmentBytes) return false
+            segment = ByteArray(0)
+            resetSegmentScan()
+            bytesSinceDecode = 0
+            partialStepBytes = stepBytes
+            return true
+        }
         if (segment.size >= minSegmentBytes()) {
             val pauseCut = trailingSilenceCutBytes()
             if (pauseCut != null) return commitAt(pauseCut)
@@ -251,7 +280,9 @@ class StreamingDictationSession(
             }
             var start = end
             while (start > 0 && isSilentFrame((start - 1) * frame, frame)) start--
-            if (end - start + 1 >= MIN_PAUSE_FRAMES) {
+            // Пауза должна иметь речь перед собой: тишина с кадра 0 — не пауза,
+            // а полностью тихий сегмент (его не режем вовсе, см. выше).
+            if (start > 0 && end - start + 1 >= MIN_PAUSE_FRAMES) {
                 // Один кадр паузы остаётся в левой части, остаток — в правой:
                 // следующее окно начинается с тишины, а не с середины слова.
                 val cut = (start + 1) * frame
@@ -302,6 +333,7 @@ class StreamingDictationSession(
         val right = segment.copyOfRange(cut, segment.size)
         val text = decodeSegment(left, DictationWindowKind.Segment).trim()
         segment = right
+        resetSegmentScan()
         bytesSinceDecode = 0
         partialStepBytes = stepBytes
         if (text.isNotEmpty()) committed = joinText(committed, text)
@@ -355,6 +387,11 @@ class StreamingDictationSession(
 
     private fun decodeSegment(bytes: ByteArray, kind: DictationWindowKind): String {
         if (bytes.isEmpty()) return ""
+        // Окно из одной тишины не декодируем: GigaAM v4 на субпороговом шуме
+        // «договаривает» слово («Okay.»/«Yeah.»), и это лишнее слово в конце
+        // фразы. Исключение из [onDecodedWindow] — тесты видят только то, что
+        // реально ушло в нейросеть.
+        if (allSilent(bytes)) return ""
         val text = decodeWindow(bytes)
         onDecodedWindow?.invoke(kind, bytes)
         return text
@@ -364,18 +401,73 @@ class StreamingDictationSession(
 
     private fun isSilentFrame(offset: Int, frame: Int): Boolean = frameRms(offset, frame) < policy.silenceRms
 
-    private companion object {
-        /** 4 кадра = 80 мс подряд тишины: пауза, а не смычка согласного. */
-        const val MIN_PAUSE_FRAMES = 4
+    /** Все кадры окна (и хвост короче кадра) ниже [DictationSegmentPolicy.silenceRms]. */
+    private fun allSilent(bytes: ByteArray): Boolean {
+        val frame = frameBytes
+        if (frame <= 0) return false
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = minOf(offset + frame, bytes.size)
+            if (rmsOf(bytes, offset, end) >= policy.silenceRms) return false
+            offset += frame
+        }
+        return true
     }
 
-    /** RMS кадра PCM16 little-endian. */
-    private fun frameRms(offset: Int, frame: Int): Double {
-        val end = minOf(offset + frame, segment.size) and 1.inv()
+    /**
+     * Досчитывает [speechInSegment] по новым полным кадрам сегмента: каждый
+     * байт проверяется один раз, поэтому тишина не сканируется на каждом
+     * 64-мс чанке.
+     */
+    private fun scanNewFrames() {
+        val frame = frameBytes
+        if (frame <= 0) return
+        val frames = segment.size / frame
+        if (!speechInSegment) {
+            while (scannedFrames < frames) {
+                if (!isSilentFrame(scannedFrames * frame, frame)) {
+                    speechInSegment = true
+                    break
+                }
+                scannedFrames++
+            }
+        }
+        scannedFrames = frames
+    }
+
+    private fun resetSegmentScan() {
+        scannedFrames = 0
+        speechInSegment = false
+        scanNewFrames()
+    }
+
+    /** В текущем сегменте нет ни одного кадра речи (только комнатный шум). */
+    private fun segmentAllSilent(): Boolean {
+        if (speechInSegment) return false
+        val frame = frameBytes
+        if (frame <= 0) return true
+        val tailStart = (segment.size / frame) * frame
+        if (tailStart < segment.size && rmsOf(segment, tailStart, segment.size) >= policy.silenceRms) {
+            return false
+        }
+        return true
+    }
+
+    private companion object {
+        /** 6 кадров = 120 мс подряд тишины: пауза, а не смычка глухого согласного. */
+        const val MIN_PAUSE_FRAMES = 6
+    }
+
+    /** RMS кадра PCM16 little-endian в пределах сегмента. */
+    private fun frameRms(offset: Int, frame: Int): Double = rmsOf(segment, offset, offset + frame)
+
+    /** RMS PCM16 little-endian на полуинтервале [offset, endExclusive). */
+    private fun rmsOf(bytes: ByteArray, offset: Int, endExclusive: Int): Double {
+        val end = minOf(endExclusive, bytes.size) and 1.inv()
         var sum = 0.0
         var index = offset
         while (index + 1 < end) {
-            val sample = ((segment[index].toInt() and 0xFF) or (segment[index + 1].toInt() shl 8)).toShort()
+            val sample = ((bytes[index].toInt() and 0xFF) or (bytes[index + 1].toInt() shl 8)).toShort()
             sum += sample.toDouble() * sample.toDouble()
             index += 2
         }
