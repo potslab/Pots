@@ -28,7 +28,6 @@ import com.pusios.pots.data.SmsSyncState
 import com.pusios.pots.data.SystemPromptVariant
 import com.pusios.pots.data.TaskStatus
 import com.pusios.pots.data.TaskTrigger
-import kotlinx.collections.immutable.toImmutableList
 import com.pusios.pots.data.ThemeMode
 import com.pusios.pots.data.ensureSelectedModelPresent
 import com.pusios.pots.inference.DownloadError
@@ -51,6 +50,7 @@ import com.pusios.pots.ui.chat.History
 import com.pusios.pots.ui.potsik.PotsikLook
 import com.pusios.pots.ui.settings.SettingsModel
 import io.github.vinceglb.filekit.PlatformFile
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow

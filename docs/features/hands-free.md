@@ -1,6 +1,6 @@
 # Hands-Free Voice Mode
 
-**Last verified:** 2026-12-19
+**Last verified:** 2026-12-27
 
 Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it heard, waits for the agent, speaks the answer and listens again. The user never has to touch the screen for the whole round trip.
 
@@ -167,6 +167,16 @@ The same controller drives the capsule that opens on a double tap on Потси�
 - Leaving the chat screen (the interactive mode, Pots Build, a mini-app) stops the loop with it: the recognition session is cancelled and the recognizer released. The mode has to be switched on again when the chat comes back
 - On Android 10+, the system assist gesture (long-press Home or power) and the Quick Settings tile «Pots» start a fresh chat and turn this loop on. The role cannot be requested in code — Settings → General sends the user to default apps. There is no always-on «hey pots» wake word.
 
+## Live camera
+
+- The camera button lives in the top bar and appears only while Hands-Free is active (it is hidden in Idle and on platforms without a camera backend — desktop, web, iOS today). Tap switches the live camera on or off; a long press cycles back/front when the device has more than one camera. The chosen lens is persisted in settings (`handsfree_camera_lens`, default back) and reused on the next enable.
+- The camera is Android-only in this build (CameraX on the Camera2 pipe, `CAMERA` permission requested when the button is first switched on, hardware declared optional so the APK still installs on devices without one). It opens only while switched on inside active Hands-Free: it is not bound to a preview, `bindToLifecycle` lets CameraX close it when the screen pauses, and leaving Hands-Free or the chat screen stops and releases it. While a frame is being taken (send path or the agent's tool) the button icon pulses in the accent colour.
+- Sending a request (button or voice auto-send) with the camera on takes a fresh frame and attaches it to the user message within a ~1.2 s budget. The frame is re-encoded as an oriented JPEG (long side 1568 px, quality 85, front camera mirrored) from a Bitmap, so EXIF/GPS of the original file never leaves the device. A shutter failure, timeout or denied permission shows a soft notice and the request still goes out without a photo — the camera never blocks the reply. Regenerations and blank questions do not take a frame.
+- Frame quality gate: burst of up to three fast shots (one plus two retries) scoring Laplacian sharpness, mean brightness, clipped-pixel share and duplicate against the previously delivered frame; the highest-scoring frame wins and a still-suspect frame is marked suspect in the observation instead of failing the turn.
+- Agent access: the built-in `live-camera` skill explains when to ask for a retake; the `camera_capture` tool is offered to the model only while the camera is switched on and enabled in Settings → Tools. Limits are enforced by the controller: one initial frame plus at most two retakes per user request, at most three images per request context, a 2.5 s pause between captures and at most six capture calls per ten minutes. Over the limit the tool returns the structured error `camera_limit_reached` with scope (`request`, `context`, `cooldown`, `quota`) and `retry_after_ms`; outside Hands-Free or with the camera off it returns `camera_unavailable`.
+- Context delivery: a captured frame is pushed to a per-turn inbox and drained into the chat history as a `[camera observation]` user row. A vision model (cloud multimodal or on-device LiteRT vision) receives the JPEG as an attachment; a cloud text-only model receives a local description produced by the already installed LiteRT engine using a downloaded vision model (serialized, bounded, never downloading weights) when `camera_local_analysis_enabled` is on (default) and a local chat is not active; otherwise the observation states plainly that the picture was not attached. On the local chat route the observation lands after the on-device turn and is seen on the next one.
+- The compact live-camera rules are injected into the system prompt only while the camera is on and `camera_capture` is in the tool set; with the camera off the prompt and the tool list are unchanged from earlier releases.
+
 ## UI strings
 
 | Key | ru | en |
@@ -193,6 +203,17 @@ The same controller drives the capsule that opens on a double tap on Потси�
 | File | Purpose |
 |---|---|
 | `composeApp/src/commonMain/.../handsfree/HandsFreeController.kt` | The listen → send → speak state machine, inactivity watchdog, silence-based end of utterance, barge-in handling and session bookkeeping |
+| `composeApp/src/commonMain/.../camera/HandsFreeCameraController.kt` | Live camera state machine: toggle, lens switching, serialized capture with a 1.2 s send bound, burst quality gate, limits |
+| `composeApp/src/commonMain/.../camera/CameraLimits.kt` | Per-request (1 initial + 2 retakes, 3 images) and global (cooldown, 6 per 10 min) camera quota |
+| `composeApp/src/commonMain/.../camera/CameraQuality.kt` | Pure luma-plane quality gate: Laplacian sharpness, brightness, clipping, duplicate, score |
+| `composeApp/src/commonMain/.../camera/CameraObservation.kt` | `[camera observation]` builder and the vision router (direct image / local description / text-only note) |
+| `composeApp/src/commonMain/.../camera/LocalCameraVision.kt` | Local LiteRT vision describer for text-only cloud models (serialized, bounded, cached model choice) |
+| `composeApp/src/commonMain/.../camera/CameraFrameInbox.kt` | Queue of agent-captured frames drained into the model context |
+| `composeApp/src/commonMain/.../camera/CameraGateway.kt` | Platform camera gateway contract (`rememberCameraGateway` expect) |
+| `composeApp/src/androidMain/.../camera/AndroidCameraGateway.kt` | CameraX implementation: permission, lens enumeration, lifecycle binding, JPEG + luma encoding without EXIF |
+| `composeApp/src/commonMain/.../tools/CameraCaptureTool.kt` | `camera_capture` tool with structured errors and inbox delivery |
+| `composeApp/src/commonMain/composeResources/files/skills/live-camera/SKILL.md` | Built-in `live-camera` skill |
+| `composeApp/src/commonMain/.../ui/chat/composables/TopBar.kt` | Hands-Free and camera buttons (tap toggle, long-press lens, capture pulse) |
 | `composeApp/src/commonMain/.../handsfree/StreamingDictation.kt` | PCM segmentation cut at silence (no overlap, no text merge); 1 s decode step, stable-prefix hypotheses within 1–2 s, single-shot tail finalisation without duplicates |
 | `composeApp/src/commonMain/.../handsfree/ManualDictationController.kt` | Manual dictation without auto-stop/auto-send (`startManual`/`stopAndKeep`/`sendNow`) |
 | `composeApp/src/desktopMain/.../handsfree/DesktopVoskSpeechToText.kt` | Desktop (Linux/Windows) capture via `javax.sound` + JVM Vosk; model in `~/.pots/stt/` |
@@ -219,5 +240,5 @@ The same controller drives the capsule that opens on a double tap on Потси�
 | `composeApp/src/commonMain/.../assistant/AssistantAvailability.kt` | Whether the assistant role can be held on this device |
 | `composeApp/src/commonMain/.../ui/settings/AssistantSettings.kt` | Settings card that opens default-apps |
 | `androidApp/.../PotsAssistTileService.kt` | Quick Settings tile that fires `ACTION_ASSIST` |
-| `composeApp/src/commonMain/.../tools/PermissionController.kt` | The `RECORD_AUDIO` runtime permission |
-| `androidApp/src/main/AndroidManifest.xml` | `RECORD_AUDIO`, `ACTION_ASSIST`, QS tile |
+| `composeApp/src/commonMain/.../tools/PermissionController.kt` | Runtime permissions: `RECORD_AUDIO` for hands-free, `CAMERA` for the live camera |
+| `androidApp/src/main/AndroidManifest.xml` | `RECORD_AUDIO`, `CAMERA` (optional hardware), `ACTION_ASSIST`, QS tile |

@@ -3,8 +3,7 @@ package com.pusios.pots.camera
 import kotlinx.coroutines.delay
 
 /** Uniform plane of one brightness value: zero sharpness, easy exposure control. */
-fun uniformLuma(width: Int = 16, height: Int = 16, value: Int = 128): LumaPlane =
-    LumaPlane(width, height, ByteArray(width * height) { value.toByte() })
+fun uniformLuma(width: Int = 16, height: Int = 16, value: Int = 128): LumaPlane = LumaPlane(width, height, ByteArray(width * height) { value.toByte() })
 
 /**
  * High-contrast checkerboard: interior Laplacian variance is huge and the mean sits near

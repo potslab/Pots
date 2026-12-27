@@ -156,9 +156,10 @@ fun buildAgentToolSet(
         addAll(AdbTools.create(adb))
     }
 
-    // Live camera capture. Available by default, but works only while the user switched the
-    // camera on in active Hands-Free; otherwise the call returns camera_unavailable.
-    if (cameraController != null && cameraFrameInbox != null && appSettings.isToolEnabled(CameraCaptureTool.ID, defaultEnabled = true)) {
+    // Live camera: the tool is offered only while the user switched the camera on inside
+    // active Hands-Free, so the model never sees a tool it cannot use. A frame already in
+    // flight when the camera goes off still returns a structured camera_unavailable.
+    if (cameraController != null && cameraFrameInbox != null && shouldOfferCameraTool(cameraController, appSettings)) {
         add(CameraCaptureTool.create(cameraController, cameraFrameInbox))
     }
 
@@ -170,3 +171,15 @@ fun buildAgentToolSet(
 
     addAll(mcpServerManager.getEnabledMcpTools(reservedNames = mapTo(HashSet()) { it.schema.name }))
 }
+
+/**
+ * Whether `camera_capture` is offered to the model in this turn: only while the user
+ * switched the live camera on (it can only be on inside active Hands-Free) and the tool
+ * switch is enabled.
+ */
+internal fun shouldOfferCameraTool(
+    cameraController: com.pusios.pots.camera.HandsFreeCameraController?,
+    appSettings: AppSettings,
+): Boolean = cameraController != null &&
+    cameraController.state.value.enabled &&
+    appSettings.isToolEnabled(CameraCaptureTool.ID, defaultEnabled = true)

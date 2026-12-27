@@ -2,8 +2,8 @@ package com.pusios.pots.tools
 
 import com.pusios.pots.camera.CameraFrameInbox
 import com.pusios.pots.camera.CameraLens
-import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.camera.FakeCameraGateway
+import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.camera.blurryImage
 import com.pusios.pots.camera.sharpImage
 import com.pusios.pots.network.tools.Tool
@@ -165,6 +165,22 @@ class CameraCaptureToolTest {
     }
 
     @Test
+    fun `tool is offered to the model only while the camera is switched on`() = runTest(dispatcher) {
+        setUp()
+        val settings = com.pusios.pots.data.AppSettings(com.russhwolf.settings.MapSettings())
+        assertFalse(shouldOfferCameraTool(controller, settings))
+
+        controller.setHandsFreeActive(true)
+        controller.toggle()
+        runCurrent()
+        assertTrue(shouldOfferCameraTool(controller, settings))
+
+        settings.setToolEnabled(CameraCaptureTool.ID, false)
+        assertFalse(shouldOfferCameraTool(controller, settings))
+        assertFalse(shouldOfferCameraTool(null, settings))
+    }
+
+    @Test
     fun `lens of the capture follows the selected camera`() = runTest(dispatcher) {
         val tool = setUp()
         controller.toggle()
@@ -178,6 +194,5 @@ class CameraCaptureToolTest {
         assertEquals("front", result["lens"])
     }
 
-    private fun Map<String, Any>.errorCode(): String? =
-        (this["error"] as? Map<*, *>)?.get("code") as? String
+    private fun Map<String, Any>.errorCode(): String? = (this["error"] as? Map<*, *>)?.get("code") as? String
 }

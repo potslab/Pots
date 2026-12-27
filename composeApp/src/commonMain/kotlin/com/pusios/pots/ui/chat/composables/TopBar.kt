@@ -46,8 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.pusios.pots.companion.CompanionStatus
 import com.pusios.pots.camera.HandsFreeCameraState
+import com.pusios.pots.companion.CompanionStatus
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.ui.chat.ChatActions
 import com.pusios.pots.ui.handCursor
@@ -57,8 +57,8 @@ import org.jetbrains.compose.resources.vectorResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.agent_profiles_content_description
 import pots.composeapp.generated.resources.chat_history_content_description
-import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.hands_free_camera_content_description
+import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.ic_add
 import pots.composeapp.generated.resources.ic_camera
 import pots.composeapp.generated.resources.ic_camera_active

@@ -66,12 +66,12 @@ import com.pusios.pots.ui.settings.MiniAppServerViewModel
 import com.pusios.pots.ui.settings.SandboxViewModel
 import com.pusios.pots.ui.settings.SettingsViewModel
 import com.pusios.pots.ui.settings.SplinterlandsViewModel
-import org.koin.core.module.dsl.viewModel
-import org.koin.core.qualifier.named
-import org.koin.dsl.module
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.koin.core.module.dsl.viewModel
+import org.koin.core.qualifier.named
+import org.koin.dsl.module
 
 /** Picks the file browser bound to Pots Build's Debian rather than the chat sandbox. */
 val POTS_BUILD_FILES = named("potsBuildFiles")

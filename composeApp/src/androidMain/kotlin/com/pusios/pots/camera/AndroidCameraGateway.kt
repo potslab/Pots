@@ -15,8 +15,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.pusios.pots.AppPermission
 import com.pusios.pots.permissionQualifier
+import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -60,7 +60,8 @@ class AndroidCameraGateway(
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
     override suspend fun requestPermission(): Boolean {
-        val controller = KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.CAMERA))
+        val controller: PermissionController =
+            KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.CAMERA))
         return controller.requestPermission()
     }
 

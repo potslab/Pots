@@ -1,6 +1,5 @@
 package com.pusios.pots.testutil
 
-import io.github.vinceglb.filekit.PlatformFile
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
@@ -11,6 +10,7 @@ import com.pusios.pots.inference.LocalModel
 import com.pusios.pots.inference.LocalTool
 import com.pusios.pots.inference.ModelImportError
 import com.pusios.pots.inference.ModelImportResult
+import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,8 +79,7 @@ class FakeLocalInferenceEngine(
 
     override suspend fun deleteModel(modelId: String) = Unit
 
-    override suspend fun importModel(source: PlatformFile): ModelImportResult =
-        ModelImportResult.Success(modelId = "imported", matchedCatalog = false)
+    override suspend fun importModel(source: PlatformFile): ModelImportResult = ModelImportResult.Success(modelId = "imported", matchedCatalog = false)
 
     override fun cancelImport() = Unit
 }

@@ -111,6 +111,7 @@ object CameraCaptureTool {
                 }
 
                 CameraCaptureResult.CameraOff -> cameraUnavailable()
+
                 is CameraCaptureResult.Failed -> {
                     val limit = result.limit
                     if (limit != null) {
