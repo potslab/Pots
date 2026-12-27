@@ -167,7 +167,10 @@ toggle `device_control` (off by default, like ADB): administration tools `device
 `device_control_discover`, `device_control_forget` (forget asks the owner), plus every tool of every
 enabled device as `device_<device>_<tool>`. `DeviceToolPolicy` decides from the agent's own
 annotations whether a call needs confirmation: read-only tools run directly, destructive or
-unannotated tools ask the owner through `McpGate` and never reach the device when declined.
+unannotated tools ask the owner through `McpGate` and never reach the device when declined. The
+device tools are grouped under the `devices` category in `ToolCatalog`. The `device_control`
+master toggle lives in `AppSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled =
+false)`; the UI switch that flips it arrives with the Settings section.
 
 Android/iOS/wasm have no controller implementation yet (`createDeviceControlBridge()` returns
 `null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`).
