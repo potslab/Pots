@@ -31,6 +31,7 @@ import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.ui.chat.History
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -38,11 +39,14 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * The real delivery path of a live-camera frame through [RemoteDataRepository]: which row
@@ -255,8 +259,11 @@ class RemoteDataRepositoryCameraTest {
             downloaded = listOf(downloaded(vision)),
         ).apply {
             markReady(vision.id)
-            chatDelayMs = 5_000L
             replyText = "На столе стоит чашка."
+            // A real LiteRT call blocks its thread inside a JNI call and ignores coroutine
+            // cancellation; Thread.sleep reproduces that, so this test fails if the send
+            // path waits for the description instead of leaving it at the budget deadline.
+            chatHook = { withContext(Dispatchers.IO) { Thread.sleep(2_000L) } }
         }
         val settings = settings().apply { configureCloudModel("deepseek-chat") }
         val repository = buildRepository(settings, engine = engine)
@@ -268,14 +275,20 @@ class RemoteDataRepositoryCameraTest {
         runCurrent()
         val sendStartedAt = testScheduler.currentTime
         advanceTimeBy(700L)
+        val wallStarted = TimeSource.Monotonic.markNow()
 
         repository.askExpectingNoService("что на фото?", listOf(frame), deadline)
 
+        val wallElapsed = wallStarted.elapsedNow()
         // Provider is reached 1.2 s after the send began, not 1.2 s after the shutter.
         assertEquals(
             CameraFramePolicy.SEND_BUDGET_MS,
             testScheduler.currentTime - sendStartedAt,
             "capture and description must share one deadline",
+        )
+        assertTrue(
+            wallElapsed < 1_500.milliseconds,
+            "the reply path waited $wallElapsed for the blocked inference",
         )
         val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
         assertTrue("not attached" in observation.content, observation.content)

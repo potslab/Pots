@@ -38,6 +38,9 @@ class FakeLocalInferenceEngine(
 
     var replyText: String = "На снимке стол и чашка."
     var chatDelayMs: Long = 0L
+
+    /** Runs inside [chat] before the reply; lets a test model a blocking native call. */
+    var chatHook: (suspend () -> Unit)? = null
     var failChat: Boolean = false
     var failInitialize: Boolean = false
     val initialized = mutableListOf<String>()
@@ -71,6 +74,7 @@ class FakeLocalInferenceEngine(
     ): LocalChatResult {
         chatCalls += messages
         chatTools += tools
+        chatHook?.invoke()
         if (chatDelayMs > 0L) delay(chatDelayMs)
         if (failChat) error("runtime rejected the request")
         return LocalChatResult(text = replyText)

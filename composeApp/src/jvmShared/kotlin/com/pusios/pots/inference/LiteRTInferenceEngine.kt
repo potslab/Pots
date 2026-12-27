@@ -19,10 +19,12 @@ import io.github.vinceglb.filekit.source
 import io.github.vinceglb.filekit.withScopedAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -44,6 +46,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlin.io.encoding.Base64
 import kotlin.time.Duration.Companion.milliseconds
@@ -366,7 +369,24 @@ class LiteRTInferenceEngine : LocalInferenceEngine {
             val lastMessage = sanitizeForLiteRt(messages[lastUserIndex].content)
             val response = try {
                 withTimeout(INFERENCE_TIMEOUT_MS.milliseconds) {
-                    conv.sendMessage(buildContents(messages[lastUserIndex], lastMessage))
+                    // sendMessage is a blocking JNI call: coroutine cancellation cannot interrupt
+                    // it, so a cancelled caller (camera send/drain deadline, or the timeout above)
+                    // would otherwise wait for the whole generation. A watcher child calls
+                    // cancelProcess() the moment this coroutine is cancelled, which makes the
+                    // native process stop and the blocked call return promptly.
+                    val finished = AtomicBoolean(false)
+                    val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            if (!finished.get()) runCatching { conv.cancelProcess() }
+                        }
+                    }
+                    try {
+                        conv.sendMessage(buildContents(messages[lastUserIndex], lastMessage)).also { finished.set(true) }
+                    } finally {
+                        cancelWatcher.cancel()
+                    }
                 }
             } catch (e: TimeoutCancellationException) {
                 throw InferenceTimeoutException()

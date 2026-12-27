@@ -1,8 +1,12 @@
 package com.pusios.pots.camera
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 
@@ -32,16 +36,34 @@ class CameraDeadline(val budgetMs: Long) {
         expired.complete(Unit)
     }
 
-    /** Runs [block] while time remains; returns null when the budget runs out first. */
-    suspend fun <T> run(block: suspend () -> T): T? = coroutineScope {
-        if (expired.isCompleted) return@coroutineScope null
-        val work = async { block() }
-        select<T?> {
+    /**
+     * Runs [block] while time remains; returns null when the budget runs out first.
+     *
+     * The step runs in its own supervisor scope rather than a child of the caller: on expiry
+     * it is cancelled and [run] returns at once, without awaiting its completion. A blocking
+     * inference (LiteRT `sendMessage` is a JNI call) cannot be interrupted by coroutine
+     * cancellation, and awaiting it would hold the reply past the budget; the orphaned step
+     * still receives the cancel signal and unwinds on its own while its mutex keeps a second
+     * inference from starting.
+     */
+    suspend fun <T> run(block: suspend () -> T): T? {
+        if (expired.isCompleted) return null
+        val detached = CoroutineScope(currentCoroutineContext() + SupervisorJob() + detachedFailureHandler)
+        val work = detached.async { block() }
+        return select<T?> {
             expired.onAwait {
                 work.cancel()
                 null
             }
             work.onAwait { it }
+        }
+    }
+
+    private companion object {
+        val detachedFailureHandler = CoroutineExceptionHandler { _, cause ->
+            if (cause !is CancellationException) {
+                println("CameraDeadline: detached camera step failed: ${cause.message?.take(200)}")
+            }
         }
     }
 }
