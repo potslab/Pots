@@ -325,6 +325,7 @@ class HandsFreeController(
      */
     fun startManual() {
         manualMode = true
+        stopAfterReply = false
         resume()
     }
 
@@ -336,6 +337,9 @@ class HandsFreeController(
     /** Stops the loop, silences the agent and releases the microphone. */
     fun stop() {
         manualMode = false
+        // «Stop after this reply» belongs to the session that asked for it: a
+        // stopped loop must not carry the flag into the next one.
+        stopAfterReply = false
         speakJob?.cancel()
         speakJob = null
         elapsedCarryMs = 0L

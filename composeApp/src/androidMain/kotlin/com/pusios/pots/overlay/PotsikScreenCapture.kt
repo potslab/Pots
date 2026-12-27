@@ -3,6 +3,7 @@ package com.pusios.pots.overlay
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.pusios.pots.ui.potsik.PotsikScreenProjector
@@ -60,7 +61,11 @@ internal object PotsikScreenProjection {
             .putExtra(PotsikScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
             .putExtra(PotsikScreenCaptureService.EXTRA_RESULT_DATA, data)
         runCatching { context.startForegroundService(intent) }
-            .onFailure { listener?.onScreenFailed() }
+            .onSuccess { Log.i(TAG, "capture service requested") }
+            .onFailure {
+                Log.w(TAG, "capture service could not be started", it)
+                listener?.onScreenFailed()
+            }
     }
 
     fun onDenied() {
@@ -72,9 +77,11 @@ internal object PotsikScreenProjection {
         if (waiting == null) {
             // The cloud closed while the dialog was up: nobody wants the frame,
             // and a session nobody can see is a leak with a status-bar chip.
+            Log.w(TAG, "capture ready, but the cloud is gone: stopping the session")
             session?.stopSelf()
             return
         }
+        Log.i(TAG, "capture ready, handing the frame to the cloud")
         waiting.onScreenReady()
     }
 
@@ -105,9 +112,23 @@ internal class AndroidScreenProjector(private val context: Context) : PotsikScre
     }
 }
 
-/** The frame as Compose draws it: decoded once, when the shot lands. */
-internal fun PotsikShot.preview(): ImageBitmap? = runCatching {
-    BitmapFactory.decodeByteArray(png, 0, png.size)?.asImageBitmap()
+/**
+ * The frame as Compose draws it: decoded once, when the shot lands.
+ *
+ * The preview is a thumb in a bubble of a few hundred dp, so the bitmap is
+ * decoded already sampled: a full 1080×2400 frame is 10 MB of pixels, and
+ * decoding it at full size on the main thread would hold the window for a
+ * visible moment for a preview that gets drawn at 200 px anyway.
+ */
+internal fun PotsikShot.preview(maxSide: Int = 256): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= maxSide || bounds.outHeight / (sample * 2) >= maxSide) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(png, 0, png.size, options)?.asImageBitmap()
 }.getOrNull()
 
 /**
@@ -122,3 +143,5 @@ internal fun PotsikShot.preview(): ImageBitmap? = runCatching {
  */
 internal fun potsikScreenConsentIntent(context: Context): Intent = Intent(context, PotsikScreenCaptureActivity::class.java)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+private const val TAG = "PotsikScreen"

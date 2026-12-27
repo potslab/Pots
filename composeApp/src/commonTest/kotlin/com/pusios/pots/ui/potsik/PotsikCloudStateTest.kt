@@ -75,6 +75,8 @@ class PotsikCloudStateTest {
         assertEquals(PotsikPhase.ERROR, potsikPetLook(PotsikCloudPhase.Error).phase)
         // A capture in flight is a wait like the consent dialog: he breathes.
         assertEquals(PotsikPhase.IDLE, potsikPetLook(PotsikCloudPhase.Capturing).phase)
+        // The shot bubble is waiting for a tap: he breathes too.
+        assertEquals(PotsikPhase.IDLE, potsikPetLook(PotsikCloudPhase.ShotPreview).phase)
 
         val session = potsikPetLook(PotsikCloudPhase.PinRecording)
         assertEquals(PotsikPhase.IDLE, session.phase)
@@ -131,10 +133,12 @@ class PotsikCloudStateTest {
 
     @Test
     fun `the cloud takes input in the phases that wait for it`() {
-        // The two surfaces that exist for input, and the error pill, whose
-        // [Повторить] is a new turn of the same flow.
+        // The surfaces that exist for input — the menu, the field, the shot
+        // bubble with its four actions — and the error pill, whose [Повторить]
+        // is a new turn of the same flow.
         assertTrue(potsikCloudInputsEnabled(PotsikCloudPhase.Menu))
         assertTrue(potsikCloudInputsEnabled(PotsikCloudPhase.TextInput))
+        assertTrue(potsikCloudInputsEnabled(PotsikCloudPhase.ShotPreview))
         assertTrue(potsikCloudInputsEnabled(PotsikCloudPhase.Error))
     }
 
@@ -158,9 +162,37 @@ class PotsikCloudStateTest {
         for (phase in PotsikCloudPhase.entries) {
             val expected = phase == PotsikCloudPhase.Menu ||
                 phase == PotsikCloudPhase.TextInput ||
+                phase == PotsikCloudPhase.ShotPreview ||
                 phase == PotsikCloudPhase.Error
             assertEquals(expected, potsikCloudInputsEnabled(phase), "$phase")
         }
+    }
+
+    @Test
+    fun `the shot bubble has the menu's width and room for the preview`() {
+        // Four 48 dp actions in a row are the menu's width; the preview sits
+        // above them, so the window grows by the preview and the 4 dp gap.
+        val bubble = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.ShotPreview))
+        assertEquals(POTSIK_CLOUD_WIDTH_DP, bubble.widthDp)
+        assertEquals(
+            POTSIK_CLOUD_SHOT_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
+            bubble.heightDp,
+        )
+        assertTrue(
+            bubble.heightDp > POTSIK_CLOUD_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP,
+            "the preview must make the bubble taller than the menu",
+        )
+    }
+
+    @Test
+    fun `the field with a screenshot attached grows by the preview row`() {
+        val plain = potsikCloudWindowSize(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
+        val withShot = potsikCloudWindowSize(
+            PotsikCloudState(phase = PotsikCloudPhase.TextInput, shotAttached = true),
+        )
+        assertEquals(POTSIK_CLOUD_INPUT_HEIGHT_DP, plain.heightDp)
+        assertEquals(POTSIK_CLOUD_INPUT_HEIGHT_DP + POTSIK_CLOUD_INPUT_SHOT_ROW_DP, withShot.heightDp)
+        assertEquals(plain.widthDp, withShot.widthDp)
     }
 
     @Test
