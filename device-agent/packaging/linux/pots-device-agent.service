@@ -1,0 +1,19 @@
+[Unit]
+Description=Pots Device Agent (LAN MCP server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Installed system-wide: the agent runs as root, so device_info reports privilege=root honestly.
+Type=simple
+Environment=POTS_AGENT_DATA_DIR=@DATA_DIR@
+ExecStart=@PREFIX@/bin/pots-device-agent --data-dir @DATA_DIR@
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=@DATA_DIR@
+
+[Install]
+WantedBy=multi-user.target

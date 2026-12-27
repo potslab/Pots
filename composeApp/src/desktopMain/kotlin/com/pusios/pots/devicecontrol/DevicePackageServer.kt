@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class DevicePackageServer(
     private val controller: ControllerIdentity,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val newExecutor: () -> ExecutorService = { Executors.newFixedThreadPool(2) },
 ) {
     class Share(
         val token: String,
@@ -40,6 +42,9 @@ class DevicePackageServer(
     private var server: HttpServer? = null
     private var boundAddress: InetSocketAddress? = null
 
+    /** Held so [stop] can shut the pool down: `HttpServer.stop` leaves its executor threads alive. */
+    private var executor: ExecutorService? = null
+
     val boundPort: Int get() = boundAddress?.port ?: 0
 
     fun start(
@@ -49,15 +54,19 @@ class DevicePackageServer(
         check(server == null) { "package server already started" }
         val http = HttpServer.create(InetSocketAddress(host, port), 0)
         http.createContext("/p/") { exchange -> handle(exchange) }
-        http.executor = Executors.newFixedThreadPool(2)
+        val pool = newExecutor()
+        http.executor = pool
         http.start()
         server = http
+        executor = pool
         boundAddress = http.address
     }
 
     fun stop() {
         server?.stop(0)
         server = null
+        executor?.shutdownNow()
+        executor = null
     }
 
     /** Publishes one artifact; the returned URLs are what the QR code encodes. */
@@ -74,6 +83,43 @@ class DevicePackageServer(
         val activeServer = checkNotNull(server) { "package server not started" }
         val now = clock()
         val provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = provisioningTtlSeconds, nonce = nonce)
+        return publish(activeServer, os, arch, filename, provisioning, artifact, advertiseHost, now, shareTtlSeconds)
+    }
+
+    /**
+     * Publishes a package whose bytes embed the provisioning block: [buildArtifact] receives the
+     * signed provisioning and returns the artifact (a ZIP with `provisioning.json` next to the
+     * installer payload), so the downloaded file carries the same block the signed manifest
+     * commits to.
+     */
+    fun sharePayload(
+        os: DeviceOs,
+        arch: String,
+        filename: String,
+        advertiseHost: String = "127.0.0.1",
+        provisioningTtlSeconds: Long = DeviceControlProtocol.PROVISIONING_TTL_SECONDS,
+        shareTtlSeconds: Long = 600L,
+        nonce: String = DeviceCrypto.randomHex(16),
+        buildArtifact: (DeviceProvisioning) -> ByteArray,
+    ): Share {
+        val activeServer = checkNotNull(server) { "package server not started" }
+        val now = clock()
+        val provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = provisioningTtlSeconds, nonce = nonce)
+        val artifact = buildArtifact(provisioning)
+        return publish(activeServer, os, arch, filename, provisioning, artifact, advertiseHost, now, shareTtlSeconds)
+    }
+
+    private fun publish(
+        activeServer: HttpServer,
+        os: DeviceOs,
+        arch: String,
+        filename: String,
+        provisioning: DeviceProvisioning,
+        artifact: ByteArray,
+        advertiseHost: String,
+        now: Long,
+        shareTtlSeconds: Long,
+    ): Share {
         val manifest =
             controller.signManifest(
                 DeviceArtifactManifest(

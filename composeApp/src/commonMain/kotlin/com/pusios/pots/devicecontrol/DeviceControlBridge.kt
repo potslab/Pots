@@ -16,6 +16,18 @@ data class DeviceControlEntry(
 )
 
 /**
+ * One published download of the provisioned package for [os]: the one-time LAN URL the QR code
+ * and the copy-link button show, and the signed manifest URL next to it.
+ */
+data class DeviceInstallerShare(
+    val os: DeviceOs,
+    val filename: String,
+    val artifactUrl: String,
+    val manifestUrl: String,
+    val expiresAt: Long,
+)
+
+/**
  * Controller-side device control: the persisted list of devices this installation provisioned, LAN
  * discovery, the pinned mTLS connection and tool calls. Implemented on the JVM (desktop) first;
  * other platforms fall back to [UnsupportedDeviceControlBridge] until their agents exist.
@@ -51,6 +63,18 @@ interface DeviceControlBridge {
 
     /** Revokes trust: the device is dropped from the list and its cached tools disappear. */
     fun forget(deviceId: String)
+
+    /**
+     * Publishes a provisioned package (carrying this installation's signed provisioning block) for
+     * [os] on the LAN and returns the one-time link for the QR code. Platforms without a package
+     * server fail the result instead of pretending to share.
+     */
+    fun shareInstaller(os: DeviceOs): Result<DeviceInstallerShare> = Result.failure(
+        IllegalStateException("Installer sharing is not available on this platform"),
+    )
+
+    /** Stops the current share; its links stop answering. */
+    fun stopSharing() = Unit
 }
 
 /** Placeholder for platforms without device control: nothing to discover, nothing to call. */

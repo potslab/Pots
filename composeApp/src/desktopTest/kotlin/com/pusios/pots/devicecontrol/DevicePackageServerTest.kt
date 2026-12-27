@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 class DevicePackageServerTest {
     private var now = 1_800_000_000L
     private val controller = ControllerIdentity.create()
-    private val server = DevicePackageServer(controller) { now }
+    private val server = DevicePackageServer(controller, { now })
     private val artifact = "pots-device-agent-linux-amd64 installer bytes".encodeToByteArray()
 
     @BeforeTest

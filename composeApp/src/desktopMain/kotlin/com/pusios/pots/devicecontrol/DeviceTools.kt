@@ -83,9 +83,42 @@ object DeviceTools {
         ),
     )
 
-    fun detectPrivilege(user: String): PrivilegeLevel = when {
-        user == "root" -> PrivilegeLevel.Root
-        else -> PrivilegeLevel.User
+    fun detectPrivilege(user: String): PrivilegeLevel {
+        if (user == "root") return PrivilegeLevel.Root
+        if ("win" in System.getProperty("os.name").orEmpty().lowercase()) return detectWindowsPrivilege(user)
+        return PrivilegeLevel.User
+    }
+
+    /**
+     * Windows: the process token decides. SYSTEM and computer accounts are machine-wide admins;
+     * for a normal account `whoami /groups` lists the Administrators SID as enabled only when
+     * the process is elevated (otherwise it is marked "Group used for deny only", localized).
+     * Nothing here tries to elevate — it only reports what the current process already has.
+     */
+    private fun detectWindowsPrivilege(user: String): PrivilegeLevel {
+        if (user.equals("SYSTEM", ignoreCase = true) || user.endsWith("$")) return PrivilegeLevel.Admin
+        val output =
+            try {
+                val process = ProcessBuilder("whoami", "/groups").redirectErrorStream(true).start()
+                val text = process.inputStream.bufferedReader().readText()
+                process.waitFor(5, TimeUnit.SECONDS)
+                text
+            } catch (_: Exception) {
+                return PrivilegeLevel.User
+            }
+        return parseWindowsPrivilegeGroups(output)
+    }
+
+    /** Parses `whoami /groups`: an enabled Administrators (or SYSTEM) SID means an elevated token. */
+    internal fun parseWindowsPrivilegeGroups(groups: String): PrivilegeLevel {
+        for (line in groups.lineSequence()) {
+            if ("S-1-5-32-544" !in line && "S-1-5-18" !in line) continue
+            val lower = line.lowercase()
+            // Deny-only entries are present in every non-elevated admin user's token.
+            if ("deny only" in lower || "запрет" in lower) continue
+            return PrivilegeLevel.Admin
+        }
+        return PrivilegeLevel.User
     }
 
     fun wireOs(osName: String): String {

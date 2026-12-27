@@ -33,3 +33,6 @@ dependencyResolutionManagement {
 include(":composeApp")
 include(":androidApp")
 include(":screenshotTests")
+// Headless Pots Device Agent: the same agent sources as the desktop app, packaged as a tiny
+// standalone JVM distribution with a bundled runtime (scripts in device-agent/packaging).
+include(":device-agent")

@@ -1,0 +1,15 @@
+[Unit]
+Description=Pots Device Agent (LAN MCP server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Per-user install: the agent runs with the installing user's rights (privilege=user).
+Type=simple
+Environment=POTS_AGENT_DATA_DIR=@DATA_DIR@
+ExecStart=@PREFIX@/bin/pots-device-agent --data-dir @DATA_DIR@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
