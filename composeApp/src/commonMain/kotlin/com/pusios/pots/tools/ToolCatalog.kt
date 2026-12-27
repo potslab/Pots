@@ -22,6 +22,7 @@ internal enum class ToolCategory(val id: String, val summary: String) {
     WEB("web", "search the web, fetch pages, open links, locate the user"),
     FILES("files", "notes, downloads and files on the device"),
     MEDIA("media", "generate images, videos, music and speech, find and import photos"),
+    CAMERA("camera", "live camera frames in Hands-Free mode"),
     EMAIL("email", "read, search, compose and send mail"),
     SMS("sms", "read and send text messages"),
     NOTIFICATIONS("notifications", "read and post device notifications"),
@@ -95,6 +96,8 @@ internal fun categoryOf(tool: Tool): ToolCategory {
         name in TASK_NAMES || name.startsWith("heartbeat") -> ToolCategory.TASKS
 
         name in MEDIA_NAMES -> ToolCategory.MEDIA
+
+        name == "camera_capture" -> ToolCategory.CAMERA
 
         name in FILE_NAMES || name.startsWith("obsidian_") -> ToolCategory.FILES
 

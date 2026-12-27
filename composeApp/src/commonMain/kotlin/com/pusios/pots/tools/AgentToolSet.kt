@@ -43,6 +43,10 @@ fun buildAgentToolSet(
     vault: VaultToolDependencies? = null,
     // ADB over the local network; null on every platform without an ADB backend.
     adb: AdbToolDependencies? = null,
+    // Live camera of the Hands-Free mode. Both are non-null only on platforms with a
+    // camera backend; with the camera switched off the tool answers camera_unavailable.
+    cameraController: com.pusios.pots.camera.HandsFreeCameraController? = null,
+    cameraFrameInbox: com.pusios.pots.camera.CameraFrameInbox? = null,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
     addAll(CommonTools.getCommonTools(appSettings))
@@ -150,6 +154,12 @@ fun buildAgentToolSet(
     // privilege the owner grants deliberately in Settings → ADB devices.
     if (adb != null && appSettings.isToolEnabled(AdbTools.MASTER_ID, defaultEnabled = false)) {
         addAll(AdbTools.create(adb))
+    }
+
+    // Live camera capture. Available by default, but works only while the user switched the
+    // camera on in active Hands-Free; otherwise the call returns camera_unavailable.
+    if (cameraController != null && cameraFrameInbox != null && appSettings.isToolEnabled(CameraCaptureTool.ID, defaultEnabled = true)) {
+        add(CameraCaptureTool.create(cameraController, cameraFrameInbox))
     }
 
     platformExtras()

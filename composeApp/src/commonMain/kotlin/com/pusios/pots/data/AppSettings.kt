@@ -3,6 +3,7 @@ package com.pusios.pots.data
 import com.pusios.pots.build.SandboxHermes
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.CameraLens
 import com.pusios.pots.defaultUiScale
 import com.pusios.pots.deleteAppStorageFolder
 import com.pusios.pots.linux.LinuxDistro
@@ -997,6 +998,23 @@ class AppSettings(internal val settings: Settings) {
         _potsikLookFlow.value = look
     }
 
+    // Live camera in Hands-Free: the chosen lens survives restarts; the local-analysis
+    // switch lets a text-only cloud chat get a local vision description of a frame.
+    fun getHandsFreeCameraLens(): CameraLens = when (settings.getString(KEY_CAMERA_LENS, CameraLens.Back.name)) {
+        CameraLens.Front.name -> CameraLens.Front
+        else -> CameraLens.Back
+    }
+
+    fun setHandsFreeCameraLens(lens: CameraLens) {
+        settings.putString(KEY_CAMERA_LENS, lens.name)
+    }
+
+    fun isCameraLocalAnalysisEnabled(): Boolean = settings.getBoolean(KEY_CAMERA_LOCAL_ANALYSIS, true)
+
+    fun setCameraLocalAnalysisEnabled(enabled: Boolean) {
+        settings.putBoolean(KEY_CAMERA_LOCAL_ANALYSIS, enabled)
+    }
+
     private fun loadInitialPotsikLook(): PotsikLook {
         val default = PotsikLook.Default
         return PotsikLook(
@@ -1399,6 +1417,8 @@ class AppSettings(internal val settings: Settings) {
         private const val KEY_AGENT_PROFILES = "agent_profiles_json"
         private const val KEY_ACTIVE_AGENT_PROFILE_ID = "active_agent_profile_id"
         private const val KEY_PROFILE_ID_COUNTER = "agent_profile_id_counter"
+        private const val KEY_CAMERA_LENS = "handsfree_camera_lens"
+        private const val KEY_CAMERA_LOCAL_ANALYSIS = "camera_local_analysis_enabled"
         const val KEY_CURRENT_SERVICE_ID = "current_service_id"
         const val KEY_APP_OPENS = "app_opens"
 

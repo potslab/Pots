@@ -14,9 +14,10 @@ object BuiltInSkills {
     const val PENTEST_LAB = "pentest-lab"
     const val THREAT_ANALYSIS = "threat-analysis"
     const val FILE_REPUTATION = "file-reputation"
+    const val LIVE_CAMERA = "live-camera"
 
     /** Skills that belong to the «Сисадмин» character; a profile switching to it gets them enabled. */
-    val SYSADMIN_SKILL_IDS = listOf(SYSADMIN, NET_ADMIN, PENTEST_LAB, THREAT_ANALYSIS, FILE_REPUTATION)
+    val SYSADMIN_SKILL_IDS = listOf(SYSADMIN, NET_ADMIN, PENTEST_LAB, THREAT_ANALYSIS, FILE_REPUTATION, LIVE_CAMERA)
 
     /** Every bundled skill id, in load order. */
     val IDS = listOf("create-skill", "mini-app-authoring", "obsidian-vault", "media-generation") + SYSADMIN_SKILL_IDS

@@ -215,6 +215,21 @@ internal const val DEFAULT_MEDIA_SECTION =
         "Mention generation prices only when the user asks about cost."
 
 /**
+ * Compact behavior block for the live camera of the Hands-Free mode (rendered only while the
+ * user switched the camera on and the model can call `camera_capture`).
+ */
+internal const val DEFAULT_LIVE_CAMERA_SECTION =
+    "## Live camera\n" +
+        "The user switched the live camera on in Hands-Free: you can see what they are showing. " +
+        "The latest frame is attached to their request as a `[camera observation]`. " +
+        "Call `camera_capture(reason, note?, wait_ms?)` for a fresh frame when the image is blurry, dark, " +
+        "covered or the scene changed, or when you need a closer look. Limits: up to 2 retakes per user request, " +
+        "at most 3 images per request, at most 6 frames per 10 minutes with a 2.5 s pause; over the limit the tool " +
+        "returns `camera_limit_reached` — answer from what you already saw. Give one short instruction per retake " +
+        "(\"point the camera at …\", \"move closer\", \"turn to the light\"), respect privacy, and never claim to have " +
+        "seen an image when the observation says it was not attached."
+
+/**
  * Compact rules of the «Сисадмин» character. Rendered automatically while that persona is active
  * (the full skill body is loaded on demand by `/sysadmin`), so the profile carries its working
  * method — backup/verify/rollback, authorized-only pentest, VirusTotal hash-first and consent —
@@ -305,6 +320,7 @@ internal fun buildChatSystemPrompt(
     activeSkill: SkillManifest? = null,
     personaId: String? = null,
     localPromptBudgetChars: Int = LOCAL_PROMPT_BUDGET_CHARS,
+    cameraActive: Boolean = false,
 ): String = buildString {
     append(soul)
 
@@ -426,6 +442,15 @@ internal fun buildChatSystemPrompt(
         appendOptional(optionalBudget) {
             append("\n\n")
             append(DEFAULT_SECURITY_TOOLS_SECTION)
+        }
+    }
+
+    // Live camera of the Hands-Free mode: only rendered while the camera is actually on and
+    // the model can call camera_capture. Off outside Hands-Free, so the prompt is unchanged.
+    if (cameraActive && "camera_capture" in toolNames) {
+        appendOptional(optionalBudget) {
+            append("\n\n")
+            append(DEFAULT_LIVE_CAMERA_SECTION)
         }
     }
 

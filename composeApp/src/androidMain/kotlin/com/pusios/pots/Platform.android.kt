@@ -48,6 +48,7 @@ import com.pusios.pots.sms.declaresReadSms
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.AskSandboxAgentTool
 import com.pusios.pots.tools.CalendarRepository
+import com.pusios.pots.tools.CameraCaptureTool
 import com.pusios.pots.tools.CommonTools
 import com.pusios.pots.tools.ContactCreateTool
 import com.pusios.pots.tools.ContactDialTool
@@ -258,6 +259,7 @@ actual fun createLegacySettings(): Settings? = null
 actual fun getPlatformToolDefinitions(): List<ToolInfo> = CommonTools.commonToolDefinitions +
     listOf(
         SendNotificationTool.toolInfo,
+        CameraCaptureTool.toolInfo,
         CreateCalendarEventTool.toolInfo,
         ListCalendarEventsTool.toolInfo,
         UpdateCalendarEventTool.toolInfo,
@@ -310,6 +312,10 @@ actual fun getAvailableTools(): List<Tool> {
     val adbApkCache: AdbApkCache by inject(AdbApkCache::class.java)
     val adb = AdbToolDependencies(adbBackend, adbDevices, adbGate, adbApkCache)
 
+    // Live camera of the Hands-Free mode: the same controller the chat screen drives.
+    val cameraController: com.pusios.pots.camera.HandsFreeCameraController by inject(com.pusios.pots.camera.HandsFreeCameraController::class.java)
+    val cameraFrameInbox: com.pusios.pots.camera.CameraFrameInbox by inject(com.pusios.pots.camera.CameraFrameInbox::class.java)
+
     return buildAgentToolSet(
         appSettings = appSettings,
         memoryStore = memoryStore,
@@ -320,6 +326,8 @@ actual fun getAvailableTools(): List<Tool> {
         miniAppRepository = miniAppRepository,
         vault = vault,
         adb = adb,
+        cameraController = cameraController,
+        cameraFrameInbox = cameraFrameInbox,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value
