@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 /** One HTTP request as the MCP endpoint sees it; headers are lower-cased. */
 data class DeviceHttpRequest(
@@ -45,7 +46,9 @@ class DeviceMcpEndpoint(
     private val audit: DeviceAuditLog,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     private val supportedVersions: List<String> = listOf(DeviceControlProtocol.VERSION),
-    private val legacyVersions: List<String> = listOf("2025-11-25", "2025-06-18", "2024-11-05"),
+    private val legacyVersions: List<String> = listOf("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"),
+    /** Idle lifetime of a legacy `Mcp-Session-Id`; sessions are stateless state we can forget. */
+    private val legacySessionTtlSeconds: Long = 30 * 60L,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -53,7 +56,8 @@ class DeviceMcpEndpoint(
         explicitNulls = false
     }
 
-    private val legacySessions = mutableSetOf<String>()
+    /** Legacy `Mcp-Session-Id` → expiry in epoch seconds; written from the server's thread pool. */
+    private val legacySessions = ConcurrentHashMap<String, Long>()
 
     fun handle(request: DeviceHttpRequest): DeviceHttpResponse {
         if (request.method != "POST") {
@@ -80,11 +84,32 @@ class DeviceMcpEndpoint(
         if (method == "initialize") return legacyInitialize(request, id, params)
         if (method == "notifications/initialized") return DeviceHttpResponse(202)
 
+        // Route by the VALUE of MCP-Protocol-Version, not its presence. Legacy revisions
+        // (2025-11-25 and older) oblige the client to send `MCP-Protocol-Version: <negotiated>`
+        // on every request after `initialize`, and those requests carry no `_meta`: treating any
+        // header as modern rejected spec-compliant legacy clients with `-32602`.
         val protocolHeader = request.headers["mcp-protocol-version"]
-        if (protocolHeader == null) {
-            return handleLegacy(request, method, id, params)
+        val meta = params?.get("_meta") as? JsonObject
+        val hasModernMeta = meta?.containsKey(META_PROTOCOL_VERSION) == true
+        val isSupportedHeader = protocolHeader != null && protocolHeader in supportedVersions
+        return when {
+            hasModernMeta || isSupportedHeader -> handleModern(request, method, id, params, protocolHeader)
+
+            protocolHeader == null || protocolHeader in legacyVersions -> handleLegacy(request, method, id, params)
+
+            else ->
+                rpcError(
+                    status = 400,
+                    id = id,
+                    code = UNSUPPORTED_PROTOCOL_VERSION,
+                    message = "Unsupported protocol version",
+                    data =
+                    buildJsonObject {
+                        put("supported", JsonArray((supportedVersions + legacyVersions).map(::JsonPrimitive)))
+                        put("requested", JsonPrimitive(protocolHeader))
+                    },
+                )
         }
-        return handleModern(request, method, id, params, protocolHeader)
     }
 
     private fun handleModern(
@@ -92,7 +117,7 @@ class DeviceMcpEndpoint(
         method: String,
         id: JsonElement?,
         params: JsonObject?,
-        protocolHeader: String,
+        protocolHeader: String?,
     ): DeviceHttpResponse {
         val meta = params?.get("_meta") as? JsonObject
         val metaVersion = (meta?.get(META_PROTOCOL_VERSION) as? JsonPrimitive)?.contentOrNull
@@ -155,11 +180,26 @@ class DeviceMcpEndpoint(
         id: JsonElement?,
         params: JsonObject?,
     ): DeviceHttpResponse {
+        val now = clock()
+        evictExpiredSessions(now)
         val session = request.headers[SESSION_HEADER]
-        if (legacySessions.isNotEmpty() && session != null && session !in legacySessions) {
-            return rpcError(400, id, INVALID_REQUEST, "Invalid request: unknown Mcp-Session-Id")
+        if (legacySessions.isNotEmpty()) {
+            if (session == null) {
+                return rpcError(400, id, INVALID_REQUEST, "Invalid request: Mcp-Session-Id is required")
+            }
+            val expiresAt = legacySessions[session]
+            if (expiresAt == null || now > expiresAt) {
+                return rpcError(400, id, INVALID_REQUEST, "Invalid request: unknown Mcp-Session-Id")
+            }
         }
         return dispatch(method, id, params, legacy = true)
+    }
+
+    private fun evictExpiredSessions(now: Long) {
+        for (key in legacySessions.keys) {
+            val expiresAt = legacySessions[key] ?: continue
+            if (now > expiresAt) legacySessions.remove(key, expiresAt)
+        }
     }
 
     private fun dispatch(
@@ -182,7 +222,7 @@ class DeviceMcpEndpoint(
         val requested = (params?.get("protocolVersion") as? JsonPrimitive)?.contentOrNull
         val negotiated = if (requested != null && requested in legacyVersions) requested else legacyVersions.first()
         val sessionId = DeviceCrypto.randomHex(24)
-        legacySessions += sessionId
+        legacySessions[sessionId] = clock() + legacySessionTtlSeconds
         val body =
             buildJsonObject {
                 put("jsonrpc", JsonPrimitive("2.0"))

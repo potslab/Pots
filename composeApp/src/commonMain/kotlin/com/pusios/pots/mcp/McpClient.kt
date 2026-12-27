@@ -36,13 +36,17 @@ object McpProtocol {
     const val ERROR_METHOD_NOT_FOUND = -32601
     const val ERROR_INVALID_PARAMS = -32602
 
-    /** JSON-RPC errors a modern server uses to reject a request at the transport level. */
+    /**
+     * JSON-RPC errors only a 2026-07-28 server can mean: header mismatch, a missing client
+     * capability and an unsupported protocol version. Everything else — `-32602` included — is
+     * what a legacy server answers to an unknown `server/discover` on HTTP 400, so it must stay a
+     * legacy signal rather than a dead end.
+     */
     val MODERN_ERROR_CODES =
         setOf(
             ERROR_HEADER_MISMATCH,
             ERROR_MISSING_CLIENT_CAPABILITY,
             ERROR_UNSUPPORTED_PROTOCOL_VERSION,
-            ERROR_INVALID_PARAMS,
         )
 
     private const val BASE64_PREFIX = "=?base64?"

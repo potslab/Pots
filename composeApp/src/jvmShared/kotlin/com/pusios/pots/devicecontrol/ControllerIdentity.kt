@@ -119,15 +119,18 @@ class ControllerIdentityStore(private val file: File) {
         restrictPermissions(file)
     }
 
-    private fun restrictPermissions(target: File) {
-        try {
-            Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-------"))
-        } catch (_: UnsupportedOperationException) {
-            // Windows: the file lives in the user profile directory; ACL tightening is a packaging task.
-            target.setReadable(false, false)
-            target.setReadable(true, true)
-            target.setWritable(false, false)
-            target.setWritable(true, true)
-        }
+    private fun restrictPermissions(target: File) = restrictOwnerOnly(target)
+}
+
+/** Owner-only file mode (0600) for private key material; Windows gets best-effort ACLs. */
+internal fun restrictOwnerOnly(target: File) {
+    try {
+        Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-------"))
+    } catch (_: UnsupportedOperationException) {
+        // Windows: the file lives in the user profile directory; ACL tightening is a packaging task.
+        target.setReadable(false, false)
+        target.setReadable(true, true)
+        target.setWritable(false, false)
+        target.setWritable(true, true)
     }
 }

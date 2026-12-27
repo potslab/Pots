@@ -383,4 +383,107 @@ class DeviceMcpEndpointTest {
             )
         assertEquals(400, unknownSession.status)
     }
+
+    @Test
+    fun `a legacy client that sends MCP-Protocol-Version after initialize is still served`() {
+        val initializeBody =
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",""" +
+                """"capabilities":{},"clientInfo":{"name":"Pots","version":"1.0"}}}"""
+        val initialize = endpoint.handle(DeviceHttpRequest("POST", emptyMap(), initializeBody))
+        assertEquals(200, initialize.status)
+        assertEquals("2025-11-25", initialize.json()["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content)
+        val session = initialize.headers["Mcp-Session-Id"]!!
+
+        // 2025-11-25 obliges the client to repeat the negotiated version in MCP-Protocol-Version.
+        val toolsList =
+            endpoint.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-session-id" to session, "mcp-protocol-version" to "2025-11-25"),
+                    """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
+                ),
+            )
+        assertEquals(200, toolsList.status)
+        assertNull(toolsList.json()["result"]!!.jsonObject["resultType"], "still a legacy answer")
+
+        val call =
+            endpoint.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-session-id" to session, "mcp-protocol-version" to "2025-11-25"),
+                    """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"device_info","arguments":{}}}""",
+                ),
+            )
+        assertEquals(200, call.status)
+        assertEquals(false, call.json()["result"]!!.jsonObject["isError"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `a legacy client without a session id is refused once handshakes exist`() {
+        val initializeBody =
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",""" +
+                """"capabilities":{},"clientInfo":{"name":"Pots","version":"1.0"}}}"""
+        endpoint.handle(DeviceHttpRequest("POST", emptyMap(), initializeBody))
+
+        val noSession =
+            endpoint.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-protocol-version" to "2025-11-25"),
+                    """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
+                ),
+            )
+        assertEquals(400, noSession.status)
+        assertEquals(-32600, noSession.json()["error"]!!.jsonObject["code"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `an unknown protocol version header answers unsupported with the supported list`() {
+        val response =
+            endpoint.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-protocol-version" to "2030-01-01", "mcp-method" to "tools/list"),
+                    """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""",
+                ),
+            )
+        assertEquals(400, response.status)
+        val error = response.json()["error"]!!.jsonObject
+        assertEquals(-32022, error["code"]!!.jsonPrimitive.content.toInt())
+        val supported = error["data"]!!.jsonObject["supported"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("2026-07-28" in supported, supported.toString())
+        assertTrue("2025-11-25" in supported, supported.toString())
+    }
+
+    @Test
+    fun `legacy sessions expire after their ttl and the map stops growing`() {
+        var time = now
+        val timed = DeviceMcpEndpoint(provisioned.announcement, tools, audit, clock = { time })
+        val initializeBody =
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",""" +
+                """"capabilities":{},"clientInfo":{"name":"Pots","version":"1.0"}}}"""
+        val first = timed.handle(DeviceHttpRequest("POST", emptyMap(), initializeBody)).headers["Mcp-Session-Id"]!!
+        time += 31 * 60
+        val second = timed.handle(DeviceHttpRequest("POST", emptyMap(), initializeBody)).headers["Mcp-Session-Id"]!!
+        assertTrue(first != second)
+
+        val stale =
+            timed.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-session-id" to first),
+                    """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
+                ),
+            )
+        assertEquals(400, stale.status, "an idle legacy session is forgotten instead of kept forever")
+        val fresh =
+            timed.handle(
+                DeviceHttpRequest(
+                    "POST",
+                    mapOf("mcp-session-id" to second),
+                    """{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}""",
+                ),
+            )
+        assertEquals(200, fresh.status)
+    }
 }

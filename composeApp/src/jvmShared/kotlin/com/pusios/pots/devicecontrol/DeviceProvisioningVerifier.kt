@@ -17,15 +17,31 @@ object DeviceProvisioningVerifier {
     fun verify(
         provisioning: DeviceProvisioning,
         nowSeconds: Long,
+    ): PublicKey = verifyCommon(provisioning, nowSeconds, checkTimes = true)
+
+    /**
+     * The gate for an installation that was already enrolled: the block's signature, controller
+     * key, certificate and nonce must still hold, but its `expires_at` no longer applies — the TTL
+     * only governs when an installer may be accepted for the first time. Re-checking it on every
+     * agent start killed a working agent 30 minutes after install.
+     */
+    fun verifyAnchor(provisioning: DeviceProvisioning): PublicKey = verifyCommon(provisioning, 0L, checkTimes = false)
+
+    private fun verifyCommon(
+        provisioning: DeviceProvisioning,
+        nowSeconds: Long,
+        checkTimes: Boolean,
     ): PublicKey {
         if (provisioning.version != DeviceControlProtocol.PROVISIONING_VERSION) {
             throw ProvisioningRejected("unsupported provisioning version ${provisioning.version}")
         }
-        if (provisioning.expiresAt < nowSeconds) {
-            throw ProvisioningRejected("provisioning expired at ${provisioning.expiresAt}")
-        }
-        if (provisioning.issuedAt > nowSeconds + FUTURE_SKEW_SECONDS) {
-            throw ProvisioningRejected("provisioning is issued in the future")
+        if (checkTimes) {
+            if (provisioning.expiresAt < nowSeconds) {
+                throw ProvisioningRejected("provisioning expired at ${provisioning.expiresAt}")
+            }
+            if (provisioning.issuedAt > nowSeconds + FUTURE_SKEW_SECONDS) {
+                throw ProvisioningRejected("provisioning is issued in the future")
+            }
         }
         if (provisioning.nonce.isBlank()) {
             throw ProvisioningRejected("provisioning carries no nonce")

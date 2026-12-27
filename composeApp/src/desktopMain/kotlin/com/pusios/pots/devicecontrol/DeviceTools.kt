@@ -11,6 +11,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 const val DEVICE_AGENT_VERSION = "1.0"
@@ -362,8 +363,10 @@ object DeviceTools {
         val process = processBuilder.start()
 
         val captured = ByteArray(MAX_OUTPUT_BYTES)
-        var capturedBytes = 0
-        var overflowed = false
+        // The reader thread publishes its outcome as one immutable object through an atomic
+        // reference: reading the plain counters after a timed join could observe 0/empty even
+        // when the thread had already captured output.
+        val outcome = AtomicReference<ExecOutcome?>(null)
         val reader =
             thread(isDaemon = true, name = "pots-agent-exec-reader") {
                 var total = 0
@@ -372,8 +375,7 @@ object DeviceTools {
                 } catch (_: Exception) {
                     // The process died mid-read: whatever was captured still reports honestly.
                 }
-                capturedBytes = minOf(total, MAX_OUTPUT_BYTES)
-                overflowed = total > MAX_OUTPUT_BYTES
+                outcome.set(ExecOutcome(captured.copyOf(minOf(total, MAX_OUTPUT_BYTES)), total > MAX_OUTPUT_BYTES))
             }
         val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
         if (!finished) {
@@ -381,14 +383,17 @@ object DeviceTools {
         }
         reader.join(2_000)
         val exitCode = if (finished) process.exitValue() else -1
-        val output = captured.copyOf(capturedBytes).decodeToString()
+        val result = outcome.get()
         return buildJsonObject {
             put("exit_code", exitCode)
             put("timed_out", !finished)
-            put("truncated", overflowed)
-            put("output", output)
+            put("truncated", result?.overflowed ?: true)
+            put("output", result?.output?.decodeToString().orEmpty())
+            if (result == null) put("capture_incomplete", true)
         }
     }
+
+    private class ExecOutcome(val output: ByteArray, val overflowed: Boolean)
 
     /** Reads at most [maxBytes] into [target], then drains the rest so the child never blocks. */
     private fun drain(

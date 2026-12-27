@@ -105,4 +105,32 @@ class DevicePackageServerTest {
         assertEquals(410, get(share.manifestUrl).first)
         assertEquals(410, get(share.artifactUrl).first)
     }
+
+    @Test
+    fun `two concurrent downloads serve the artifact exactly once`() {
+        val share =
+            server.share(
+                os = DeviceOs.Linux,
+                arch = "amd64",
+                filename = "pots-agent.bin",
+                artifact = artifact,
+                advertiseHost = "127.0.0.1",
+            )
+        val startBarrier = java.util.concurrent.CyclicBarrier(2)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val futures =
+                (1..2).map {
+                    pool.submit<Int> {
+                        startBarrier.await()
+                        get(share.artifactUrl).first
+                    }
+                }
+            val statuses = futures.map { it.get() }
+            assertEquals(1, statuses.count { it == 200 }, "one-time download gave: $statuses")
+            assertEquals(1, statuses.count { it == 410 }, "the loser sees the share as gone: $statuses")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }

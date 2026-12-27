@@ -269,6 +269,42 @@ class McpStatelessClientTest {
     }
 
     @Test
+    fun `legacy server answering 400 with invalid params for discover falls back to initialize`() {
+        val server =
+            start { request ->
+                when (request.rpcMethod) {
+                    "server/discover" -> StubResponse(
+                        status = 400,
+                        body = """{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Invalid params"}}""",
+                    )
+
+                    "initialize" -> StubResponse(
+                        body = """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}""",
+                    )
+
+                    "notifications/initialized" -> StubResponse(status = 202, body = "")
+
+                    "tools/list" -> StubResponse(
+                        body = """{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search"}]}}""",
+                    )
+
+                    else -> StubResponse(status = 404, body = "")
+                }
+            }
+
+        val client = McpClient(url = server.url, headers = emptyMap())
+        val tools = runBlocking {
+            client.initialize()
+            client.listTools()
+        }
+
+        assertEquals(McpEra.Legacy, client.era)
+        assertEquals(listOf("search"), tools.map { it.name })
+        assertEquals("initialize", server.recorded[1].rpcMethod)
+        client.close()
+    }
+
+    @Test
     fun `legacy server answering 200 with method-not-found for discover falls back too`() {
         val server =
             start { request ->

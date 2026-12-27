@@ -3,7 +3,9 @@ package com.pusios.pots.devicecontrol
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hands a provisioned installer to the owner's other device over the LAN.
@@ -30,10 +32,11 @@ class DevicePackageServer(
         val manifest: DeviceArtifactManifest,
         val artifact: ByteArray,
         val expiresAt: Long,
-        var downloaded: Boolean = false,
+        val downloaded: AtomicBoolean = AtomicBoolean(false),
     )
 
-    private val shares = mutableMapOf<String, ShareState>()
+    /** Written by [share] and read by the HTTP pool: must be concurrent, not a plain map. */
+    private val shares = ConcurrentHashMap<String, ShareState>()
     private var server: HttpServer? = null
     private var boundAddress: InetSocketAddress? = null
 
@@ -84,6 +87,7 @@ class DevicePackageServer(
             )
         val token = DeviceCrypto.randomHex(24)
         shares[token] = ShareState(manifest, artifact, expiresAt = now + shareTtlSeconds)
+        shares.entries.removeIf { (_, state) -> now > state.expiresAt }
         val base = "http://$advertiseHost:${activeServer.address.port}/p/$token"
         return Share(
             token = token,
@@ -110,7 +114,7 @@ class DevicePackageServer(
                 return
             }
             val now = clock()
-            if (state.downloaded || now > state.expiresAt) {
+            if (state.downloaded.get() || now > state.expiresAt) {
                 respond(exchange, 410, "text/plain", "share expired".encodeToByteArray())
                 return
             }
@@ -124,7 +128,12 @@ class DevicePackageServer(
                     )
 
                 state.manifest.filename -> {
-                    state.downloaded = true
+                    // One-time means one-time even under two concurrent GETs: only the winner
+                    // flips the flag and serves the bytes, the loser sees the share as gone.
+                    if (!state.downloaded.compareAndSet(false, true)) {
+                        respond(exchange, 410, "text/plain", "share expired".encodeToByteArray())
+                        return
+                    }
                     exchange.responseHeaders.add("Content-Disposition", "attachment; filename=\"${state.manifest.filename}\"")
                     respond(exchange, 200, "application/octet-stream", state.artifact)
                 }

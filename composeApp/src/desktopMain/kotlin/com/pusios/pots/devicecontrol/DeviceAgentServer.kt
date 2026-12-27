@@ -4,6 +4,10 @@ import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsExchange
 import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.KeyPair
 import java.security.KeyStore
@@ -63,10 +67,16 @@ class DeviceAgentServer(
 
     val url: String get() = "https://$host:$boundPort${DeviceControlProtocol.MCP_PATH}"
 
-    /** Verifies the provisioning block and starts serving; a rejected block never opens a port. */
+    /** Verifies the provisioning anchor and starts serving; a rejected block never opens a port. */
     fun start() {
         check(https == null) { "agent server already started" }
-        DeviceProvisioningVerifier.verify(provisioning, clock())
+        // Anchor only: the provisioning TTL governs installer acceptance at enrolment, not every
+        // later start. Re-checking `expires_at` here stopped a healthy agent 30 minutes after
+        // install.
+        DeviceProvisioningVerifier.verifyAnchor(provisioning)
+        require(DeviceLanGuard.isBindableHost(InetAddress.getByName(host))) {
+            "the agent must listen on a LAN or loopback address, not '$host'"
+        }
         val controllerCertificate = DeviceCrypto.decodeCertificate(provisioning.controllerCertificate)
         val trustStore =
             KeyStore.getInstance(KeyStore.getDefaultType()).apply {
@@ -103,6 +113,13 @@ class DeviceAgentServer(
 
     private fun handle(exchange: HttpsExchange) {
         try {
+            val remote = exchange.remoteAddress?.address
+            if (remote != null && !DeviceLanGuard.isLanOrLoopback(remote)) {
+                // 3.26 is LAN-only: a request from a public address is refused before any MCP
+                // work, even if the port were somehow reachable.
+                exchange.sendResponseHeaders(403, -1)
+                return
+            }
             val body =
                 exchange.requestBody.use { stream ->
                     stream.readNBytes(DeviceControlProtocol.MAX_REQUEST_BYTES + 1).decodeToString()
@@ -144,6 +161,30 @@ class DeviceAgentServer(
     }
 }
 
+/**
+ * LAN-only surface for 3.26: the agent may bind to loopback or a private address and only serves
+ * clients that arrive from one. The future relay uses outbound connections from the device, so
+ * nothing here needs to change when the public path arrives.
+ */
+object DeviceLanGuard {
+    fun isLanOrLoopback(address: InetAddress): Boolean {
+        if (address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress) return true
+        val bytes = address.address
+        if (bytes.size == 16) {
+            val first = bytes[0].toInt() and 0xFF
+            if (first and 0xFE == 0xFC) return true // fc00::/7 unique local addresses
+        }
+        if (bytes.size == 4) {
+            val first = bytes[0].toInt() and 0xFF
+            val second = bytes[1].toInt() and 0xFF
+            if (first == 100 && second in 64..127) return true // 100.64.0.0/10 carrier-grade NAT used as LAN
+        }
+        return false
+    }
+
+    fun isBindableHost(address: InetAddress): Boolean = address.isAnyLocalAddress || isLanOrLoopback(address)
+}
+
 /** Turns a downloaded installer's provisioning block into a running agent identity. */
 object DeviceAgentProvisioning {
     class Provisioned(
@@ -173,5 +214,120 @@ object DeviceAgentProvisioning {
                 proto = DeviceControlProtocol.VERSION,
             )
         return Provisioned(identity, announcement, provisioning)
+    }
+
+    /**
+     * Enrols the agent once, then keeps its identity across restarts.
+     *
+     * First run: the provisioning block is verified in full (signature, controller anchor, TTL) and
+     * a fresh device key is generated and stored together with the accepted block. Later runs:
+     * the stored identity is reloaded — same `did`, same key, same pinned `fp` — and only the
+     * anchor (signature/key/certificate) is re-checked, not the 30-minute enrolment TTL.
+     */
+    fun enroll(
+        store: AgentIdentityStore,
+        provisioning: DeviceProvisioning,
+        os: DeviceOs,
+        name: String,
+        privilege: PrivilegeLevel,
+        nowSeconds: Long,
+        identityFactory: () -> AgentIdentity = AgentIdentity::generate,
+    ): Provisioned {
+        val stored = store.load()
+        if (stored != null) {
+            DeviceProvisioningVerifier.verifyAnchor(stored.provisioning)
+            val announcement =
+                DeviceAnnouncement(
+                    cid = stored.provisioning.controllerId,
+                    did = stored.identity.deviceId,
+                    fp = stored.identity.fingerprint,
+                    os = stored.os,
+                    name = stored.name,
+                    privilege = stored.privilege,
+                    agent = DEVICE_AGENT_VERSION,
+                    proto = DeviceControlProtocol.VERSION,
+                )
+            return Provisioned(stored.identity, announcement, stored.provisioning)
+        }
+        val fresh = provision(provisioning, os, name, privilege, nowSeconds, identityFactory())
+        store.save(fresh.identity, fresh.announcement, fresh.provisioning)
+        return fresh
+    }
+}
+
+/** What an enrolled agent keeps between restarts: its key, its certificate and its trust anchor. */
+class EnrolledAgent(
+    val identity: AgentIdentity,
+    val announcement: DeviceAnnouncement,
+    val provisioning: DeviceProvisioning,
+) {
+    val os: String get() = announcement.os
+
+    val name: String get() = announcement.name
+
+    val privilege: String get() = announcement.privilege
+}
+
+/**
+ * Durable storage of an enrolled agent's identity and accepted provisioning block, mode 0600.
+ * Losing this file is losing the device identity: the controller's pin would no longer match and
+ * the device would have to be re-provisioned from the phone.
+ */
+class AgentIdentityStore(private val file: File) {
+    @Serializable
+    private data class StoredAgent(
+        @SerialName("device_id") val deviceId: String,
+        @SerialName("private_key") val privateKey: String,
+        val certificate: String,
+        val provisioning: DeviceProvisioning,
+        val os: String,
+        val name: String,
+        val privilege: String,
+    )
+
+    fun exists(): Boolean = file.isFile
+
+    fun load(): EnrolledAgent? {
+        if (!file.isFile) return null
+        val stored = DeviceControlJson.json.decodeFromString(StoredAgent.serializer(), file.readText())
+        val certificate = DeviceCrypto.decodeCertificate(stored.certificate)
+        val identity =
+            AgentIdentity(
+                deviceId = stored.deviceId,
+                keyPair = KeyPair(certificate.publicKey, DeviceCrypto.decodePrivateKey(stored.privateKey)),
+                serverCertificate = certificate,
+            )
+        val announcement =
+            DeviceAnnouncement(
+                cid = stored.provisioning.controllerId,
+                did = identity.deviceId,
+                fp = identity.fingerprint,
+                os = stored.os,
+                name = stored.name,
+                privilege = stored.privilege,
+                agent = DEVICE_AGENT_VERSION,
+                proto = DeviceControlProtocol.VERSION,
+            )
+        return EnrolledAgent(identity, announcement, stored.provisioning)
+    }
+
+    fun save(
+        identity: AgentIdentity,
+        announcement: DeviceAnnouncement,
+        provisioning: DeviceProvisioning,
+    ) {
+        file.parentFile?.mkdirs()
+        val stored =
+            StoredAgent(
+                deviceId = identity.deviceId,
+                privateKey = DeviceCrypto.encodePrivateKey(identity.keyPair.private),
+                certificate = DeviceCrypto.encodeCertificate(identity.serverCertificate),
+                provisioning = provisioning,
+                os = announcement.os,
+                name = announcement.name,
+                privilege = announcement.privilege,
+            )
+        file.writeText(DeviceControlJson.json.encodeToString(StoredAgent.serializer(), stored))
+        restrictOwnerOnly(file)
     }
 }
