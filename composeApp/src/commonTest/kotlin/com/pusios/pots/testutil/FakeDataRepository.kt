@@ -28,6 +28,7 @@ import com.pusios.pots.data.SmsSyncState
 import com.pusios.pots.data.SystemPromptVariant
 import com.pusios.pots.data.TaskStatus
 import com.pusios.pots.data.TaskTrigger
+import kotlinx.collections.immutable.toImmutableList
 import com.pusios.pots.data.ThemeMode
 import com.pusios.pots.data.ensureSelectedModelPresent
 import com.pusios.pots.inference.DownloadError
@@ -271,15 +272,17 @@ class FakeDataRepository : DataRepository {
         uiSubmission: com.pusios.pots.data.UiSubmission?,
         activeSkillId: String?,
         origin: com.pusios.pots.data.TurnOrigin,
+        extraAttachments: List<com.pusios.pots.data.Attachment>,
     ) {
         askOrigins.add(origin)
         askCalls.add(question to files)
         lastActiveSkillId = activeSkillId
+        lastAskExtraAttachments = extraAttachments
         askGate?.await()
         askException?.let { throw it }
         if (question != null) {
             chatHistory.update { history ->
-                history + History(role = History.Role.USER, content = question, uiSubmission = uiSubmission)
+                history + History(role = History.Role.USER, content = question, uiSubmission = uiSubmission, attachments = extraAttachments.toImmutableList())
             }
         }
         chatHistory.update { history ->
@@ -473,6 +476,7 @@ class FakeDataRepository : DataRepository {
     }
 
     var lastActiveSkillId: String? = null
+    var lastAskExtraAttachments: List<com.pusios.pots.data.Attachment> = emptyList()
     var skills: List<com.pusios.pots.skills.SkillManifest> = emptyList()
 
     override fun getInstalledSkills(): List<com.pusios.pots.skills.SkillManifest> = skills

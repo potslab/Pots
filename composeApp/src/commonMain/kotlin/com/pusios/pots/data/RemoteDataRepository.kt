@@ -5,6 +5,13 @@ package com.pusios.pots.data
 import com.pusios.pots.SandboxController
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.CameraObservationBuilder
+import com.pusios.pots.camera.CameraVisionDescriber
+import com.pusios.pots.camera.CameraVisionRoute
+import com.pusios.pots.camera.CameraVisionRouter
+import com.pusios.pots.camera.HandsFreeCameraController
+import com.pusios.pots.camera.LocalLiteRTVisionDescriber
 import com.pusios.pots.compressImageBytes
 import com.pusios.pots.currentPlatform
 import com.pusios.pots.data.HeadlessRunElement
@@ -101,6 +108,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
@@ -128,6 +136,9 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 private const val MIN_TOOL_DISPLAY_MS = 2000L
+
+/** How long the tool loop waits for a local vision description before falling back to a note. */
+private const val CAMERA_DESCRIPTION_WAIT_MS = 10_000L
 private const val MAX_HEARTBEAT_MESSAGES = 50
 private const val ESTIMATED_CHARS_PER_TOKEN = 4
 private const val MAX_SUMMARY_TRANSCRIPT_CHARS = 120_000
@@ -190,6 +201,9 @@ private interface ToolLoopStrategy {
      * strategy trims the built message list inside [chat] instead and leaves this null.
      */
     val historyContextWindowTokens: Int? get() = null
+
+    /** Whether the model answering this loop accepts image content (a vision model). */
+    val visionSupported: Boolean get() = false
 }
 
 class RemoteDataRepository(
@@ -215,7 +229,20 @@ class RemoteDataRepository(
     private val skillManager: SkillManager,
     private val sandboxController: SandboxController,
     private val localInferenceEngine: LocalInferenceEngine? = null,
+    // Live camera: the controller the chat screen drives (send-time capture + tool state)
+    // and the inbox where `camera_capture` drops frames for the next model round.
+    private val cameraController: HandsFreeCameraController? = null,
+    private val cameraFrameInbox: CameraFrameInbox? = null,
 ) : DataRepository {
+
+    /**
+     * Local vision describer for a text-only cloud chat. Shares the repository's LiteRT
+     * engine (no second heavy engine): it only runs when the chat itself is remote, so it
+     * cannot collide with an on-device conversation.
+     */
+    private val cameraVisionDescriber: CameraVisionDescriber? by lazy {
+        localInferenceEngine?.let { LocalLiteRTVisionDescriber(it) }
+    }
 
     override val agentProfiles: StateFlow<List<AgentProfile>> = appSettings.agentProfilesFlow
     override val activeAgentProfileId: StateFlow<String> = appSettings.activeAgentProfileIdFlow
@@ -717,6 +744,13 @@ class RemoteDataRepository(
         }
         // An empty turn used to be stored as an empty bubble with no explanation.
         if (result.text.isBlank()) throw LocalEmptyResponseException()
+        // A frame the agent captured through camera_capture during this on-device turn joins
+        // the history as an observation: the next turn hands the image to a vision model
+        // (Attachment on a user row) or the honest text-only note. The live conversation
+        // cannot be extended mid-call, so this is the delivery point on the local route.
+        val localVision = com.pusios.pots.inference.MODEL_CATALOG.firstOrNull { it.id == model.id }?.supportsImages == true ||
+            (runCatching { engine.modelCapabilities(model.id) }.getOrNull()?.supportsVision == true)
+        deliverPendingCameraFrames(history, activeChatIsLocal = true, visionSupported = localVision)
         val usage = if (result.promptTokens > 0 || result.completionTokens > 0) {
             TokenUsage(
                 promptTokens = result.promptTokens,
@@ -1013,6 +1047,7 @@ class RemoteDataRepository(
         uiSubmission: UiSubmission?,
         activeSkillId: String?,
         origin: TurnOrigin,
+        extraAttachments: List<Attachment>,
     ) {
         // The active skill (if any) is consumed for this single turn only — stored in a
         // field rather than a parameter on getActiveSystemPrompt so the existing internal
@@ -1025,7 +1060,7 @@ class RemoteDataRepository(
         pendingActiveSkillId = resolvedSkillId
         pendingTurnOrigin = origin
         try {
-            askInternal(question, files, uiSubmission)
+            askInternal(question, files, uiSubmission, extraAttachments)
         } finally {
             pendingActiveSkillId = null
             pendingTurnOrigin = TurnOrigin.APP
@@ -1050,7 +1085,12 @@ class RemoteDataRepository(
     /** Built-in skill id; matches the bundled SKILL.md under composeResources. */
     private val createSkillId = "create-skill"
 
-    private suspend fun askInternal(question: String?, files: List<PlatformFile>, uiSubmission: UiSubmission?) {
+    private suspend fun askInternal(
+        question: String?,
+        files: List<PlatformFile>,
+        uiSubmission: UiSubmission?,
+        extraAttachments: List<Attachment> = emptyList(),
+    ) {
         // Allocate a conversation id immediately for fresh chats. Without this,
         // the very first tool call lands here with _currentConversationId.value
         // still null, so per-conversation routing (e.g. the sandbox shell)
@@ -1111,6 +1151,10 @@ class RemoteDataRepository(
             }
         }.toImmutableList()
 
+        // Attachments that did not come in as platform files — the live camera frame taken at
+        // send time is already a compressed, EXIF-free JPEG built by the controller.
+        val allAttachments = if (extraAttachments.isEmpty()) attachments else (attachments + extraAttachments).toImmutableList()
+
         if (question != null) {
             chatHistory.update {
                 it.toMutableList().apply {
@@ -1118,7 +1162,7 @@ class RemoteDataRepository(
                         History(
                             role = History.Role.USER,
                             content = question,
-                            attachments = attachments,
+                            attachments = allAttachments,
                             uiSubmission = uiSubmission,
                         ),
                     )
@@ -1401,6 +1445,9 @@ class RemoteDataRepository(
                 val msgs = trimMessagesForContext(buildOpenAIMessages(service, history, systemPrompt, credentials.modelId, declaredToolNames = emptySet()), contextWindowTokens)
                 return makeFinalCallWithoutTools(service, credentials, msgs, reason, useResponsesApi)
             }
+
+            override val visionSupported: Boolean
+                get() = service.supportsImages && modelSupportsImages(credentials.modelId)
         }
         return runToolLoop(strategy, systemPrompt, history)
     }
@@ -1497,6 +1544,59 @@ class RemoteDataRepository(
                         )
                     }
                 }
+            }
+            // Frames the agent asked for through camera_capture become a context entry before
+            // the next model round: the image itself for a vision model, a local description
+            // (or an honest note) for a text-only one.
+            deliverPendingCameraFrames(history, activeChatIsLocal = false, visionSupported = strategy.visionSupported)
+        }
+    }
+
+    /**
+     * Moves frames from [cameraFrameInbox] into the conversation as `[camera observation]`
+     * user rows. A vision model gets the JPEG attached; a cloud text-only model gets a
+     * local vision description when one is available and enabled (bounded by a short wait,
+     * never holding the reply hostage); otherwise the row states plainly that the picture
+     * was not attached.
+     */
+    private suspend fun deliverPendingCameraFrames(
+        history: MutableStateFlow<List<History>>,
+        activeChatIsLocal: Boolean,
+        visionSupported: Boolean,
+    ) {
+        val inbox = cameraFrameInbox ?: return
+        val frames = inbox.drain()
+        if (frames.isEmpty()) return
+        val localVisionAvailable = !activeChatIsLocal &&
+            localInferenceEngine != null &&
+            LocalLiteRTVisionDescriber.pickVisionModel(localInferenceEngine) != null
+        val route = CameraVisionRouter.decide(
+            activeChatIsLocal = activeChatIsLocal,
+            activeModelSupportsVision = visionSupported,
+            localVisionModelAvailable = localVisionAvailable,
+            localAnalysisEnabled = appSettings.isCameraLocalAnalysisEnabled(),
+        )
+        val observations = frames.map { frame ->
+            val description = if (route == CameraVisionRoute.LOCAL_DESCRIPTION) {
+                withTimeoutOrNull(CAMERA_DESCRIPTION_WAIT_MS) {
+                    runCatching { cameraVisionDescriber?.describe(frame) }.getOrNull()
+                }
+            } else {
+                null
+            }
+            CameraObservationBuilder.build(
+                frame = frame,
+                visionSupported = route == CameraVisionRoute.DIRECT_IMAGE,
+                description = description,
+            )
+        }
+        history.update { h ->
+            h + observations.map { observation ->
+                History(
+                    role = History.Role.USER,
+                    content = observation.text,
+                    attachments = listOfNotNull(observation.attachment).toImmutableList(),
+                )
             }
         }
     }
@@ -2344,6 +2444,7 @@ class RemoteDataRepository(
             } else {
                 LOCAL_PROMPT_BUDGET_CHARS
             },
+            cameraActive = cameraController?.state?.value?.let { it.enabled && it.supported } == true,
         )
         val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring") {
             skillManager.getSkill("mini-app-authoring")

@@ -1528,4 +1528,12 @@
     <string name="settings_virustotal_get_key">Get a key</string>
     <string name="settings_virustotal_clear">Clear key</string>
     <string name="settings_virustotal_saved">Key saved</string>
+    <string name="hands_free_camera_content_description">Live camera</string>
+    <string name="hands_free_camera_switch_lens_content_description">Switch camera (front/back)</string>
+    <string name="hands_free_camera_permission_denied">Camera permission denied — the camera stays off</string>
+    <string name="hands_free_camera_unavailable">No camera available on this device</string>
+    <string name="hands_free_camera_start_failed">Camera could not be started</string>
+    <string name="hands_free_camera_sent_without_frame">Frame failed — the request was sent without a photo</string>
+    <string name="tool_camera_capture_name">Camera capture</string>
+    <string name="tool_camera_capture_description">Take a fresh frame from the live camera while Hands-Free is active</string>
 </resources>

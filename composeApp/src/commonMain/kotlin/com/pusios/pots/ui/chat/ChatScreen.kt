@@ -183,6 +183,9 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.fallback_answered_by
 import pots.composeapp.generated.resources.fallback_service_failed
 import pots.composeapp.generated.resources.fallback_trying_next
+import pots.composeapp.generated.resources.hands_free_camera_permission_denied
+import pots.composeapp.generated.resources.hands_free_camera_start_failed
+import pots.composeapp.generated.resources.hands_free_camera_unavailable
 import pots.composeapp.generated.resources.ic_miniapp_library
 import pots.composeapp.generated.resources.ic_miniapp_new
 import pots.composeapp.generated.resources.ic_miniapp_save
@@ -295,6 +298,14 @@ fun ChatScreenContent(
     // listen → speak cycle.
     val isPreview = LocalInspectionMode.current
     val appSettings: com.pusios.pots.data.AppSettings? = if (!isPreview) koinInject() else null
+    // Live camera: the DI controller is shared with the send path (ChatViewModel) and the
+    // camera_capture tool; the screen binds the platform gateway for its lifetime.
+    val cameraController: com.pusios.pots.camera.HandsFreeCameraController? = if (!isPreview) koinInject() else null
+    val cameraGateway = com.pusios.pots.camera.rememberCameraGateway()
+    DisposableEffect(cameraController, cameraGateway) {
+        cameraController?.bindGateway(cameraGateway)
+        onDispose { cameraController?.unbindGateway() }
+    }
     val sttEngine by (appSettings?.sttEngineFlow ?: remember { MutableStateFlow(SttEngine.System) })
         .collectAsStateWithLifecycle()
     val sttVoskModel by (appSettings?.sttVoskModelFlow ?: remember { MutableStateFlow(AppSettings.DEFAULT_STT_VOSK_MODEL) })
@@ -401,6 +412,7 @@ fun ChatScreenContent(
                     uiState = uiState,
                     textToSpeech = textToSpeech,
                     handsFree = handsFree,
+                    cameraController = cameraController,
                     questionInputText = questionInputText,
                     onQuestionInputTextChange = { questionInputText = it },
                     onNavigateToSettings = onNavigateToSettings,
@@ -958,6 +970,7 @@ private fun ChatModeScreen(
     uiState: ChatUiState,
     textToSpeech: PotsTextToSpeech?,
     handsFree: HandsFreeController,
+    cameraController: com.pusios.pots.camera.HandsFreeCameraController? = null,
     questionInputText: TextFieldValue,
     onQuestionInputTextChange: (TextFieldValue) -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -995,6 +1008,24 @@ private fun ChatModeScreen(
     val handsFreeStatus by handsFree.status.collectAsStateWithLifecycle()
     val handsFreeRecording by handsFree.recording.collectAsStateWithLifecycle()
     val handsFreeTranscript by handsFree.transcript.collectAsStateWithLifecycle()
+    val fallbackCameraState = remember { MutableStateFlow(com.pusios.pots.camera.HandsFreeCameraState()) }
+    val cameraState by (cameraController?.state ?: fallbackCameraState).collectAsStateWithLifecycle()
+
+    // The live camera exists only while Hands-Free is active: leaving the mode releases it.
+    LaunchedEffect(handsFreeStatus, cameraController) {
+        cameraController?.setHandsFreeActive(handsFreeStatus != HandsFreeStatus.Idle)
+    }
+    LaunchedEffect(cameraState.error, cameraController) {
+        val error = cameraState.error ?: return@LaunchedEffect
+        val message = when (error) {
+            com.pusios.pots.camera.CameraError.PermissionDenied -> Res.string.hands_free_camera_permission_denied
+            com.pusios.pots.camera.CameraError.NoCamera -> Res.string.hands_free_camera_unavailable
+            com.pusios.pots.camera.CameraError.StartFailed -> Res.string.hands_free_camera_start_failed
+            else -> null
+        }
+        if (message != null) snackbarHostState.showSnackbar(getString(message))
+        cameraController?.clearError()
+    }
 
     // The loop belongs to this screen: leaving it for the interactive mode, Pots
     // Build or a mini-app ends the session, so neither a phrase waiting in the
@@ -1002,7 +1033,10 @@ private fun ChatModeScreen(
     // only the window is not enough — that path reopens a session, and the
     // microphone then listens to a screen that is gone.
     DisposableEffect(handsFree) {
-        onDispose { handsFree.stop() }
+        onDispose {
+            handsFree.stop()
+            cameraController?.setHandsFreeActive(false)
+        }
     }
 
     // The part of the composer that the running dictation wrote. The next
@@ -1251,6 +1285,9 @@ private fun ChatModeScreen(
                     },
                     navigationTabBar = navigationTabBar,
                     handsFreeStatus = handsFreeStatus.takeIf { handsFree.isSupported },
+                    cameraState = cameraState.takeIf { handsFreeStatus != HandsFreeStatus.Idle },
+                    onToggleCamera = { cameraController?.toggle() },
+                    onSwitchCameraLens = { cameraController?.switchLens() },
                     onToggleHandsFree = {
                         when (handsFreeStatus) {
                             // While the agent talks, the button interrupts it instead of stopping

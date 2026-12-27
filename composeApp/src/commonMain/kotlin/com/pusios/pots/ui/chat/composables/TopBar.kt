@@ -3,6 +3,9 @@ package com.pusios.pots.ui.chat.composables
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bluetooth
@@ -42,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pusios.pots.companion.CompanionStatus
+import com.pusios.pots.camera.HandsFreeCameraState
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.ui.chat.ChatActions
 import com.pusios.pots.ui.handCursor
@@ -52,7 +58,10 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.agent_profiles_content_description
 import pots.composeapp.generated.resources.chat_history_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
+import pots.composeapp.generated.resources.hands_free_camera_content_description
 import pots.composeapp.generated.resources.ic_add
+import pots.composeapp.generated.resources.ic_camera
+import pots.composeapp.generated.resources.ic_camera_active
 import pots.composeapp.generated.resources.ic_handsfree
 import pots.composeapp.generated.resources.ic_handsfree_active
 import pots.composeapp.generated.resources.ic_history
@@ -95,6 +104,10 @@ internal fun TopBar(
     navigationTabBar: (@Composable () -> Unit)? = null,
     handsFreeStatus: HandsFreeStatus? = null,
     onToggleHandsFree: (() -> Unit)? = null,
+    /** Live camera of the Hands-Free mode; the button appears only while Hands-Free is active. */
+    cameraState: HandsFreeCameraState? = null,
+    onToggleCamera: (() -> Unit)? = null,
+    onSwitchCameraLens: (() -> Unit)? = null,
     companionStatus: CompanionStatus? = null,
     onToggleCompanion: (() -> Unit)? = null,
     miniAppsOpen: Boolean = false,
@@ -129,6 +142,19 @@ internal fun TopBar(
             if (companionStatus != null) CompanionIndicator(status = companionStatus, onClick = onToggleCompanion)
             if (handsFreeStatus != null && onToggleHandsFree != null) {
                 HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
+            }
+            if (
+                handsFreeStatus != null &&
+                handsFreeStatus != HandsFreeStatus.Idle &&
+                cameraState != null &&
+                cameraState.supported &&
+                onToggleCamera != null
+            ) {
+                CameraButton(
+                    state = cameraState,
+                    onToggle = onToggleCamera,
+                    onSwitchLens = onSwitchCameraLens,
+                )
             }
             Box {
                 FilledTonalIconButton(onClick = { tools.value = true }, modifier = Modifier.handCursor()) {
@@ -400,6 +426,61 @@ private fun HandsFreeButton(
 
                 else -> MaterialTheme.colorScheme.primary.copy(alpha = pulse.value)
             },
+        )
+    }
+}
+
+/**
+ * Live camera toggle for the active Hands-Free mode.
+ *
+ * Tap switches the camera on or off; a long press cycles front/back when the device has
+ * more than one camera (and never switches the camera off by itself). While the agent or
+ * the send path is taking a frame the icon pulses in the accent colour.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CameraButton(
+    state: HandsFreeCameraState,
+    onToggle: () -> Unit,
+    onSwitchLens: (() -> Unit)?,
+) {
+    val glow = remember { Animatable(0f) }
+    LaunchedEffect(state.capturing) {
+        if (state.capturing) {
+            while (true) {
+                glow.animateTo(1f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+                glow.animateTo(0f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+            }
+        } else {
+            glow.snapTo(0f)
+        }
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    val tint = when {
+        state.enabled && state.capturing -> primary.copy(alpha = 1f - 0.5f * glow.value)
+        state.enabled -> primary
+        else -> MaterialTheme.colorScheme.onBackground
+    }
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .handCursor()
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = if (state.canSwitchLens) onSwitchLens else null,
+            )
+            .background(
+                color = if (state.capturing) primary.copy(alpha = 0.18f * (0.4f + glow.value)) else androidx.compose.ui.graphics.Color.Transparent,
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = vectorResource(
+                if (state.enabled) Res.drawable.ic_camera_active else Res.drawable.ic_camera,
+            ),
+            contentDescription = stringResource(Res.string.hands_free_camera_content_description),
+            tint = tint,
         )
     }
 }

@@ -83,6 +83,8 @@ interface DataRepository {
         uiSubmission: UiSubmission? = null,
         activeSkillId: String? = null,
         origin: TurnOrigin = TurnOrigin.APP,
+        /** Ready attachments (the live-camera frame) added alongside [files]. */
+        extraAttachments: List<Attachment> = emptyList(),
     )
     fun clearHistory()
     fun currentService(): Service?

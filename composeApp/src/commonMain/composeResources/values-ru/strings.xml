@@ -1529,4 +1529,12 @@
     <string name="settings_virustotal_get_key">Получить ключ</string>
     <string name="settings_virustotal_clear">Очистить ключ</string>
     <string name="settings_virustotal_saved">Ключ сохранён</string>
+    <string name="hands_free_camera_content_description">Живая камера</string>
+    <string name="hands_free_camera_switch_lens_content_description">Переключить камеру (фронтальная/основная)</string>
+    <string name="hands_free_camera_permission_denied">Нет разрешения на камеру — камера остаётся выключенной</string>
+    <string name="hands_free_camera_unavailable">На устройстве нет доступной камеры</string>
+    <string name="hands_free_camera_start_failed">Камера не запустилась</string>
+    <string name="hands_free_camera_sent_without_frame">Кадр не получен — запрос отправлен без фото</string>
+    <string name="tool_camera_capture_name">Кадр с камеры</string>
+    <string name="tool_camera_capture_description">Сделать свежий кадр с живой камеры во время активного Hands-Free</string>
 </resources>

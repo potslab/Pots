@@ -1,5 +1,7 @@
 package com.pusios.pots
 
+import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.ConversationStorage
 import com.pusios.pots.data.DataRepository
@@ -67,6 +69,9 @@ import com.pusios.pots.ui.settings.SplinterlandsViewModel
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** Picks the file browser bound to Pots Build's Debian rather than the chat sandbox. */
 val POTS_BUILD_FILES = named("potsBuildFiles")
@@ -181,6 +186,17 @@ val appModule = module {
         SkillManager(get<SandboxController>())
     }
     single<com.pusios.pots.data.VectorizationManager> { createVectorizationManager(createLocalInferenceEngine(), get()) }
+    // Live camera of the Hands-Free mode: one controller for the chat screen, the send path
+    // and the camera_capture tool; one inbox the repository drains into the model context.
+    single { CameraFrameInbox() }
+    single {
+        val settings = get<AppSettings>()
+        HandsFreeCameraController(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            initialLens = settings.getHandsFreeCameraLens(),
+            persistLens = { lens -> settings.setHandsFreeCameraLens(lens) },
+        )
+    }
     single<RemoteDataRepository> {
         RemoteDataRepository(
             requests = get(),
@@ -205,6 +221,8 @@ val appModule = module {
             skillManager = get(),
             sandboxController = get(),
             localInferenceEngine = createLocalInferenceEngine(),
+            cameraController = get(),
+            cameraFrameInbox = get(),
         )
     }
     single<DataRepository> { get<RemoteDataRepository>() }
@@ -258,7 +276,7 @@ val appModule = module {
     viewModel(POTS_BUILD_FILES) { SandboxFileBrowserViewModel(get<PotsBuildController>().files) }
     viewModel { SplinterlandsViewModel(get<DataRepository>(), get(), get(), get<SplinterlandsApi>()) }
     viewModel { MiniAppServerViewModel(get(), get(), get(), get()) }
-    viewModel { ChatViewModel(get<DataRepository>(), get<TaskScheduler>(), localNetworkPermissionController = get(permissionQualifier(AppPermission.LOCAL_NETWORK)), miniAppRepository = get(), taskStore = get()) }
+    viewModel { ChatViewModel(get<DataRepository>(), get<TaskScheduler>(), localNetworkPermissionController = get(permissionQualifier(AppPermission.LOCAL_NETWORK)), miniAppRepository = get(), taskStore = get(), cameraController = get()) }
     single<com.pusios.pots.media.MediaProvider> { com.pusios.pots.media.ActiveMediaProvider(get()) }
     single<com.pusios.pots.media.MediaGenerationRepository> {
         com.pusios.pots.media.MediaGenerationRepository(get(), kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))

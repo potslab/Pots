@@ -2,7 +2,10 @@ package com.pusios.pots.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pusios.pots.camera.CameraCaptureResult
+import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.data.AgentBackend
+import com.pusios.pots.data.Attachment
 import com.pusios.pots.data.Conversation
 import com.pusios.pots.data.DataRepository
 import com.pusios.pots.data.ScheduledTask
@@ -64,6 +67,7 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.conversation_untitled
 import pots.composeapp.generated.resources.error_local_network_permission
 import pots.composeapp.generated.resources.error_unsupported_file_type
+import pots.composeapp.generated.resources.hands_free_camera_sent_without_frame
 import pots.composeapp.generated.resources.litert_no_model_warning
 import pots.composeapp.generated.resources.mini_app_nothing_to_save
 import pots.composeapp.generated.resources.mini_app_saved
@@ -112,6 +116,9 @@ class ChatViewModel(
     private val miniAppRepository: MiniAppRepository? = null,
     private val taskStore: TaskStore? = null,
     private val balanceClient: ProviderBalanceClient = ProviderBalanceClient(),
+    // Live camera of the Hands-Free mode: when the user switched it on, every sent request
+    // carries a fresh frame within ~1.2 s; a failure never blocks the send.
+    private val cameraController: HandsFreeCameraController? = null,
 ) : ViewModel() {
 
     private val actions = ChatActions(
@@ -421,7 +428,18 @@ class ChatViewModel(
                 return@launch
             }
             try {
-                dataRepository.ask(strippedQuestion, files, uiSubmission, activeSkillId)
+                // Live camera: when it is switched on, a fresh frame goes with the request
+                // (button or voice auto-send — both funnel through here). The controller
+                // bounds the capture to ~1.2 s; on failure the text still goes out.
+                // Regenerations (no new question) never trigger a new shutter.
+                val cameraAttachments = if (!strippedQuestion.isNullOrBlank()) captureRequestCameraAttachment() else emptyList()
+                dataRepository.ask(
+                    strippedQuestion,
+                    files,
+                    uiSubmission,
+                    activeSkillId,
+                    extraAttachments = cameraAttachments,
+                )
 
                 // Auto-retry in interactive mode if the response has no valid pots-ui — but only
                 // when the native Pots engine answered. A non-native engine keeps the history on
@@ -451,6 +469,34 @@ class ChatViewModel(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Takes the live-camera frame for this user request, if the camera is on. Returns an
+     * empty list when the camera is off (old behaviour), and shows a soft snackbar when the
+     * shutter failed — the request itself is never delayed past the controller's timeout.
+     */
+    @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+    private suspend fun captureRequestCameraAttachment(): List<Attachment> {
+        val controller = cameraController ?: return emptyList()
+        if (!controller.state.value.enabled) return emptyList()
+        return when (val result = controller.captureForRequest()) {
+            is CameraCaptureResult.Attached -> listOf(
+                Attachment(
+                    data = kotlin.io.encoding.Base64.encode(result.frame.jpegBytes),
+                    mimeType = result.frame.mimeType,
+                    fileName = "camera-${result.frame.id}.jpg",
+                ),
+            )
+
+            is CameraCaptureResult.Failed -> {
+                _state.update { it.copy(snackbarMessage = Res.string.hands_free_camera_sent_without_frame) }
+                controller.clearError()
+                emptyList()
+            }
+
+            CameraCaptureResult.CameraOff -> emptyList()
         }
     }
 
