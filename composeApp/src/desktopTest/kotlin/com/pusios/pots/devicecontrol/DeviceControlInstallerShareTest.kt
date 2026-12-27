@@ -24,16 +24,15 @@ class DeviceControlInstallerShareTest {
 
     private fun writeArtifacts(): DeviceArtifactStore {
         val root = File(directory, "artifacts").apply { mkdirs() }
-        fun record(os: DeviceOs, filename: String, bytes: ByteArray, kind: String) =
-            DeviceArtifactFile(
-                os = os.wire,
-                arch = "amd64",
-                filename = filename,
-                size = bytes.size.toLong(),
-                sha256 = DeviceCrypto.sha256Hex(bytes),
-                kind = kind,
-                primary = true,
-            )
+        fun record(os: DeviceOs, filename: String, bytes: ByteArray, kind: String) = DeviceArtifactFile(
+            os = os.wire,
+            arch = "amd64",
+            filename = filename,
+            size = bytes.size.toLong(),
+            sha256 = DeviceCrypto.sha256Hex(bytes),
+            kind = kind,
+            primary = true,
+        )
         val linux = "pots-device-agent linux tar.gz payload".encodeToByteArray()
         val windows = "pots-device-agent windows zip payload".encodeToByteArray()
         val linuxName = "pots-device-agent-3.26.0-linux-amd64.tar.gz"
