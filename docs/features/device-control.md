@@ -36,7 +36,9 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Android agent (enrolment, foreground service, mTLS socket server, tools, TV entry, boot restore) | done in `androidMain`; see «Android agent» below — verified by JVM unit tests and loopback mTLS tests, not yet on a physical device |
 | Android controller bridge (`createDeviceControlBridge()`) | done: the shared `DeviceControlManager` over the app's files directory; installer sharing stays desktop-only |
 | Rate limits and hardening (request/call budgets, response cap, concurrent-call cap, destructive audit) | done on the shared agent core and the controller manager, covered by unit tests |
-| Android AccessibilityService / MediaProjection / screen capture / input injection | not implemented and **not advertised** (`capabilities_detail` says `false`) |
+| Android AccessibilityService / MediaProjection / screen capture / input injection | done (scope decision: option B, card t_204dc43d → t_987500c2, see Open questions п.2): `screen_capture` behind the owner's MediaProjection consent, `input_control` behind the owner-enabled AccessibilityService; flags in `capabilities_detail` are `true` only while the matching consent/service is live. Verified by JVM unit tests and manifest checks, **not yet on a physical device** |
+| Android `app_list` / `app_launch`, `clipboard_get` / `clipboard_set` | done: PackageManager launcher query with a MAIN/LAUNCHER `<queries>` entry, ClipboardManager with the Android 10+ focus rule (clipboard_get false in the background); `app_install` is not offered |
+| Android agent setup screen (consents + status) | done: `DeviceAgentSetupActivity` from the agent notification action — agent status, Accessibility settings shortcut, MediaProjection consent button and capture stop, clipboard note; RU/EN strings |
 | Android package sharing (`DevicePackageServer`) | desktop only (JDK HTTP server); Android shares no installers yet |
 
 ## Phase 0 findings
@@ -149,26 +151,46 @@ certificate during the TLS handshake; and its `cid` does not match, so discovery
 
 The agent reports the privilege level it actually has (`root` for `user.name == root`, otherwise
 `user`; Windows elevation detection arrives with the Windows installer phase) and never claims a
-capability it does not expose. Screen capture, input injection, power and installer tools are not
-advertised until their OS hooks exist.
+capability it does not expose. Desktop agents do not advertise screen capture, input injection,
+power or installer tools yet; the Android agent offers the consent-gated screen capture, input,
+app and clipboard tools listed in the next section.
 
 ### Android tool set (phone / tablet / TV)
 
-The Android agent offers `device_info`, `network_info`, `files_list`, `files_read`,
-`process_list` and `exec`, with the same MCP names/annotations as the desktop set — but bounded by
-what Android actually allows and honest about it:
+The Android agent offers the same MCP names/annotations as the desktop set plus the consent-gated
+Android tools, bounded by what Android actually allows and honest about it:
 
 | Tool | Android behavior |
 |---|---|
-| `device_info` | `os: "android"`, release, `sdk_int`, manufacturer/model, arch, host name, `privilege` (`user` unless `su` exists; `user` reports `root` only when `su` does), `capabilities`, and `capabilities_detail` (files sandbox, processes scope, `screen_capture`/`input_control`/`accessibility`/`media_projection` all `false`) |
+| `device_info` | `os: "android"`, release, `sdk_int`, manufacturer/model, arch, host name, `privilege` (`user` unless `su` exists; `user` reports `root` only when `su` does), `capabilities`, and `capabilities_detail` — the consent-gated flags (`screen_capture`, `media_projection`, `accessibility`, `input_control`, `clipboard_get`, `clipboard_set`) are read at call time and are `true` only while the matching consent or service is live; `app_list`/`app_launch` follow the PackageManager hook; `app_install` is always `false` with a scope note; `*_scope` strings state each limitation |
 | `network_info` | hostname + `NetworkInterface` list, same shape as desktop |
 | `files_list` / `files_read` | **Scoped Storage**: only the agent's dedicated sandbox `files/device-agent/shared/`; relative paths resolve against that sandbox. Everything else under the app's files directory — `files/device-control/controller-identity.json` (this Pots installation's private key), `files/device-agent/agent-identity.json`, `files/adb/`, `files/vault/` — is refused with the same «Scoped Storage» error; canonical-path check closes `..` traversal, symlink escapes and sibling prefixes |
 | `process_list` | own app process plus whatever `/proc` exposes to the app uid; result carries `restricted: true` and a `scope` note |
 | `exec` | **only when `su` is present** (`root`); otherwise `capabilities` omits `exec`, `capabilities_detail.exec = false` and a call fails with a clear error telling the owner the agent has no root and ADB is not reachable from inside the app. When root exists: bounded output (64 KiB), timeout 1–60 s, `timed_out`/`truncated` reported |
+| `screen_capture` | **MediaProjection, owner consent only.** Works only while the owner granted screen capture on the device (Pots → «Агент устройства» → «Разрешить захват экрана», a `mediaProjection` foreground service with its own notification and a Stop action); the system status-bar chip shows the mirror and the grant ends when the owner stops it, the screen locks or the device restarts. Returns `{format, width, height, size_bytes, image_base64}`; JPEG by default (quality ladder 85→20) or PNG, `max_side` 200–2000 (default 1280) and the encoded frame is bounded to 300 000 bytes (≈400 000 base64 chars) so the response stays under the 512 KiB endpoint cap; a frame that cannot fit is refused, not truncated. Without an active grant the call fails with the consent instructions. Sensitive → the controller asks the owner before calling |
+| `input_control` | **AccessibilityService the owner enabled** in Android → Settings → Accessibility (the agent never enables it and cannot). `action=tap` (x,y), `swipe` (x,y,x2,y2,`duration_ms` 50–5000), `key` (`back`, `home`, `recents`, `notifications`, `quick_settings`, `lock_screen`, `enter` — enter needs Android 11+, API 30) or `text` (≤1000 chars, replaces the focused field's text). Performed through `dispatchGesture` (`canPerformGestures`), `performGlobalAction` and `ACTION_SET_TEXT` / `ACTION_IME_ENTER` on the focused field (`canRetrieveWindowContent` is declared for that field only: no events are collected and no window content is reported). A cancelled gesture or a refused action (no focused field, password field, another gesture in flight, screen off) comes back as an error. Annotated destructive → owner confirmation on the controller |
+| `app_list` | launchable apps via `PackageManager.queryIntentActivities` (MAIN/LAUNCHER); Android 11+ visibility comes from the manifest's MAIN/LAUNCHER `<queries>` entry — no `QUERY_ALL_PACKAGES`. Optional `query` filter (label or package, case-insensitive) and `limit` (1–500, default 200); result `{apps:[{package,label}], total, truncated}` |
+| `app_launch` | starts a launchable app by package through its launcher intent (`FLAG_ACTIVITY_NEW_TASK`); the package must be one `app_list` reports, so a controller cannot start arbitrary exported components. Changing what is in front → owner confirmation |
+| `clipboard_get` | `ClipboardManager` text. Android 10+ denies background clipboard reads, so `canRead` (and `capabilities_detail.clipboard_get`) is `true` only while Pots itself has an activity in the foreground on the device; in the background the call fails with that exact reason instead of returning an empty string. Sensitive → owner confirmation |
+| `clipboard_set` | `setPrimaryClip` of plain text (≤100 000 chars); writing needs no focus and works from the agent service. Owner confirmation |
 
-AccessibilityService input, MediaProjection screen capture, `app_*`, `system_power` and clipboard
-tools are **not implemented in this slice and not advertised**: the agent never claims a
-capability it lacks.
+`app_install` is **not offered in 3.26** (`capabilities_detail.app_install = false` with a scope
+note): installing an APK would need the owner's per-package install consent
+(`ACTION_INSTALL_PACKAGE`) and is not implemented. `system_power` stays out of 3.26 as well.
+
+Scope decision (Archi, 2026-12-27, card t_204dc43d): **option B** — the 3.26 Android agent is
+full-fledged, self-contained, without root and without external apps/services, so these tools were
+added in card t_987500c2 (branch `feat/3.26-dc-android-full`). Invariants: MediaProjection consent
+only from an Activity, Accessibility enabled only by the owner in system settings, clipboard honest
+about the Android 10+ background restriction, capability flags `true` only while the matching
+consent/service is active, every tool behind the existing mTLS endpoint, owner confirmation gate,
+rate limits and audit log.
+
+**Not verified on a device** (unit tests + manifest/string checks only; no emulator run):
+the consent dialog round trip, `getMediaProjection` -> virtual display on API 29–35, the
+AccessibilityService binding, `dispatchGesture` / `performGlobalAction` / `ACTION_SET_TEXT`
+behaviour across apps and TV, `queryIntentActivities` visibility on a real Android 11+ device,
+clipboard read with/without focus, and the clipboard write from a background service.
 
 ## Package sharing (server and verifier ready; the download flow is not wired)
 
@@ -269,9 +291,15 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
 - **State for the Settings UI**: `AndroidDeviceAgent.status(context)` returns `DeviceAgentStatus`
   (enrolled, enabled, running, device name, controller id, fingerprint, port, privilege,
   lastError), and `start`/`stop`/`setEnabled`/`forget` are the controls the UI card can call.
+- **Screen capture (MediaProjection)**: `DeviceAgentScreenService` (`foregroundServiceType="mediaProjection"`, notification in its own channel with a Stop action) mirrors the screen once the owner answers the system consent dialog. The consent is raised by `DeviceAgentScreenConsentActivity` (only an activity can receive a MediaProjection result), started from the agent setup screen — never from the background service: a controller call can only use a grant that is already live. The mirror itself is the shared `MediaProjectionSession`, extracted from `PotsikScreenCaptureService` and used by both, so a frame is read from the same virtual display (the consent token is spent once) until the owner stops the capture, the system revokes the projection (lock screen, status-bar chip) or the process dies; `DeviceAgentScreenProjection.active` then turns `false` and `screen_capture` reports the consent error. Each call encodes one frame (JPEG quality ladder, then scaling) within 300 000 bytes.
+- **Input control (AccessibilityService)**: `PotsAccessibilityService` is declared with `BIND_ACCESSIBILITY_SERVICE`, `canPerformGestures` and `canRetrieveWindowContent` (`res/xml/accessibility_service_config.xml`); the owner enables it in Android → Settings → Accessibility, the app cannot and does not. While bound it performs taps and swipes with `dispatchGesture`, keys with `performGlobalAction`, and text/enter with `ACTION_SET_TEXT` / `ACTION_IME_ENTER` on the focused input field; a refusal (cancelled gesture, no focused field, password field, API 29 without the IME enter action) is an honest error. `capabilities_detail.accessibility` / `input_control` are `true` only while the service is connected.
+- **Apps and clipboard**: `app_list`/`app_launch` run on `PackageManager` (`AndroidPackageApps`) over the launcher apps the manifest's MAIN/LAUNCHER `<queries>` entry exposes; `app_launch` refuses anything outside that list. `clipboard_get`/`clipboard_set` (`AndroidSystemClipboard`) follow Android 10+: a read is allowed only while Pots has an activity in the foreground on the device (`AndroidAppFocus` tracks resumed activities), so `clipboard_get` is `false` in the background with an explanatory error, while `clipboard_set` works from the agent service.
+- **Setup screen**: `DeviceAgentSetupActivity` (opened by the agent notification's «Настройки агента» action) shows the agent status (enrolled, enabled, running port, name, fingerprint, last error), the Accessibility state with a shortcut to the system settings, the screen capture state with the consent button / Stop, and the clipboard limitation; RU/EN strings. It does not touch the existing Pots or Потсик screens.
 - **Not verified on a device**: everything above is covered by JVM unit tests, a loopback mTLS
   round trip of `DeviceAgentSocketServer`, and manifest/string checks; the Keystore wrapping, the
-  foreground-service wake-up and boot restore need a real device run.
+  foreground-service wake-up and boot restore, the MediaProjection consent round trip and frame
+  capture, the AccessibilityService binding and gesture/text injection, package visibility and the
+  clipboard focus rule need a real device run (see also the tool table above).
 
 ### Owner's guide (Android)
 
@@ -282,19 +310,32 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
    notification «Агент устройства запущен» confirms the agent is serving.
 3. On the controller phone run discovery: the device appears only for the Pots installation that
    issued the link (another Pots installation is refused at TLS). Read-only tools (`device_info`,
-   `files_list`, `files_read`, `process_list`, `network_info`) are available directly; `exec`
-   requires the owner's confirmation and works only on a rooted device. The file tools see only
-   the agent's sandbox `files/device-agent/shared/` (relative paths resolve there); the app's own
-   keys and data are never readable.
-4. If the controller phone is lost or Pots is reinstalled, issue a new provisioning link from the
+   `files_list`, `files_read`, `process_list`, `network_info`, `app_list`) and `clipboard_set` are
+   available directly; `exec` requires the owner's confirmation and works only on a rooted device.
+   The file tools see only the agent's sandbox `files/device-agent/shared/` (relative paths
+   resolve there); the app's own keys and data are never readable.
+4. On the agent device, tap «Настройки агента» on the persistent agent notification to open the
+   agent setup screen:
+   - **Input control**: «Открыть настройки доступности» → Android Settings → Accessibility →
+     «Агент устройства Pots — ввод» → on. The agent never enables it itself; `input_control` works
+     only while it is on (turn it off again in the same screen to stop input control).
+   - **Screen capture**: «Разрешить захват экрана» → answer Android's consent dialog. The screen
+     is mirrored until you tap «Остановить захват» (or the notification's Stop), the screen locks
+     or the device restarts; the status-bar chip is visible while it runs. Without a grant the
+     `screen_capture` tool fails and `capabilities_detail.screen_capture` is `false`.
+   - **Clipboard**: Android 10+ only lets an app with focus read the clipboard, so `clipboard_get`
+     works only while Pots is in the foreground on the agent device; `clipboard_set` works from the
+     agent in the background. `app_install` is not offered.
+5. If the controller phone is lost or Pots is reinstalled, issue a new provisioning link from the
    new installation and open it on the agent device: the agent verifies the new block, re-enrols
    with a fresh identity, and the running foreground service rebuilds its server, trust anchor
    and mDNS announcement for that identity. From that point the old installation loses access
    (it no longer holds the controller certificate the agent trusts, and the agent's pinned
    fingerprint changed) — there is no window in which the old controller keeps managing the
    device after the re-enrolment is reported as successful.
-5. To revoke the device, forget it on the controller and, on the device, turn the agent off /
-   forget it in Settings (or uninstall the app).
+6. To revoke the device, forget it on the controller and, on the device, turn the agent off /
+   forget it in Settings (or uninstall the app); switching the Accessibility service off and
+   stopping the capture session revokes the consents immediately.
 
 ## Discovery
 
@@ -329,13 +370,12 @@ the address scan).
 - **Installers and signing**: MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK; Authenticode /
   Apple notarization / Android signing; SHA-256 manifest is in place. The artifact packaging step
   that embeds the provisioning block into a real installer also does not exist yet.
-- **Android agent** accessibility / screen / input tools: `AccessibilityService` input injection,
-  MediaProjection capture, `app_*`, clipboard and `system_power` are not implemented; the Android
-  agent advertises only `device_info`, `network_info`, `files_*` (sandbox `files/device-agent/shared/`),
-  `process_list` (restricted) and root-only `exec`. The app already ships MediaProjection plumbing
-  for the Потсик screen mode (`PotsikScreenCaptureService`), so a future slice can reuse it behind
-  the owner's consent; the scope decision for 3.26 (read-only + root-only `exec`) is with
-  @pots/Archi (see Open questions).
+- **Android agent** `system_power` and `app_install`: not offered in 3.26 (`capabilities_detail`
+  reports both `false` with scope notes). `app_install` would need the owner's per-package install
+  consent (`ACTION_INSTALL_PACKAGE`); `system_power` has no consent-safe path without a device
+  admin / root. The Accessibility / MediaProjection / `app_*` / clipboard tools that this section
+  used to list as missing are implemented (see «Android tool set» above, option B). Device-only
+  checks for them are listed in «Not verified on a device».
 - **Android package sharing**: `DevicePackageServer` is desktop-only (JDK HTTP server); serving a
   provisioned APK from a phone and the QR/download UI are not wired.
 - **Android controller identity in Keystore**: the controller key is an app-private file on
@@ -358,14 +398,24 @@ the address scan).
 
 1. Code-signing certificates (Authenticode / Apple Developer) for 3.26 — default until answered:
    unsigned builds with a warning, SHA-256 manifest only.
-2. Android agent: APK + Accessibility + MediaProjection without root — the owner's updated
-   requirement (relayed by Archi) is a self-contained APK without root or any external runtime on
-   stock Android/TV; the current 3.26 Android agent meets the self-contained part (everything
-   inside the APK, read-only tools plus `process_list` on stock Android, `exec` only when `su`
-   exists, no external service required) but does **not** claim screen capture / input injection.
-   Whether 3.26 ships that way (read-only + root-only `exec`) or waits for AccessibilityService /
-   MediaProjection is a @pots/Archi decision recorded before release; the agent never claims a
-   capability it does not have (`capabilities_detail` says `false`).
+2. **Resolved 2026-12-27 (Archi, card t_204dc43d): option B.** The 3.26 Android agent must be
+   full-fledged, self-contained, without root and without external apps/services (owner
+   requirement, matching `pots-3.26-device-control-spec.md` §4.2), so 3.26 adds the missing
+   capabilities instead of shipping read-only: `screen_capture` through MediaProjection behind
+   the owner's explicit system consent, `input_control` through an AccessibilityService that
+   only the owner enables in system settings (tap/swipe/keys/text, no hidden accessibility
+   hacks), `app_list`/`app_launch` through PackageManager with an Android 11+ MAIN/LAUNCHER
+   visibility query, and `clipboard_get`/`clipboard_set` within Android 10+ foreground limits
+   (the clipboard read stays `false` in the background and the limitation is documented, not
+   faked). Implemented in card **t_987500c2** (branch `feat/3.26-dc-android-full`, base
+   `69bd9cd7e`, reusing `PotsikScreenCaptureService` through the shared `MediaProjectionSession`
+   without breaking Потсик): consent is requested from an Activity and never from a background
+   service and never bypassed; every new tool stays behind the existing mTLS endpoint, owner
+   confirmation gate, rate limits and audit log; `capabilities`/`capabilities_detail` report
+   `true` only while the matching consent/service is actually active. `app_install` and
+   `system_power` stay out of 3.26. Device-only checks (MediaProjection consent dialog, frame
+   capture, Accessibility enablement, gesture/text injection, app visibility, clipboard
+   restrictions on API 29–35) remain unverified until run on a real device/emulator.
 3. Default confirmation policy — default until answered: destructive and shell calls need owner
    confirmation on the controller; "trusted device" full control is an opt-in switch, not the
    default.
@@ -399,7 +449,18 @@ the address scan).
 | `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN (desktop) |
 | `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Desktop controller manager: shared manager plus installer sharing |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Desktop agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
-| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceTools.kt` | Android tool set: Scoped Storage files, restricted processes, root-only `exec`, honest capabilities |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceTools.kt` | Android tool set: Scoped Storage files, restricted processes, root-only `exec`, consent-gated `screen_capture`/`input_control`/`app_*`/`clipboard_*`, live capabilities |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceCapabilities.kt` | Seams for the consent-gated hooks (`AndroidScreenCapture`, `AndroidInputController`, `AndroidAppCatalog`, `AndroidClipboard`) + the pure frame-budget quality selection |
+| `composeApp/src/androidMain/.../screencapture/MediaProjectionSession.kt` | One live MediaProjection + VirtualDisplay + ImageReader, shared by `PotsikScreenCaptureService` and `DeviceAgentScreenService` |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentScreenService.kt` | Agent screen capture: `mediaProjection` foreground service, frame scaling/JPEG quality ladder within the 300 000-byte budget, Stop action |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentScreenConsentActivity.kt` | Raises the MediaProjection consent dialog (the only place consent can come from) and starts the capture service |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentScreenCapture.kt` | `DeviceAgentScreenProjection` handle + `AndroidDeviceScreenCapture` seam over the capture service |
+| `composeApp/src/androidMain/.../devicecontrol/PotsAccessibilityService.kt` | Owner-enabled AccessibilityService: `dispatchGesture`, `performGlobalAction`, `ACTION_SET_TEXT`/`ACTION_IME_ENTER`; `AndroidAccessibilityInput` seam |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidPackageApps.kt` | PackageManager hook: launcher apps (`queryIntentActivities`) and launching one through its launcher intent |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidSystemClipboard.kt` | ClipboardManager hook + `AndroidAppFocus` (foreground tracking for the Android 10+ read rule) |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentSetupActivity.kt` | Agent setup screen: status, Accessibility shortcut, screen capture consent/stop, clipboard note (Compose) |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceAgentSetupState.kt` | Snapshot of the agent state and consent states read by the setup screen |
+| `androidApp/src/main/res/xml/accessibility_service_config.xml` | AccessibilityService config (`canPerformGestures`, `canRetrieveWindowContent`) |
 | `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceAgent.kt` | Android enrolment, Keystore AES-GCM key sealing (`AndroidKeystoreSecretBox`), root runner, status/prefs |
 | `composeApp/src/androidMain/.../devicecontrol/DeviceAgentService.kt` | Foreground service (`specialUse`) serving the Android agent with mDNS + multicast lock |
 | `composeApp/src/androidMain/.../devicecontrol/DeviceAgentBootReceiver.kt` | Restores the enabled/enrolled agent after reboot / package update |
@@ -412,6 +473,10 @@ the address scan).
 | `androidApp/src/test/.../devicecontrol/AndroidDeviceToolsTest.kt` | Android tool behavior, Scoped Storage traversal/symlink refusals, exec capability honesty |
 | `androidApp/src/test/.../devicecontrol/AndroidDeviceAgentStoreTest.kt` | Sealed agent key storage, wrong/unconfigured box, TTL/restart semantics, re-enrolment and the service restart decision |
 | `androidApp/src/test/.../devicecontrol/AndroidAgentApiLevelTest.kt` | Static API-level guard on `androidMain` device-control code (no API 33+ calls on the Android 10 agent) |
+| `androidApp/src/test/.../devicecontrol/AndroidScreenCaptureToolTest.kt` | `screen_capture`: capability follows the live consent, error without a grant, base64 frame within the budget, format/max_side validation |
+| `androidApp/src/test/.../devicecontrol/AndroidInputControlToolTest.kt` | `input_control`: refusal while the service is off, capability flags, tap/swipe/key/text forwarding, validation, service refusal |
+| `androidApp/src/test/.../devicecontrol/AndroidAppsClipboardToolsTest.kt` | `app_list`/`app_launch`, `clipboard_get`/`clipboard_set` (background vs foreground), `app_install` false, frame quality ladder |
+| `androidApp/src/test/.../devicecontrol/AndroidToolFakes.kt` | Fakes for the consent seams used by the three test classes above |
 | `androidApp/src/test/.../devicecontrol/DeviceAgentManifestTest.kt` | Manifest service/receiver/intent-filter/TV entries and RU/EN agent strings |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMdnsTest.kt` | mDNS query/response wire format round trip and malformed packets |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentRuntimeTest.kt` | Enrollment from `provisioning.json`, restart after TTL, CLI args |
