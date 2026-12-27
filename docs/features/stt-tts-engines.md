@@ -505,6 +505,110 @@ JNI, Android AAR, уже в проекте.
 9. **Лицензионная чистота Parakeet (CC-BY-4.0) и LFM Open License** в контексте распространения APK —
    требует отдельного решения, если эти модели попадут в поставку.
 
+## Implementation status (3.26 — GigaAM v4 quality fix)
+
+Shipped in 3.26 (base 3.25.0, commit on `feat/3.26-stt-v4-quality`):
+
+**Root cause (measured).** The v4 model itself was not the problem: decoding
+`example.wav` from the pinned HF repo (11.29 s) with the same sherpa-onnx 2.0.4
+and the same files returns the reference text. Two properties of the *session*
+around the offline model were:
+
+1. **Full-context audio was cut into short non-overlapping windows.** The
+   session closed a segment after 4 s of speech + a 300 ms pause, and at a
+   hard 12 s limit on the frame of lowest energy in the last 3 s. GigaAM v4 is
+   an offline full-context model; every cut through speech corrupts both sides
+   of the boundary. Reproduced with sherpa-onnx 2.0.4 (Python, same config as
+   Android) on `test_wavs/example.wav`:
+   * pause of 0.6 s inserted at 5.5 s, old policy → `«…любви... Смотрит…»`
+     (the window cut `Посмотрит` in half; whole phrase → `«…любви Посмотрит…»`);
+   * pause at 8.0 s, old policy → `«На песни грешной. Мои…»` instead of
+     `«На песни грешные мои»` (word split across two windows);
+   * 35.1 s of speech (three copies with 0.6 s gaps), old max-cut at 12 s →
+     `«…Ты сладкой…»`, `«…Этом любви…»` (suffix junk at the cut);
+   * Piper TTS phrase «Открой заметки и запиши: купить молоко, хлеб, сыр и
+     что-нибудь к чаю.» with 3.4 s room silence, old policy cut at the comma →
+     `«…купить молоко, хлеб. Сыр…»` (comma lost, «Сыр» capitalised).
+2. **Decoding ran inline on the `AudioRecord` read loop.** `onPcm` decoded the
+   growing window for partial output every 1 s of audio, and closed segments
+   there too. Measured on the desktop CPU (2 threads): partial decode of the
+   growing window at 1 s steps costs 0.27, 0.37, 0.63, 0.75, 0.93, **1.35,
+   1.47, 1.47, 1.60, 1.86, 1.95 s** for windows 1…11 s — 12.6 s of decode for
+   the first 11 s of speech, and from 6 s the decode is longer than the 1 s
+   budget. On a phone with a 64 ms `AudioRecord` buffer that blocks capture and
+   overruns the recorder buffer, dropping audio between partials — the
+   «нестабильно в большинстве случаев» symptom. (Mechanism proven from the
+   code and timings; no adb device was attached during this run, so the
+   overrun itself was not logged on hardware.)
+
+**Fix.**
+
+- `DictationSegmentPolicy` (pure Kotlin, `commonMain/.../handsfree/StreamingDictation.kt`)
+  with A/B-chosen defaults: `maxSegmentMs = 30 000` (memory bound ≈ 960 KB
+  PCM), `minSegmentMs = 4 000`, `trailingSilenceMs = 1 200` (a real phrase
+  pause, not a 300 ms word gap), `cutSearchMs = 3 000`, `stepMs = 1 000`,
+  `silenceRms = 250.0`. `RecognitionProfile.ManualDictation.segmentMs` raised
+  from 15 s to 30 s; `forProfile(0)` uses the engine default.
+- At the 30 s limit the cut now prefers the **last real pause** (≥ 80 ms of
+  consecutive silent 20 ms frames) anywhere before the limit and cuts at its
+  start with one silent frame in the left part; only if there is no pause at
+  all does it fall back to the lowest-energy frame in the last 3 s
+  (`maxSegmentCutBytes`). The 35.1 s case now cuts at 23.2 s (the 0.6 s gap)
+  and both windows decode cleanly.
+- Partial cadence grows with the window: 1 → 2 → 4 → 8 → 16 s
+  (`partialStepBytes = max(step, window size at last decode)`), so partial
+  decoding costs ≈ RTF instead of RTF × window; partials remain a preview and
+  never commit text.
+- `SherpaSpeechToText` (Android) now captures and decodes on two threads: the
+  read loop copies each 2 KB chunk into a bounded queue
+  (`ArrayBlockingQueue`, 4096 chunks ≈ 8 MB ≈ 4 min, never drops audio), and a
+  decode thread drains it into `StreamingDictationSession`. The recorder is
+  stopped before the tail decode waits; `onFinalising` and the result are
+  posted from the decode thread in order. `SherpaSttModels.transcribe` is
+  serialised on the shared recognizer, so a cancelled session finishing a
+  native decode never races a new one.
+- Decoder/mel parameters moved into the pure-Kotlin `SherpaSttConfig`
+  (`commonMain/.../speech/SherpaSttConfig.kt`) and `recognizerConfig(...)`
+  builder in `SherpaSttModels.kt`: the A/B values stay
+  `featureDim = 64`, `sampleRate = 16 000`, `numThreads = 2`,
+  `modelType = "nemo_transducer"`, `decodingMethod = "modified_beam_search"`,
+  `maxActivePaths = 2`, `blankPenalty = 0`, `dither = 0`.
+  A/B evidence on `example.wav`: greedy vs beam 2 — same words, beam 2 keeps a
+  sentence-final comma that greedy drops; beam 4 → «надежды» instead of
+  «надеждой»; beam 8 same as 2 but 1.5× slower; `blankPenalty` −1…+2 only
+  shuffled punctuation/one word; threads 1/2/4 identical text (1 is 1.45×
+  slower); tail padding 0.5–2 s changed «надеждой» → «надежды» (no gain),
+  trimming edge silence was neutral — no padding/trim is added to windows.
+- `AudioRecord` source stays `VOICE_RECOGNITION`; the alternative
+  `UNPROCESSED` was not A/B-tested (no device attached) and is not a
+  guaranteed capability.
+
+**Tests (targeted `:composeApp:desktopTest --tests …`):**
+`StreamingDictationTest` (incl. partial cadence doubling 1→2→4→8→16 s),
+`DictationSegmentPolicyTest`, `StreamingDictationPausePolicyTest` (short gap
+does not split; 1.5 s pause closes once at its start with one silent frame;
+30 s limit cuts at the last real pause, never mid-word),
+`StreamingDictationSegmentBoundaryTest`, `StreamingDictationLongSessionTest`,
+`StreamingDictationSegmentGateTest`, `StreamingDictationFiveMinuteTest`,
+`RecognitionProfileCapTest`, `SherpaSttConfigTest`, plus the untouched
+`AdaptiveSpeechGateTest`, `HandsFreeControllerTest`, `ManualDictationPcmTest`,
+`PcmChunkSnapshotTest`, `SessionRoutedSpeechToTextTest`, `SttRoutingTest`.
+`:androidApp:compileFossDebugKotlin` compiles the two-thread engine.
+
+**Not verified / follow-ups.** Live recognition on a phone was not run (no adb
+device attached): RTF/RSS of v4 on device, `AudioRecord.overrunCount` before/
+after, and the microphone source comparison remain manual checks.
+**Native streaming GigaAM v4 was not prototyped.** Checked facts: upstream
+GigaAM is MIT, v4 has streaming with 160/320/640 ms future context and an
+`OnnxGigaAMStreaming` export, but it is a separate graph set/stateful runner
+and needs its own ONNX Runtime path; sherpa-onnx's online recognizers do not
+cover it, and a Hugging Face search for a sherpa streaming GigaAM v4 model
+returns nothing (`sherpa-onnx-streaming-giga-am-v4` → 0 results; only the
+offline NeMo transducer exports exist). With the segmentation and decode-loop
+fixes the offline model decodes 60 s coherently (RTF 0.224 on the desktop CPU,
+2 threads), so streaming would be a latency/size follow-up, not a correctness
+requirement.
+
 ## Implementation status (3.25 — GigaAM v4)
 
 Shipped in 3.25:

@@ -60,7 +60,7 @@ class StreamingDictationLongSessionTest {
         feed(session, speaker.pcm())
         val final = session.onFinalPcm()
 
-        assertTrue(partials.size > 40, "partial обновляется каждую секунду речи: ${partials.size}")
+        assertTrue(partials.size >= 8, "partial обновляется по мере роста окна (1, 2, 4, 8, 16 с): ${partials.size}")
         var previous = ""
         for (partial in partials) {
             assertTrue(

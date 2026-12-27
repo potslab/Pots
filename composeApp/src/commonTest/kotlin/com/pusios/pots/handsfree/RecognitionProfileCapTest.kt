@@ -32,8 +32,8 @@ class RecognitionProfileCapTest {
     }
 
     @Test
-    fun onlyManualDictationAsksForFifteenSecondSegments() {
-        assertEquals(15_000L, RecognitionProfile.ManualDictation.segmentMs)
+    fun manualDictationAsksForThirtySecondSegments() {
+        assertEquals(30_000L, RecognitionProfile.ManualDictation.segmentMs)
         assertEquals(0L, RecognitionProfile.Dialogue.segmentMs, "диалог живёт на дефолте движка")
         assertEquals(0L, RecognitionProfile.ContinuousSession.segmentMs, "HandsFree не меняем")
     }

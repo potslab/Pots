@@ -26,7 +26,7 @@ class StreamingDictationSegmentGateTest {
         val s = StreamingDictationSession(
             decodeWindow = SyntheticWindowDecoder(speaker),
             // Сегменты по 1–2 слова: каждая дельта проходит gate по отдельности.
-            minSegmentMs = 800,
+            policy = DictationSegmentPolicy(minSegmentMs = 800, trailingSilenceMs = 300),
             emitSegments = true,
             onSegment = { text, startMs, endMs ->
                 when (val verdict = gate.offer(RawSegment(startMs, endMs, text))) {
