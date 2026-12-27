@@ -18,6 +18,7 @@
     <string name="device_agent_setup_accessibility_title">Управление вводом (Accessibility)</string>
     <string name="device_agent_setup_accessibility_on">Включено и подключено</string>
     <string name="device_agent_setup_accessibility_off">Не включено</string>
+    <string name="device_agent_setup_accessibility_pending">Включено в настройках Android, но ещё не подключено</string>
     <string name="device_agent_setup_accessibility_body">Нажатия, свайпы, клавиши и текст идут через системный AccessibilityService. Включить его может только владелец: откройте настройки доступности, выберите «Агент устройства Pots — ввод» и включите службу. Pots никогда не включает её сам и не читает содержимое окон дальше поля в фокусе.</string>
     <string name="device_agent_setup_accessibility_open">Открыть настройки доступности</string>
     <string name="device_agent_setup_screen_title">Захват экрана (MediaProjection)</string>

@@ -4,6 +4,7 @@
 
 package com.pusios.pots.devicecontrol
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -18,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class AndroidScreenCaptureToolTest {
@@ -164,12 +166,115 @@ class AndroidScreenCaptureToolTest {
         assertTrue(error.message!!.contains("no frame to give"), error.message)
     }
 
+    private fun endpointFor(tools: DeviceToolRegistry): DeviceMcpEndpoint {
+        val controller = ControllerIdentity.create()
+        val provisioned =
+            DeviceAgentProvisioning.provision(
+                provisioning = controller.issueProvisioning(nowSeconds = NOW),
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = NOW,
+                identity = AgentIdentity.generate(),
+            )
+        return DeviceMcpEndpoint(provisioned.announcement, tools, DeviceAuditLog(), clock = { NOW })
+    }
+
+    /** One real `tools/call` for `screen_capture`, exactly as the controller sends it. */
+    private fun screenCall(endpoint: DeviceMcpEndpoint): DeviceHttpResponse {
+        val body =
+            buildJsonObject {
+                put("jsonrpc", JsonPrimitive("2.0"))
+                put("id", JsonPrimitive(1))
+                put("method", JsonPrimitive("tools/call"))
+                put(
+                    "params",
+                    buildJsonObject {
+                        put("name", JsonPrimitive("screen_capture"))
+                        put("arguments", JsonObject(emptyMap()))
+                        put(
+                            "_meta",
+                            buildJsonObject {
+                                put("io.modelcontextprotocol/protocolVersion", JsonPrimitive(DeviceControlProtocol.VERSION))
+                                put("io.modelcontextprotocol/clientCapabilities", buildJsonObject {})
+                            },
+                        )
+                    },
+                )
+            }.toString()
+        return endpoint.handle(
+            DeviceHttpRequest(
+                method = "POST",
+                headers =
+                mapOf(
+                    "mcp-protocol-version" to DeviceControlProtocol.VERSION,
+                    "mcp-method" to "tools/call",
+                    "mcp-name" to "screen_capture",
+                ),
+                body = body,
+            ),
+        )
+    }
+
+    private fun JsonObject.resultOrNull(): JsonObject? = this["result"]?.jsonObject
+
+    private fun JsonObject.toolText(): String = this["content"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content
+
     @Test
-    fun `the frame budget keeps the response under the endpoint limit`() {
-        // base64 is 4/3 of the bytes; the endpoint refuses bodies over MAX_RESPONSE_BYTES.
-        val worstCaseBase64 = ((AndroidDeviceTools.MAX_SCREEN_FRAME_BYTES + 2) / 3) * 4
-        assertTrue(worstCaseBase64 < DeviceControlProtocol.MAX_RESPONSE_BYTES, "base64 $worstCaseBase64 over the cap")
-        val overhead = 512
-        assertTrue(worstCaseBase64 + overhead < DeviceControlProtocol.MAX_RESPONSE_BYTES, "no room for the JSON envelope")
+    fun `a frame at the budget survives the real endpoint with both copies of the result`() {
+        // The endpoint serialises a tool result twice (content[0].text and structuredContent), so
+        // the base64 frame travels twice in one response body. The budget only means something
+        // when measured through the real endpoint, not by hand arithmetic on a single copy.
+        val frame = ByteArray(AndroidDeviceTools.MAX_SCREEN_FRAME_BYTES) { (it % 251).toByte() }
+        val capture = FakeScreenCapture(active = true, frame = AndroidScreenFrame("jpeg", 720, 1600, frame))
+        val endpoint = endpointFor(tools(AndroidAgentAccess(fileRoots = listOf(root), screenCapture = capture)))
+
+        val response = screenCall(endpoint)
+        assertEquals(200, response.status)
+        val bodyBytes = response.body.encodeToByteArray().size
+        assertTrue(
+            bodyBytes <= DeviceControlProtocol.MAX_RESPONSE_BYTES,
+            "a frame at the budget produced $bodyBytes bytes, over the ${DeviceControlProtocol.MAX_RESPONSE_BYTES}-byte cap",
+        )
+        assertFalse(
+            response.body.contains("exceeds the agent limit"),
+            "the endpoint replaced the result: ${response.body.take(200)}",
+        )
+        val result = assertNotNull(Json.parseToJsonElement(response.body).jsonObject.resultOrNull())
+        assertEquals(false, result["isError"]!!.jsonPrimitive.content.toBoolean(), response.body.take(300))
+        val expected = DeviceSecretEncoding.b64(frame)
+        assertTrue(
+            bodyBytes > 2 * expected.length,
+            "the body must carry both copies of the frame: $bodyBytes bytes for ${expected.length} base64 chars",
+        )
+        val structured = result["structuredContent"]!!.jsonObject
+        assertEquals(expected, structured["image_base64"]!!.jsonPrimitive.content)
+        val text = Json.parseToJsonElement(result.toolText()).jsonObject
+        assertEquals(expected, text["image_base64"]!!.jsonPrimitive.content)
+        assertEquals(AndroidDeviceTools.MAX_SCREEN_FRAME_BYTES, structured["size_bytes"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `a frame one byte over the budget is refused by the tool, not by the endpoint`() {
+        val frame = ByteArray(AndroidDeviceTools.MAX_SCREEN_FRAME_BYTES + 1)
+        val capture = FakeScreenCapture(active = true, frame = AndroidScreenFrame("jpeg", 720, 1600, frame))
+        val endpoint = endpointFor(tools(AndroidAgentAccess(fileRoots = listOf(root), screenCapture = capture)))
+
+        val response = screenCall(endpoint)
+        assertEquals(200, response.status)
+        assertFalse(
+            response.body.contains("exceeds the agent limit"),
+            "the endpoint must not be the one refusing an oversized frame: ${response.body.take(200)}",
+        )
+        val result = assertNotNull(Json.parseToJsonElement(response.body).jsonObject.resultOrNull())
+        assertEquals(true, result["isError"]!!.jsonPrimitive.content.toBoolean())
+        assertTrue(
+            result.toolText().contains("${AndroidDeviceTools.MAX_SCREEN_FRAME_BYTES}-byte budget"),
+            result.toolText(),
+        )
+    }
+
+    private companion object {
+        const val NOW = 1_800_000_000L
     }
 }

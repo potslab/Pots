@@ -165,6 +165,8 @@ internal fun GeneralContent(uiState: SettingsUiState, actions: SettingsActions) 
                     onImportSettings = actions.onImportSettings,
                 )
             }
+            // Android only (hidden elsewhere): the in-app entry to the agent setup screen.
+            DeviceAgentSettingsCard()
         },
     )
 }

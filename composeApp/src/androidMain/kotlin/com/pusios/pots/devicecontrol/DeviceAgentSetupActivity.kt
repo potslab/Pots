@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.pusios.pots.shared.R
 import com.pusios.pots.ui.DarkColorScheme
 import com.pusios.pots.ui.LightColorScheme
+import com.pusios.pots.ui.settings.DeviceAgentAccessibilityStatus
 
 /**
  * The owner's screen on the agent device: agent status, and the two things only the owner can
@@ -183,12 +184,13 @@ private fun AccessibilitySection(
         text = context.getString(R.string.device_agent_setup_accessibility_title),
         style = MaterialTheme.typography.titleMedium,
     )
+    val accessibility = DeviceAgentAccessibilityStatus.of(state.accessibilityEnabled, state.accessibilityConnected)
     Text(
         text = context.getString(
-            if (state.accessibilityConnected) {
-                R.string.device_agent_setup_accessibility_on
-            } else {
-                R.string.device_agent_setup_accessibility_off
+            when (accessibility) {
+                DeviceAgentAccessibilityStatus.Connected -> R.string.device_agent_setup_accessibility_on
+                DeviceAgentAccessibilityStatus.EnabledNotConnected -> R.string.device_agent_setup_accessibility_pending
+                DeviceAgentAccessibilityStatus.Off -> R.string.device_agent_setup_accessibility_off
             },
         ),
         style = MaterialTheme.typography.bodyMedium,

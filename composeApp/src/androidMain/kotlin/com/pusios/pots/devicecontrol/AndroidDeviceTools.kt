@@ -85,11 +85,16 @@ object AndroidDeviceTools {
     const val MAX_LIST_ENTRIES = 500
 
     /**
-     * Encoded screen frame budget: 300 000 bytes → ~400 000 base64 characters, which keeps the
-     * whole `tools/call` response under the endpoint's 512 KiB ([DeviceControlProtocol.MAX_RESPONSE_BYTES]).
-     * A frame that cannot fit is refused instead of being sent into that cap.
+     * Encoded screen frame budget. [DeviceMcpEndpoint.toolResult] serialises a tool result twice —
+     * `content[0].text` and `structuredContent` — so the base64 frame travels twice in one
+     * `tools/call` response body. 180 000 bytes → 240 000 base64 characters → 480 000 bytes for
+     * both copies, leaving ~44 KiB under the endpoint's 512 KiB response cap
+     * ([DeviceControlProtocol.MAX_RESPONSE_BYTES]) for the JSON envelope and `_meta`. A frame that
+     * cannot fit is refused by the tool instead of being sent into that cap (an over-cap response
+     * is replaced by `-32603`, losing the image). Checked through the real endpoint in
+     * `AndroidScreenCaptureToolTest`.
      */
-    const val MAX_SCREEN_FRAME_BYTES = 300_000
+    const val MAX_SCREEN_FRAME_BYTES = 180_000
     const val MIN_SCREEN_MAX_SIDE = 200
     const val MAX_SCREEN_MAX_SIDE = 2000
     const val DEFAULT_SCREEN_MAX_SIDE = 1280
@@ -490,7 +495,9 @@ object AndroidDeviceTools {
         "Screenshot of the device screen through the owner's MediaProjection consent. Returns " +
             "{format, width, height, size_bytes, image_base64}; JPEG by default (or PNG), the longest " +
             "side is capped at max_side (default $DEFAULT_SCREEN_MAX_SIDE px) and the encoded frame is " +
-            "bounded to $MAX_SCREEN_FRAME_BYTES bytes so it fits the agent's response limit. Works only " +
+            "bounded to $MAX_SCREEN_FRAME_BYTES bytes so the whole response (the result is serialised " +
+            "twice, as text and as structuredContent) stays under the agent's 512 KiB limit; a larger " +
+            "frame is refused, not truncated. Works only " +
             "while the owner's screen capture grant is active on the device (a mediaProjection foreground " +
             "service with its own notification); without it the call fails with a clear error. Sensitive: " +
             "the controller asks the owner before calling it, and every call is audited.",

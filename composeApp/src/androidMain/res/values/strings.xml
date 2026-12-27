@@ -22,6 +22,7 @@
     <string name="device_agent_setup_accessibility_title">Input control (Accessibility)</string>
     <string name="device_agent_setup_accessibility_on">Enabled and connected</string>
     <string name="device_agent_setup_accessibility_off">Not enabled</string>
+    <string name="device_agent_setup_accessibility_pending">Enabled in Android settings, not connected yet</string>
     <string name="device_agent_setup_accessibility_body">Tap, swipe, keys and text go through Android\'s AccessibilityService. Android only lets you switch it on: open the accessibility settings, choose Pots Device Agent and turn it on. Pots never enables it itself and does not read window content beyond the focused field.</string>
     <string name="device_agent_setup_accessibility_open">Open accessibility settings</string>
     <string name="device_agent_setup_screen_title">Screen capture (MediaProjection)</string>

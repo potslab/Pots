@@ -161,6 +161,7 @@ class DeviceAgentManifestTest {
             "device_agent_setup_accessibility_title",
             "device_agent_setup_accessibility_on",
             "device_agent_setup_accessibility_off",
+            "device_agent_setup_accessibility_pending",
             "device_agent_setup_accessibility_body",
             "device_agent_setup_accessibility_open",
             "device_agent_setup_screen_title",
