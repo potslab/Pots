@@ -59,3 +59,22 @@ portable Linux tarball today, plus a DEB whenever one is produced (the publisher
 5. Drag services to reorder — the first one is your primary, the rest are fallbacks
 
 See [Multi-Service](features/multi-service.md) for the full details on providers and fallback behavior.
+
+## Device Control (Desktop)
+
+Pots can drive other Windows, Linux and Android devices on the same local network through
+a small **Pots Device Agent** installed with a provisioning package issued by this Pots
+installation (macOS is not offered yet).
+
+1. Open **Settings → Device control** and pick the operating system of the device to control.
+2. Press **Show link and QR code** and open the one-time LAN link (or scan the QR code) on that
+   device — it downloads the provisioned package; the README inside explains the two steps to
+   start the agent.
+3. Press **Find devices on the network**; the device appears in the list with its OS, address,
+   privilege level and capabilities, an enable switch and **Forget device**.
+4. Switch on the **Device control** master toggle in **Settings → Tools** — it is off by default —
+   so the agent may call `device_control_*` and the remote tools of enabled devices.
+
+Only devices provisioned by this Pots installation are visible and accepted. The section is
+available in the desktop app today; Android and iOS show an honest "not available yet" note until
+the Android agent ships. Details: [Device Control](features/device-control.md).

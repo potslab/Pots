@@ -24,6 +24,7 @@ import com.pusios.pots.data.vault.VaultSession
 import com.pusios.pots.data.vault.VaultStore
 import com.pusios.pots.data.vault.VaultToolDependencies
 import com.pusios.pots.data.vault.VaultTools
+import com.pusios.pots.devicecontrol.DeviceControlTools
 import com.pusios.pots.mcp.McpServerManager
 import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.network.tools.ToolInfo
@@ -155,7 +156,7 @@ actual fun createSecureSettings(): Settings = EncryptedFileSettings()
 
 actual fun createLegacySettings(): Settings? = null // Same storage location, no migration needed
 
-actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo, SaveToDownloadsTool.toolInfo, SaveToNotesTool.toolInfo, DownloadFileToDownloadsTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions
+actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo, SaveToDownloadsTool.toolInfo, SaveToNotesTool.toolInfo, DownloadFileToDownloadsTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions + DeviceControlTools.toolDefinitions
 
 actual fun getAvailableTools(): List<Tool> {
     val appSettings: AppSettings by inject(AppSettings::class.java)

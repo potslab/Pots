@@ -82,6 +82,7 @@ enum class SettingsTab {
     Tools,
     Vault,
     Adb,
+    DeviceControl,
     Sandbox,
     Integrations,
     Potsiki,

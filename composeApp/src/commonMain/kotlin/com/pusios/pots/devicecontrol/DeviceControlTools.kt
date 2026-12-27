@@ -7,6 +7,7 @@ import com.pusios.pots.mcp.McpToolDefinition
 import com.pusios.pots.mcp.uniqueMcpToolName
 import com.pusios.pots.network.tools.ParameterSchema
 import com.pusios.pots.network.tools.Tool
+import com.pusios.pots.network.tools.ToolInfo
 import com.pusios.pots.network.tools.ToolSchema
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -15,6 +16,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import pots.composeapp.generated.resources.Res
+import pots.composeapp.generated.resources.tool_device_control_description
+import pots.composeapp.generated.resources.tool_device_control_discover_description
+import pots.composeapp.generated.resources.tool_device_control_discover_name
+import pots.composeapp.generated.resources.tool_device_control_forget_description
+import pots.composeapp.generated.resources.tool_device_control_forget_name
+import pots.composeapp.generated.resources.tool_device_control_list_description
+import pots.composeapp.generated.resources.tool_device_control_list_name
+import pots.composeapp.generated.resources.tool_device_control_name
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -35,6 +45,50 @@ object DeviceControlTools {
     const val ID_LIST = "device_control_list"
     const val ID_DISCOVER = "device_control_discover"
     const val ID_FORGET = "device_control_forget"
+
+    /** Names of the tool schemas [create] registers. */
+    val TOOL_NAMES = listOf(ID_LIST, ID_DISCOVER, ID_FORGET)
+
+    /**
+     * Display definitions for Settings and chat. The master switch is the set's single user
+     * toggle; `isEnabled = false` is the default the Tools tab starts from, and
+     * `buildAgentToolSet` gates the whole set on the same value. The individual admin tools are
+     * declared for chat to resolve names, not as separate switches.
+     */
+    val toolDefinitions: List<ToolInfo> = listOf(
+        ToolInfo(
+            id = MASTER_ID,
+            name = "Device control",
+            description = "Master switch for the agent's device-control tools (off by default)",
+            nameRes = Res.string.tool_device_control_name,
+            descriptionRes = Res.string.tool_device_control_description,
+            isEnabled = false,
+        ),
+        ToolInfo(
+            id = ID_LIST,
+            name = "Device control: list devices",
+            description = "Devices this Pots installation can control",
+            nameRes = Res.string.tool_device_control_list_name,
+            descriptionRes = Res.string.tool_device_control_list_description,
+            userToggleable = false,
+        ),
+        ToolInfo(
+            id = ID_DISCOVER,
+            name = "Device control: discover devices",
+            description = "Find Pots Device Agents on the local network",
+            nameRes = Res.string.tool_device_control_discover_name,
+            descriptionRes = Res.string.tool_device_control_discover_description,
+            userToggleable = false,
+        ),
+        ToolInfo(
+            id = ID_FORGET,
+            name = "Device control: forget device",
+            description = "Revoke trust in a controlled device (asks the owner)",
+            nameRes = Res.string.tool_device_control_forget_name,
+            descriptionRes = Res.string.tool_device_control_forget_description,
+            userToggleable = false,
+        ),
+    )
 
     /** Tool budget above the confirmation window plus a LAN round trip. */
     private val GATED_TOOL_TIMEOUT: Duration = (McpGate.DEFAULT_CONFIRM_TIMEOUT_SECONDS + 60).seconds

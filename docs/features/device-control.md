@@ -3,10 +3,12 @@
 **Last verified:** 2026-12-27
 
 "Device control" lets one Pots installation (the phone in the owner's pocket) control other
-machines on the local network: Windows, Linux, macOS and Android (phone/tablet/TV). Every target
+machines on the local network: Windows, Linux and Android (phone/tablet/TV). Every target
 runs a **Pots Device Agent** — an MCP server that speaks the stateless `2026-07-28` revision over
 Streamable HTTP, wrapped in mutually authenticated TLS 1.3. An agent is bound to exactly one Pots
 installation (the *controller*): another Pots installation neither sees it nor can manage it.
+macOS is deferred: the protocol keeps its wire value, but the UI (OS picker, guide, package
+sharing) does not offer it yet.
 
 Scope of 3.26: **LAN only**. The identity model (controller key pair, controller-signed client
 certificates, pinned agent certificates, signed provisioning) is the part a future relay must
@@ -28,11 +30,13 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Desktop tool set | `device_info`, `exec`, `files_list`, `files_read`, `process_list`, `network_info` |
 | Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`) including the last known tool list per device, enable/disable, forget, tool calls |
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
-| Device sharing server (`DevicePackageServer`) + manifest verifier | ready and tested; the UI/QR/download flow is not wired yet (see below) |
+| Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)` |
+| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (Android/iOS/wasm) show only the honest unsupported card — no guide or master-toggle hint there |
+| QR code of the download link | done: pure-Kotlin encoder (`ui/qr/QrCode.kt`, byte mode, ECC M, versions 1–10, no native dependency), verified against a reference encoder module for module |
+| Master toggle `device_control` in Settings → Tools | done: off by default, added to `getPlatformToolDefinitions()` on desktop; gating covered by a test over the real `buildAgentToolSet` |
 | Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list |
 | mDNS advertisement/query (`_pots-agent._tcp.local`) | codec (`MdnsCodec`) + JVM responder/querier; `DeviceAgentRuntime` starts the responder on a LAN bind |
-| Settings UI «Контроль устройств» | not in this change |
-| Installers / signing (MSI, pkg, tar.gz, APK) | not in this change |
+| Installers / signing (MSI, pkg, tar.gz, APK) | not in this change (separate packaging cards); the Settings section shares the provisioned package that the installer consumes |
 | Android agent (foreground service, Accessibility, MediaProjection, TV) | not in this change |
 
 ## Phase 0 findings
@@ -140,19 +144,75 @@ The agent reports the privilege level it actually has (`root` for `user.name == 
 capability it does not expose. Screen capture, input injection, power and installer tools are not
 advertised until their OS hooks exist.
 
-## Package sharing (server and verifier ready; the download flow is not wired)
+## Package sharing (wired to the Settings section)
 
-`DevicePackageServer` and `DeviceManifestVerifier` are implemented and tested: the server publishes
-a chosen artifact under a random one-time token URL with a short TTL and a manifest signed by the
-controller key; `DeviceManifestVerifier` checks the provisioning signature, the manifest signature,
-the artifact size and its SHA-256, so a tampered artifact is caught even over plain HTTP. One
-download is served exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired
-or revoked tokens answer `410`, unknown tokens `404`.
+`DevicePackageServer` and `DeviceManifestVerifier` publish a chosen artifact under a random
+one-time token URL with a short TTL and a manifest signed by the controller key;
+`DeviceManifestVerifier` checks the provisioning signature, the manifest signature, the artifact
+size and its SHA-256, so a tampered artifact is caught even over plain HTTP. One download is
+served exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired or revoked
+tokens answer `410`, unknown tokens `404`. `sharePayload(...)` is the variant whose bytes embed the
+provisioning block the manifest commits to.
 
-What does **not** exist yet: the QR code and the download screen, the artifact packaging step
-(producing a real installer with the provisioning block embedded), and the receiver-side flow that
-downloads, verifies and runs the installer. Until the UI/packaging phase is done the server is only
-driven by tests and `DesktopDeviceControlManager.shareInstaller(...)`.
+`DesktopDeviceControlManager.shareInstaller(os)` (also reachable through
+`DeviceControlBridge`) publishes a ZIP named `pots-device-agent-<os>-<arch>-provisioning.zip`
+containing the signed `provisioning.json` and a short README (data directory per OS, first-start
+enrolment, expiry). The returned `DeviceInstallerShare.artifactUrl` is the one-time LAN URL shown
+as a link and encoded in the QR code; `manifestUrl` is the signed manifest next to it.
+
+What does **not** exist yet: the OS installers themselves (Windows/Linux self-contained package
+with a bundled runtime, the Android agent as a self-contained APK with no root or extra apps, and
+signing), and the receiver-side flow that unpacks the package and runs the installer
+automatically. Those are separate packaging cards; the Settings section already shares the
+provisioned package they will consume. macOS is deferred and is not offered in the picker.
+
+## Settings section «Контроль устройств»
+
+The section is a new Settings tab (`SettingsTab.DeviceControl`, RU/EN strings), available in the
+desktop app today and visible everywhere with an honest state:
+
+- Intro card: what the mode does, the three-step guide, and a note that the agent tools stay
+  inactive until the master toggle `device_control` is switched on in Settings → Tools.
+- Platforms without a bridge (Android, iOS, wasm today): only the «Not available on this platform
+  yet» card and no controls — no guide, no toggle hint, no fake list or button that would fail.
+- Install the agent card: OS picker (Windows / Linux / Android; macOS is deferred and not offered
+  — no macOS hint, string or picker entry), per-OS privilege hint,
+  «Show link and QR code» → `shareInstaller(os)` starts the LAN share and the card shows the link,
+  the QR code, «Copy link» and «Stop sharing». A link too long for the encoder (over the version-10
+  capacity) still shows the link with a clear note instead of a broken QR.
+- Devices card: «Find devices on the network» runs `discover()`, a search field filters the
+  registry by name/OS/address/privilege/device id, and every row shows name, OS, address,
+  privilege, status (enabled / off / tools unknown) and tool count, an enable switch
+  (`setEnabled`), expandable details (tool names = capabilities, agent version, fingerprint) and
+  «Forget device» (`forget`). Empty registry and empty search results have their own notes.
+- Leaving the section stops the current share.
+
+The state helpers `deviceControlDeviceRow(entry)` and `filterDeviceControlRows(rows, query)` are
+pure and live in `DeviceControlSettingsState.kt`; the composable content takes plain values and
+callbacks (`DeviceControlSettingsContent`), so behaviour tests need neither Koin nor a device.
+
+### Master toggle in Settings → Tools
+
+`DeviceControlTools.toolDefinitions` declares the master toggle `device_control` (off by default,
+like ADB) plus the admin tools `device_control_list`, `device_control_discover`,
+`device_control_forget` (not separately toggleable, declared for chat name lookup). The desktop
+platform adds these definitions to `getPlatformToolDefinitions()`, so the Tools tab draws one
+switch with a description and the chat resolves names. `buildAgentToolSet` keeps gating the whole
+set — admin tools and every `device_<device>_<tool>` — on
+`AppSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled = false)`, so switching the
+toggle off removes the remote device tools from the agent as well. `DeviceControlToolsGatingTest`
+covers off-by-default, on, off again, an unavailable bridge with the toggle on, and the Tools-tab
+definition shape through the real `buildAgentToolSet`.
+
+### QR code
+
+The project had no QR dependency and the task forbids heavy native libraries, so the QR code is a
+small pure-Kotlin encoder (`commonMain/.../ui/qr/QrCode.kt`): UTF-8 byte mode, error correction M,
+versions 1–10, automatic smallest version and lowest-penalty mask, plus an optional fixed mask for
+tests. `QrCodeTest` checks the finder/timing/dark-module structure, the version growth and an exact
+module-for-module match against the reference encoder (python `qrcode`) for versions 1, 4, 7 and
+10. The link always points at the local `DevicePackageServer` (LAN address, one-time token) — no
+internet service is involved.
 
 ## Controller side in the app
 
@@ -174,10 +234,11 @@ annotations whether a call needs confirmation: read-only tools run directly, des
 unannotated tools ask the owner through `McpGate` and never reach the device when declined. The
 device tools are grouped under the `devices` category in `ToolCatalog`. The `device_control`
 master toggle lives in `AppSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled =
-false)`; the UI switch that flips it arrives with the Settings section.
+false)` and is the switch in Settings → Tools (see above).
 
 Android/iOS/wasm have no controller implementation yet (`createDeviceControlBridge()` returns
-`null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`).
+`null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`); the Settings tab shows
+the honest «not available on this platform» card there.
 
 ## Agent runtime and entry point (desktop JVM)
 
@@ -210,9 +271,11 @@ the address scan).
 
 ## Not implemented yet (follow-up phases)
 
-- **Settings section** «Контроль устройств»: description, guide, OS dropdown, link + QR, device
-  list/search/revoke, enable switch. Not in this change (UI design belongs to the designer role).
-  The Koin binding `DeviceControlBridge` and `DeviceControlTools` are already in place for it.
+- **OS installers** — Windows/Linux self-contained (bundled runtime) and Android as a
+  self-contained APK (no root, no extra apps), plus signing (Authenticode, Android signing): the
+  Settings section shares the provisioned package (ZIP with `provisioning.json` + README) and the
+  signed manifest; producing a real installer that embeds that block and sets up autostart is a
+  separate packaging card (`t_a2023b05`). macOS is deferred and not offered in the UI.
 - **mDNS responder in a packaged agent**: `MdnsCodec` + `DeviceMdnsResponder`/`DeviceMdnsQuerier`
   exist, the codec is tested and `DeviceAgentRuntime` starts the responder on a LAN bind; the
   responder's socket loop itself is not exercised by `desktopTest` (no guaranteed multicast in
@@ -220,11 +283,9 @@ the address scan).
 - **Agent entry point packaging**: `DeviceAgentMain` (JVM) exists (`--data-dir`, `--host`, `--port`,
   `--name`, `--no-mdns`) and reads `provisioning.json` on first start; no launcher script, service
   unit or installer archive is produced yet.
-- **Installers and signing**: MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK; Authenticode /
-  Apple notarization / Android signing; SHA-256 manifest is in place. The artifact packaging step
-  that embeds the provisioning block into a real installer also does not exist yet.
 - **Android agent** (foreground service, AccessibilityService, MediaProjection, TV build) and the
-  **Android controller side** (`createDeviceControlBridge()` returns `null` there).
+  **Android controller side** (`createDeviceControlBridge()` returns `null` there; the Settings tab
+  shows the unsupported card and the `device_control` toggle is not offered on Android).
 - **mTLS enrollment storage on Android**: `ControllerIdentityStore` and `AgentIdentityStore` are
   0600 files on the JVM; wrapping keys in Android Keystore belongs to the Android phase.
 - **Server-side denial-of-service guards**: request body size (1 MiB) and LAN-only bind/client
@@ -252,8 +313,11 @@ the address scan).
 | `composeApp/src/commonMain/.../mcp/McpClient.kt` | Dual-era MCP client: stateless `2026-07-28` + legacy fallback, `resultType` guard, `discover()` |
 | `composeApp/src/commonMain/.../mcp/McpTransport.kt` | `McpTransport` seam, `McpHttpResponse`, Ktor transport |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceControlModels.kt` | Protocol constants, `DeviceOs`, `PrivilegeLevel`, `DeviceProvisioning`, `DeviceAnnouncement`, `DeviceRecord`, `DeviceAuditEntry`, `DeviceArtifactManifest`, `CanonicalJson` |
-| `composeApp/src/commonMain/.../devicecontrol/DeviceControlBridge.kt` | Controller-side seam (`DeviceControlBridge`, `DeviceControlEntry`, `UnsupportedDeviceControlBridge`, `createDeviceControlBridge`) |
-| `composeApp/src/commonMain/.../devicecontrol/DeviceControlTools.kt` | Agent tools: `device_control_list/discover/forget` + `device_<name>_<tool>` with confirmation policy |
+| `composeApp/src/commonMain/.../devicecontrol/DeviceControlBridge.kt` | Controller-side seam (`DeviceControlBridge`, `DeviceControlEntry`, `DeviceInstallerShare`, `UnsupportedDeviceControlBridge`, `createDeviceControlBridge`) |
+| `composeApp/src/commonMain/.../devicecontrol/DeviceControlSettingsState.kt` | Pure Settings view: `DeviceControlDeviceRow`, status rules, search filter |
+| `composeApp/src/commonMain/.../devicecontrol/DeviceControlTools.kt` | Agent tools: `device_control_list/discover/forget` + `device_<name>_<tool>` with confirmation policy; Tools-tab definitions |
+| `composeApp/src/commonMain/.../ui/settings/DeviceControlSettingsScreen.kt` | Settings tab «Контроль устройств»: guide, OS picker, link + QR, share/copy/stop, device list/search/toggle/forget |
+| `composeApp/src/commonMain/.../ui/qr/QrCode.kt` | Pure-Kotlin QR encoder (byte mode, ECC M, versions 1–10) for the LAN link |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceToolPolicy.kt` | Confirmation policy from tool annotations |
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceCrypto.kt` | P-256 keys, ECDSA sign/verify, X.509 certificate issuance, SHA-256, SSL context |
 | `composeApp/src/jvmShared/.../devicecontrol/ControllerIdentity.kt` | Controller identity, client certificate, key store, provisioning/manifest signing, 0600 store |
@@ -276,4 +340,9 @@ the address scan).
 | `composeApp/src/desktopTest/.../devicecontrol/DevicePackageServerTest.kt` | Manifest verification, one-time download (also concurrent), expiry |
 | `composeApp/src/desktopTest/.../devicecontrol/DesktopDeviceControlManagerTest.kt` | Registry persistence, discovery, connect/call, disable, forget, foreign agent invisible |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlToolsTest.kt` | Agent tool names, read-only vs gated calls, forget confirmation |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceControlToolsGatingTest.kt` | `device_control` master toggle on/off through the real `buildAgentToolSet`, unavailable bridge, Tools-tab definitions |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceControlSettingsStateTest.kt` | Pure rows, status rule, search (multi-word, case-insensitive, empty, no match), unsupported bridge |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceControlInstallerShareTest.kt` | `shareInstaller(os)` end to end: one-time LAN URL, manifest verification, ZIP `provisioning.json`, stop/new token |
+| `composeApp/src/desktopTest/.../ui/settings/DeviceControlSettingsUiTest.kt` | Compose behaviour: unsupported state, empty list, rows/search/toggle/forget, OS picker, share card with link + QR, errors |
+| `composeApp/src/desktopTest/.../ui/qr/QrCodeTest.kt` | QR structure and module-for-module match against the reference encoder (v1/v4/v7/v10) |
 | `composeApp/src/desktopTest/.../mcp/McpStatelessClientTest.kt` | Client wire shape and era fallback against a loopback stub server |

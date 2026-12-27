@@ -6,6 +6,9 @@ package com.pusios.pots.devicecontrol
 
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -16,7 +19,7 @@ import kotlin.test.assertTrue
 class DevicePackageServerTest {
     private var now = 1_800_000_000L
     private val controller = ControllerIdentity.create()
-    private val server = DevicePackageServer(controller) { now }
+    private val server = DevicePackageServer(controller, clock = { now })
     private val artifact = "pots-device-agent-linux-amd64 installer bytes".encodeToByteArray()
 
     @BeforeTest
@@ -104,6 +107,38 @@ class DevicePackageServerTest {
         now += 301
         assertEquals(410, get(share.manifestUrl).first)
         assertEquals(410, get(share.artifactUrl).first)
+    }
+
+    @Test
+    fun `stopping the server shuts its request pool down`() {
+        val pools = mutableListOf<ExecutorService>()
+        val local =
+            DevicePackageServer(
+                controller = controller,
+                newExecutor = { Executors.newFixedThreadPool(2).also { pools += it } },
+                clock = { now },
+            )
+        local.start("127.0.0.1", 0)
+        val share =
+            local.share(
+                os = DeviceOs.Linux,
+                arch = "amd64",
+                filename = "pots-agent.bin",
+                artifact = artifact,
+                advertiseHost = "127.0.0.1",
+            )
+        val connection = URL(share.artifactUrl).openConnection() as HttpURLConnection
+        connection.connectTimeout = 3_000
+        connection.readTimeout = 3_000
+        assertEquals(200, connection.responseCode)
+        connection.inputStream.use { it.readBytes() }
+        connection.disconnect()
+
+        local.stop()
+
+        val pool = pools.single()
+        assertTrue(pool.isShutdown, "stop() must shut the request executor down")
+        assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS), "request pool threads must exit after stop()")
     }
 
     @Test

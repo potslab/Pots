@@ -43,6 +43,12 @@ enum class DeviceOs(
 
     companion object {
         fun fromWire(value: String): DeviceOs? = entries.firstOrNull { it.wire == value }
+
+        /**
+         * The systems the Settings picker offers a provisioned agent package for. macOS is
+         * deferred: the protocol knows the wire value, the picker and the UI copy do not offer it.
+         */
+        val selectable: List<DeviceOs> = listOf(Windows, Linux, Android)
     }
 }
 
