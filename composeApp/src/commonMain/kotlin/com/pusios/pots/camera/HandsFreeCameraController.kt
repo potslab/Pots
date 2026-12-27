@@ -56,8 +56,11 @@ class HandsFreeCameraController(
     private var lastDeliveredLuma: LumaPlane? = null
 
     companion object {
-        /** How long a send waits for its frame before sending the text anyway. */
-        const val DEFAULT_REQUEST_TIMEOUT_MS = 1_200L
+        /**
+         * How long a send waits for its frame before sending the text anyway. It is the
+         * shared send budget of the camera prologue (capture plus local description).
+         */
+        const val DEFAULT_REQUEST_TIMEOUT_MS = CameraFramePolicy.SEND_BUDGET_MS
 
         /** Agent-supplied `wait_ms` is capped so a tool call cannot stall the turn. */
         const val MAX_TOOL_WAIT_MS = 2_000L
@@ -219,10 +222,13 @@ class HandsFreeCameraController(
             // Every shot the burst got lands here before the next shutter, so a timeout that
             // fires mid-burst still has the best frame already taken to fall back on.
             val shots = mutableListOf<CapturedShot>()
+            // The quota timestamp is the moment the shutter opened, not the moment the
+            // frame was delivered: a slow burst must not stretch the cooldown its caller sees.
+            val startedAtMs = nowMs()
             val timed = withTimeoutOrNull(requestTimeoutMs) {
-                captureBest(kind, _state.value.lens, reason, shots)
+                captureBest(kind, _state.value.lens, reason, shots, startedAtMs)
             }
-            val result = timed ?: timeoutResult(shots)
+            val result = timed ?: timeoutResult(kind, startedAtMs, shots)
             if (result is CameraCaptureResult.Failed && result.limit == null && result.error != CameraError.NotAvailable) {
                 _state.update { it.copy(error = result.error) }
             }
@@ -236,10 +242,10 @@ class HandsFreeCameraController(
      * The send budget ran out mid-burst: deliver the best shot already taken, flagged suspect
      * instead of dropping it, so the request still carries whatever the camera managed to see.
      */
-    private fun timeoutResult(shots: List<CapturedShot>): CameraCaptureResult {
+    private fun timeoutResult(kind: CameraCaptureKind, startedAtMs: Long, shots: List<CapturedShot>): CameraCaptureResult {
         val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
             ?: return CameraCaptureResult.Failed(CameraError.Timeout)
-        return deliver(winner.asSuspect(), lumaOf(winner.id, shots))
+        return deliver(kind, startedAtMs, winner.asSuspect(), lumaOf(winner.id, shots))
     }
 
     /** Runs the quota check, the burst (up to `1 + maxRetries` shots) and the pick-best. */
@@ -248,8 +254,9 @@ class HandsFreeCameraController(
         lens: CameraLens,
         reason: String?,
         shots: MutableList<CapturedShot>,
+        startedAtMs: Long,
     ): CameraCaptureResult {
-        when (val check = quota.consume(kind, nowMs())) {
+        when (val check = quota.check(kind, startedAtMs)) {
             is CameraQuotaCheck.Denied -> return CameraCaptureResult.Failed(CameraError.NotAvailable, check.error)
             CameraQuotaCheck.Allowed -> Unit
         }
@@ -278,12 +285,20 @@ class HandsFreeCameraController(
         }
         val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
             ?: return CameraCaptureResult.Failed(CameraError.CaptureFailed)
-        return deliver(winner, lumaOf(winner.id, shots))
+        return deliver(kind, startedAtMs, winner, lumaOf(winner.id, shots))
     }
 
     private fun lumaOf(frameId: String, shots: List<CapturedShot>): LumaPlane? = shots.firstOrNull { it.frame.id == frameId }?.luma
 
-    private fun deliver(winner: CameraFrame, luma: LumaPlane?): CameraCaptureResult {
+    private fun deliver(
+        kind: CameraCaptureKind,
+        startedAtMs: Long,
+        winner: CameraFrame,
+        luma: LumaPlane?,
+    ): CameraCaptureResult {
+        // Quota is spent here, on a frame that really exists: a failed shutter or an empty
+        // burst must not burn the request slot, the cooldown or the global window.
+        quota.record(kind, startedAtMs)
         // Duplicate detection compares the next frame with the last one actually delivered,
         // so a static scene is flagged once instead of never.
         lastDeliveredLuma = luma

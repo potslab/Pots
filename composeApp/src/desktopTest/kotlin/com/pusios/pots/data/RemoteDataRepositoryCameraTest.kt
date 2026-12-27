@@ -1,8 +1,10 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.camera.CameraDeadline
 import com.pusios.pots.camera.CameraDeliveryInfo
 import com.pusios.pots.camera.CameraFrame
 import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.CameraFramePolicy
 import com.pusios.pots.camera.CameraObservationBuilder
 import com.pusios.pots.camera.CameraVisionRoute
 import com.pusios.pots.camera.FakeCameraGateway
@@ -31,7 +33,10 @@ import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
@@ -157,9 +162,13 @@ class RemoteDataRepositoryCameraTest {
         setInstanceModelId("litert", modelId)
     }
 
-    private suspend fun RemoteDataRepository.askExpectingNoService(question: String, frames: List<CameraFrame>) {
+    private suspend fun RemoteDataRepository.askExpectingNoService(
+        question: String,
+        frames: List<CameraFrame>,
+        deadline: CameraDeadline? = null,
+    ) {
         try {
-            ask(question = question, files = emptyList(), cameraFrames = frames)
+            ask(question = question, files = emptyList(), cameraFrames = frames, cameraDeadline = deadline)
         } catch (_: NoConfiguredServiceException) {
             // Expected: the context rows were written before the provider call.
         }
@@ -236,6 +245,71 @@ class RemoteDataRepositoryCameraTest {
         assertTrue("Local vision description" !in observation.content, "must not claim a description: ${observation.content}")
         assertTrue(engine.initialized.isEmpty(), "a cold vision model is never loaded in the reply path")
         assertTrue(engine.chatCalls.isEmpty())
+    }
+
+    @Test
+    fun `slow local description fits inside the same send budget the shutter used`() = runTest {
+        val vision = visionModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(vision),
+            downloaded = listOf(downloaded(vision)),
+        ).apply {
+            markReady(vision.id)
+            chatDelayMs = 5_000L
+            replyText = "На столе стоит чашка."
+        }
+        val settings = settings().apply { configureCloudModel("deepseek-chat") }
+        val repository = buildRepository(settings, engine = engine)
+
+        // The send starts: the shutter takes 700 ms of the shared ~1.2 s before the frame
+        // reaches the repository, exactly like ChatViewModel does.
+        val deadline = CameraDeadline(CameraFramePolicy.SEND_BUDGET_MS)
+        val timer = launch { deadline.arm() }
+        runCurrent()
+        val sendStartedAt = testScheduler.currentTime
+        advanceTimeBy(700L)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame), deadline)
+
+        // Provider is reached 1.2 s after the send began, not 1.2 s after the shutter.
+        assertEquals(
+            CameraFramePolicy.SEND_BUDGET_MS,
+            testScheduler.currentTime - sendStartedAt,
+            "capture and description must share one deadline",
+        )
+        val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
+        assertTrue("Local vision description" !in observation.content, observation.content)
+        assertEquals(1, engine.chatCalls.size, "the description started, then was cut by the shared deadline")
+        timer.cancel()
+    }
+
+    @Test
+    fun `a spent send budget skips the describer entirely`() = runTest {
+        val vision = visionModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(vision),
+            downloaded = listOf(downloaded(vision)),
+        ).apply {
+            markReady(vision.id)
+            chatDelayMs = 5_000L
+            replyText = "На столе стоит чашка."
+        }
+        val settings = settings().apply { configureCloudModel("deepseek-chat") }
+        val repository = buildRepository(settings, engine = engine)
+
+        // The shutter used the whole ~1.2 s (burst timeout that still delivered a suspect
+        // frame): there is no time left for a description.
+        val deadline = CameraDeadline(CameraFramePolicy.SEND_BUDGET_MS)
+        deadline.expire()
+        val sendStartedAt = testScheduler.currentTime
+
+        repository.askExpectingNoService("что на фото?", listOf(frame), deadline)
+
+        assertEquals(0L, testScheduler.currentTime - sendStartedAt)
+        assertTrue(engine.chatCalls.isEmpty(), "an expired budget must not start a description")
+        val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
     }
 
     @Test

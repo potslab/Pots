@@ -3,7 +3,9 @@ package com.pusios.pots.ui.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pusios.pots.camera.CameraCaptureResult
+import com.pusios.pots.camera.CameraDeadline
 import com.pusios.pots.camera.CameraFrame
+import com.pusios.pots.camera.CameraFramePolicy
 import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.Attachment
@@ -431,16 +433,27 @@ class ChatViewModel(
             try {
                 // Live camera: when it is switched on, a fresh frame goes with the request
                 // (button or voice auto-send — both funnel through here). The controller
-                // bounds the capture to ~1.2 s; on failure the text still goes out.
+                // bounds the shutter to the send budget; on failure the text still goes out.
                 // Regenerations (no new question) never trigger a new shutter.
-                val cameraFrames = if (!strippedQuestion.isNullOrBlank()) captureRequestCameraFrames() else emptyList()
-                dataRepository.ask(
-                    strippedQuestion,
-                    files,
-                    uiSubmission,
-                    activeSkillId,
-                    cameraFrames = cameraFrames,
-                )
+                // One shared deadline is started before the shutter: the capture and any local
+                // vision description of the frame must both fit in the same ~1.2 s window, so
+                // the reply is never delayed by their sum.
+                val cameraDeadline = CameraDeadline(CameraFramePolicy.SEND_BUDGET_MS)
+                val deadlineTimer = launch { cameraDeadline.arm() }
+                val cameraFrames: List<CameraFrame>
+                try {
+                    cameraFrames = if (!strippedQuestion.isNullOrBlank()) captureRequestCameraFrames() else emptyList()
+                    dataRepository.ask(
+                        strippedQuestion,
+                        files,
+                        uiSubmission,
+                        activeSkillId,
+                        cameraFrames = cameraFrames,
+                        cameraDeadline = cameraDeadline.takeIf { cameraFrames.isNotEmpty() },
+                    )
+                } finally {
+                    deadlineTimer.cancel()
+                }
 
                 // Auto-retry in interactive mode if the response has no valid pots-ui — but only
                 // when the native Pots engine answered. A non-native engine keeps the history on

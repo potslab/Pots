@@ -274,11 +274,13 @@ class FakeDataRepository : DataRepository {
         activeSkillId: String?,
         origin: com.pusios.pots.data.TurnOrigin,
         cameraFrames: List<com.pusios.pots.camera.CameraFrame>,
+        cameraDeadline: com.pusios.pots.camera.CameraDeadline?,
     ) {
         askOrigins.add(origin)
         askCalls.add(question to files)
         lastActiveSkillId = activeSkillId
         lastAskCameraFrames = cameraFrames
+        lastAskCameraDeadline = cameraDeadline
         askGate?.await()
         askException?.let { throw it }
         if (question != null) {
@@ -483,6 +485,7 @@ class FakeDataRepository : DataRepository {
 
     var lastActiveSkillId: String? = null
     var lastAskCameraFrames: List<com.pusios.pots.camera.CameraFrame> = emptyList()
+    var lastAskCameraDeadline: com.pusios.pots.camera.CameraDeadline? = null
     var skills: List<com.pusios.pots.skills.SkillManifest> = emptyList()
 
     override fun getInstalledSkills(): List<com.pusios.pots.skills.SkillManifest> = skills

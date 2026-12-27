@@ -5,9 +5,11 @@ package com.pusios.pots.data
 import com.pusios.pots.SandboxController
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.CameraDeadline
 import com.pusios.pots.camera.CameraDeliveryInfo
 import com.pusios.pots.camera.CameraFrame
 import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.CameraFramePolicy
 import com.pusios.pots.camera.CameraObservationBuilder
 import com.pusios.pots.camera.CameraVisionDescriber
 import com.pusios.pots.camera.CameraVisionRoute
@@ -112,8 +114,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
@@ -142,12 +144,6 @@ import kotlin.uuid.Uuid
 
 private const val MIN_TOOL_DISPLAY_MS = 2000L
 
-/**
- * How long the tool loop waits for a local vision description before falling back to a note.
- * The same ~1.2 s budget the send-time frame itself gets, so a description can never hold the
- * reply longer than the camera already may.
- */
-private const val CAMERA_DESCRIPTION_WAIT_MS = 1_200L
 private const val MAX_HEARTBEAT_MESSAGES = 50
 private const val ESTIMATED_CHARS_PER_TOKEN = 4
 private const val MAX_SUMMARY_TRANSCRIPT_CHARS = 120_000
@@ -1070,6 +1066,7 @@ class RemoteDataRepository(
         activeSkillId: String?,
         origin: TurnOrigin,
         cameraFrames: List<CameraFrame>,
+        cameraDeadline: CameraDeadline?,
     ) {
         // The active skill (if any) is consumed for this single turn only — stored in a
         // field rather than a parameter on getActiveSystemPrompt so the existing internal
@@ -1082,7 +1079,7 @@ class RemoteDataRepository(
         pendingActiveSkillId = resolvedSkillId
         pendingTurnOrigin = origin
         try {
-            askInternal(question, files, uiSubmission, cameraFrames)
+            askInternal(question, files, uiSubmission, cameraFrames, cameraDeadline)
         } finally {
             pendingActiveSkillId = null
             pendingTurnOrigin = TurnOrigin.APP
@@ -1112,6 +1109,7 @@ class RemoteDataRepository(
         files: List<PlatformFile>,
         uiSubmission: UiSubmission?,
         cameraFrames: List<CameraFrame> = emptyList(),
+        cameraDeadline: CameraDeadline? = null,
     ) {
         // Allocate a conversation id immediately for fresh chats. Without this,
         // the very first tool call lands here with _currentConversationId.value
@@ -1202,6 +1200,7 @@ class RemoteDataRepository(
                 frames = cameraFrames,
                 activeChatIsLocal = currentService()?.isOnDevice == true,
                 visionSupported = false,
+                deadline = cameraDeadline,
             )
         } else {
             emptyList()
@@ -1670,42 +1669,51 @@ class RemoteDataRepository(
     /**
      * Appends one observation row per frame and returns their texts (the Hermes backend folds
      * them into its turn message because it does not read our history rows).
+     *
+     * [deadline] is the caller's shared send budget (already ticking since the send began);
+     * without one — a tool-loop drain or a direct repository call — the whole batch gets one
+     * fresh [CameraFramePolicy.TOOL_DRAIN_BUDGET_MS] deadline, never a timeout per frame.
      */
     private suspend fun appendCameraObservations(
         history: MutableStateFlow<List<History>>,
         frames: List<CameraFrame>,
         activeChatIsLocal: Boolean,
         visionSupported: Boolean,
-    ): List<String> {
-        if (frames.isEmpty()) return emptyList()
+        deadline: CameraDeadline? = null,
+    ): List<String> = coroutineScope {
+        if (frames.isEmpty()) return@coroutineScope emptyList()
         val route = cameraRoute(activeChatIsLocal, visionSupported)
-        val observations = frames.map { frame ->
-            val description = if (route == CameraVisionRoute.LOCAL_DESCRIPTION) {
-                // Shares the ~1.2 s send budget with the frame capture and only uses an
-                // already READY vision model (see LocalLiteRTVisionDescriber): a cold engine
-                // answers null immediately instead of loading a multi-GB model here.
-                withTimeoutOrNull(CAMERA_DESCRIPTION_WAIT_MS) {
-                    cameraVisionDescriber?.describe(frame)
+        val active = deadline ?: CameraDeadline(CameraFramePolicy.TOOL_DRAIN_BUDGET_MS)
+        val timer = if (deadline == null) launch { active.arm() } else null
+        try {
+            val observations = frames.map { frame ->
+                val description = if (route == CameraVisionRoute.LOCAL_DESCRIPTION) {
+                    // Only an already READY vision model is used (see LocalLiteRTVisionDescriber):
+                    // a cold engine answers null immediately. Once the shared budget is spent,
+                    // `run` returns null without starting another description.
+                    active.run { cameraVisionDescriber?.describe(frame) }
+                } else {
+                    null
                 }
-            } else {
-                null
-            }
-            CameraObservationBuilder.build(
-                frame = frame,
-                visionSupported = route == CameraVisionRoute.DIRECT_IMAGE,
-                description = description,
-            )
-        }
-        history.update { h ->
-            h + observations.map { observation ->
-                History(
-                    role = History.Role.USER,
-                    content = observation.text,
-                    attachments = listOfNotNull(observation.attachment).toImmutableList(),
+                CameraObservationBuilder.build(
+                    frame = frame,
+                    visionSupported = route == CameraVisionRoute.DIRECT_IMAGE,
+                    description = description,
                 )
             }
+            history.update { h ->
+                h + observations.map { observation ->
+                    History(
+                        role = History.Role.USER,
+                        content = observation.text,
+                        attachments = listOfNotNull(observation.attachment).toImmutableList(),
+                    )
+                }
+            }
+            observations.map { it.text }
+        } finally {
+            timer?.cancel()
         }
-        return observations.map { it.text }
     }
 
     /**

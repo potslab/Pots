@@ -89,6 +89,12 @@ interface DataRepository {
          * or an honest text-only note for a text-only model.
          */
         cameraFrames: List<com.pusios.pots.camera.CameraFrame> = emptyList(),
+        /**
+         * Shared deadline of the send-time camera prologue (capture + local description),
+         * started when the send begins. Null lets the repository bound the description on
+         * its own [com.pusios.pots.camera.CameraFramePolicy.SEND_BUDGET_MS].
+         */
+        cameraDeadline: com.pusios.pots.camera.CameraDeadline? = null,
     )
     fun clearHistory()
     fun currentService(): Service?

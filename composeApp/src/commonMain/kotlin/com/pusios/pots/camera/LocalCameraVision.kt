@@ -17,7 +17,8 @@ import kotlin.io.encoding.Base64
  * downloaded, loaded and READY — the reply path never starts a multi-GB model load, so a
  * cold engine degrades to `null` at once (the observation then says plainly that no picture
  * and no description reached the model). Calls are serialized by a mutex so two descriptions
- * never infer at the same time; the caller bounds the whole call with its own timeout.
+ * never infer at the same time; the caller bounds the call with the shared send/drain
+ * [CameraDeadline], which is already ticking when the shutter opens.
  */
 interface CameraVisionDescriber {
     suspend fun describe(frame: CameraFrame): String?

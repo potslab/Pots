@@ -105,11 +105,17 @@ class CameraQuota(private val limits: CameraLimits) {
     /** Checks the budgets and records the capture in one step. */
     fun consume(kind: CameraCaptureKind, nowMs: Long): CameraQuotaCheck {
         val result = check(kind, nowMs)
-        if (result is CameraQuotaCheck.Allowed) {
-            if (kind == CameraCaptureKind.INITIAL) initialUsed++ else retakesUsed++
-            captureTimesMs += nowMs
-        }
+        if (result is CameraQuotaCheck.Allowed) record(kind, nowMs)
         return result
+    }
+
+    /**
+     * Records a capture that actually produced a frame. Split from [check] so a shutter that
+     * yields nothing (failure, empty burst) never burns the request slot or the global quota.
+     */
+    fun record(kind: CameraCaptureKind, nowMs: Long) {
+        if (kind == CameraCaptureKind.INITIAL) initialUsed++ else retakesUsed++
+        captureTimesMs += nowMs
     }
 }
 

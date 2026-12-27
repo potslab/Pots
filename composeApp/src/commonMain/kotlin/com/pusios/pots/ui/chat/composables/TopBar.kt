@@ -468,7 +468,11 @@ private fun CameraButton(
             .handCursor()
             .combinedClickable(
                 onClick = onToggle,
-                onLongClickLabel = stringResource(Res.string.hands_free_camera_switch_lens_content_description),
+                onLongClickLabel = if (state.canSwitchLens) {
+                    stringResource(Res.string.hands_free_camera_switch_lens_content_description)
+                } else {
+                    null
+                },
                 onLongClick = if (state.canSwitchLens) onSwitchLens else null,
             )
             .background(

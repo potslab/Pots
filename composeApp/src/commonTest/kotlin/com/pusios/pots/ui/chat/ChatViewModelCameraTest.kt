@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.chat
 
+import com.pusios.pots.camera.CameraFramePolicy
 import com.pusios.pots.camera.CameraLens
 import com.pusios.pots.camera.FakeCameraGateway
 import com.pusios.pots.camera.HandsFreeCameraController
@@ -89,6 +90,7 @@ class ChatViewModelCameraTest {
 
         assertEquals(1, fakeRepository.askCalls.size)
         assertTrue(fakeRepository.lastAskCameraFrames.isEmpty())
+        assertNull(fakeRepository.lastAskCameraDeadline, "no frame, no camera budget to spend")
         assertEquals(0, gateway.captures)
     }
 
@@ -114,6 +116,11 @@ class ChatViewModelCameraTest {
         assertEquals(Base64.encode(frame.jpegBytes), attachment.data)
         assertTrue(attachment.fileName?.startsWith("camera-frame-") == true)
         assertNull(vm.state.value.snackbarMessage)
+        // The send carries one shared deadline for the shutter + description, started before
+        // the shutter (the repository spends only what the capture left).
+        val deadline = fakeRepository.lastAskCameraDeadline
+        assertNotNull(deadline)
+        assertEquals(CameraFramePolicy.SEND_BUDGET_MS, deadline.budgetMs)
     }
 
     @Test

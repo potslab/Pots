@@ -11,6 +11,7 @@ import com.pusios.pots.inference.LocalTool
 import com.pusios.pots.inference.ModelImportError
 import com.pusios.pots.inference.ModelImportResult
 import io.github.vinceglb.filekit.PlatformFile
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ class FakeLocalInferenceEngine(
     override val importError: StateFlow<ModelImportError?> = MutableStateFlow(null).asStateFlow()
 
     var replyText: String = "На снимке стол и чашка."
+    var chatDelayMs: Long = 0L
     var failChat: Boolean = false
     var failInitialize: Boolean = false
     val initialized = mutableListOf<String>()
@@ -69,6 +71,7 @@ class FakeLocalInferenceEngine(
     ): LocalChatResult {
         chatCalls += messages
         chatTools += tools
+        if (chatDelayMs > 0L) delay(chatDelayMs)
         if (failChat) error("runtime rejected the request")
         return LocalChatResult(text = replyText)
     }

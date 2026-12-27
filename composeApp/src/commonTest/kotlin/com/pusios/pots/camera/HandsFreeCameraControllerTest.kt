@@ -302,6 +302,55 @@ class HandsFreeCameraControllerTest {
     }
 
     @Test
+    fun `parallel agent captures are serialized so both shutters never overlap`() = runTest(dispatcher) {
+        // Two camera_capture calls from the same assistant message: without the mutex around
+        // the whole agent capture the second would open the shutter while the first is still
+        // inside it and race the quota counters.
+        val gateway = FakeCameraGateway().apply { captureDelayMs = 4_000L }
+        val controller = createController(gateway, requestTimeoutMs = 10_000L)
+        controller.toggle()
+        runCurrent()
+
+        val firstJob = backgroundScope.launch { controller.captureByAgent("первый кадр") }
+        runCurrent()
+        advanceTimeBy(3_000L)
+        runCurrent()
+        now = 3_000L
+        val secondJob = backgroundScope.launch { controller.captureByAgent("второй кадр") }
+        runCurrent()
+
+        assertEquals(1, gateway.maxConcurrentCaptures)
+        assertEquals(1, gateway.captures, "the second agent capture waits for the running shutter")
+
+        advanceTimeBy(6_000L)
+        runCurrent()
+        firstJob.join()
+        secondJob.join()
+
+        assertEquals(1, gateway.maxConcurrentCaptures)
+        assertEquals(2, gateway.captures)
+        assertFalse(controller.state.value.capturing)
+        assertFalse(controller.state.value.agentCapturing)
+    }
+
+    @Test
+    fun `failed shutter does not spend the quota`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway().apply { captureFails = true }
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        assertIs<CameraCaptureResult.Failed>(controller.captureForRequest())
+        controller.clearError()
+
+        // Same moment, no cooldown waited: a shutter that produced no frame must not burn
+        // the request slot or start the global cooldown.
+        gateway.captureFails = false
+        assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+        assertEquals(1, controller.state.value.framesCaptured)
+    }
+
+    @Test
     fun `shutter failure returns a failed result and clears capturing`() = runTest(dispatcher) {
         val gateway = FakeCameraGateway().apply { captureFails = true }
         val controller = createController(gateway)
