@@ -529,20 +529,37 @@ around the offline model were:
    * Piper TTS phrase «Открой заметки и запиши: купить молоко, хлеб, сыр и
      что-нибудь к чаю.» with 3.4 s room silence, old policy cut at the comma →
      `«…купить молоко, хлеб. Сыр…»` (comma lost, «Сыр» capitalised).
-2. **Windows made of silence were decoded.** GigaAM v4 on 0.2–1.0 s of
-   sub-threshold room noise (every 20 ms frame below `silenceRms = 250`, RMS
-   ≈ 150 i16) answers with a word instead of nothing — «Yeah.» at 0.2 s, 0.4 s
-   and «Okay.» at 0.6 s, 1.0 s on the uniform ±260 probe; the reviewer measured
-   5/5 non-empty on brown noise 0.2–1.4 s and 10/10 on 1.0 s white noise. The
-   session closed a segment by its 1.2 s trailing pause and then decoded the
-   all-silent remainder in `onFinalPcm` — that is the extra word at the end of a
-   phrase. Reproduced on `tts/p2.wav` (4.71 s) + 0.98 s of room noise (seed 7):
-   old policy → `Segment 4480 ms` + `Final 1214 ms` → final
-   `«Напомни мне завтра утром позвонить в поликлинику и записаться к врачу.
-   Okay.»`; the same with 1.0 s noise. (The reviewer's brown-noise case
-   `p2.wav + 3 s` had `Final 2193 ms` → «Okay.».) This also explains why the
-   symptom was intermittent: it depends on the noise colour and remainder
-   length — the same uniform noise returned `«»` for 1.4–3.2 s remainders.
+2. **Windows made of silence (or room noise) were decoded.** GigaAM v4 on
+   0.2–2.5 s of sub-threshold room noise (RMS ≈ 150 i16) answers with a word
+   instead of nothing — «Yeah.» at 0.2 s, 0.4 s and «Okay.» at 0.6 s, 1.0 s on
+   the uniform ±260 probe; the reviewer measured 5/5 non-empty on brown noise
+   0.2–1.4 s and 10/10 on 1.0 s white noise. The session closed a segment by
+   its 1.2 s trailing pause and then decoded the all-silent remainder in
+   `onFinalPcm` — that is the extra word at the end of a phrase. Reproduced on
+   `tts/p2.wav` (4.71 s) + 0.98 s of room noise (seed 7): old policy →
+   `Segment 4480 ms` + `Final 1214 ms` → final `«Напомни мне завтра утром
+   позвонить в поликлинику и записаться к врачу. Okay.»`; the same with 1.0 s
+   noise. (The reviewer's brown-noise case `p2.wav + 3 s` had `Final 2193 ms` →
+   «Okay.».) This also explains why the symptom was intermittent: it depends on
+   the noise colour and remainder length — the same uniform noise returned
+   `«»` for 1.4–3.2 s remainders. A first guard «every 20 ms frame is below
+   `silenceRms`» is not enough for real room noise: in brown noise (RMS 150,
+   AR(1) a = 0.995, seed 4242: 333 of 6000 frames ≥ 250, longest run 4) a
+   single outlier lands in almost every 2 s window, so the 2193 ms tail with
+   one frame ≥ 250 was decoded again → «…к врачу. Okay.», and 120 s of that
+   noise still cost 41 decode calls (11 committed windows up to 29.2 s + 30
+   partials, 5 of them returned «Okay.»/«Yeah.»). **The shipped predicate is a
+   speech run**: a window/segment counts as speech only if it has ≥ 6
+   consecutive 20 ms frames with RMS ≥ `silenceRms` (120 ms, mirrored by the
+   6-frame pause rule). On the same files the brown noise has max run 4 and
+   the 2.2 s tail max run 1–2, while speech (`p2.wav`) has a run of 43 and a
+   short word (160–250 ms = 8–12 frames) still forms a run of 8+. Measured
+   with the pinned model on `p2.wav` + 0.8 s noise with one click + a 2.2 s
+   brown tail (seed 48, one frame 316 ≥ 250, first 60 frames quiet): old
+   predicate → `Segment 5760 ms` + `Final 1967 ms` = «…к врачу. Okay.»; the
+   speech-run predicate → `Segment 5760 ms` + `Final-skip` = «…к врачу.».
+   On 120 s of brown noise: old 41 decodes → 0 decodes, no 640 B windows,
+   empty result.
 3. **Empty (silent) segments were cut into 20 ms windows.** `maxSegmentCutBytes`
    looked for a pause from the end and, on a fully silent segment, found the
    «pause» starting at frame 0 → `cut = 1 frame = 640 B`, while the remainder
@@ -579,16 +596,24 @@ around the offline model were:
   the last 3 s (`maxSegmentCutBytes`). The 35.1 s case now cuts at 23.2 s (the
   0.6 s gap) and both windows decode cleanly. (120 ms instead of 80 ms: 80 ms
   coincides with the closure of a voiceless consonant inside a word.)
-- **Silence is never decoded** (`StreamingDictationSession.decodeSegment`): a
-  window whose every 20 ms frame is below `silenceRms` returns `""` without
-  calling the decoder, so a remainder made of room noise is finalised/committed
-  as empty instead of «Okay.»/«Yeah.», and partials on a silent prefix are
-  skipped. A fully silent segment is neither cut nor decoded: when it reaches
-  `maxSegmentBytes` it is dropped (memory stays bounded). Re-measured on
-  `p2.wav + 0.98 s` noise: old 2 decodes → final `«…к врачу. Okay.»`; new
-  1 decode, remainder `final-skip`, final `«…к врачу.»`. On 120 s of room
-  noise: old 1408 decodes (1407 × 640 B) → new **0 decodes**, no 640 B windows,
-  empty result; the identical audio spends 0 ms in the decoder.
+- **A window without a speech run is never decoded**
+  (`StreamingDictationSession.decodeSegment`): it returns `""` without calling
+  the decoder when it has no run of ≥ 6 consecutive 20 ms frames with RMS ≥
+  `silenceRms` (120 ms of speech), so a remainder made of room noise — even
+  with single outliers above the threshold — is finalised/committed as empty
+  instead of «Okay.»/«Yeah.», and partials on a silent prefix are skipped.
+  The same predicate drives `segmentHasSpeech` (`scanNewFrames`), so a segment
+  of noise is neither cut nor decoded: when it reaches `maxSegmentBytes` it is
+  dropped (memory stays bounded). Re-measured on `p2.wav + 0.98 s` noise: old
+  2 decodes → final `«…к врачу. Okay.»`; new 1 decode, remainder `final-skip`,
+  final `«…к врачу.»`. On 120 s of brown noise (AR(1) a = 0.995, seed 4242,
+  RMS 150, 333/6000 frames ≥ 250, max run 4): the `allSilent` guard of
+  52383427c still made 41 decode calls (5 partials returned «Okay.»/«Yeah.»),
+  the speech-run guard makes **0 decode calls**, no 640 B windows, empty
+  result; the identical audio spends 0 ms in the decoder. On real `p2.wav`
+  (speech run 43) nothing is lost; a one-word utterance of 160–250 ms (8–12
+  frames) is still decoded (tests `shortOneWordUtteranceIsStillDecoded`,
+  `fiveFrameBurstIsNoiseAndSixFrameBurstIsSpeech`).
 - Partial cadence grows with the window: 1 → 2 → 4 → 8 → 16 s
   (`partialStepBytes = max(step, window size at last decode)`), so partial
   decoding costs ≈ RTF instead of RTF × window; partials remain a preview and
@@ -619,9 +644,12 @@ around the offline model were:
 
 **Tests (targeted `:composeApp:desktopTest --tests …`):**
 `StreamingDictationSilenceTest` (tail noise after a phrase pause is finalised
-empty with zero silent decodes; 0.8 s of silence-only → `""`, 0 decoder calls;
-120 s of room noise under `ContinuousSession` → 0 decodes, no 640 B windows;
-speech after an 8 s silent prefix is still recognised),
+empty with zero silent decodes; the same on noise with single outliers (max
+run < 6) that defeats the old «all frames < 250» guard; 0.8 s of silence-only
+→ `""`, 0 decoder calls; 120 s of room noise with and without outliers under
+`ContinuousSession` → 0 decodes, no 640 B windows; a one-word 160 ms utterance
+is still decoded; 5 loud frames = noise, 6 = speech; speech after an 8 s
+silent prefix is still recognised),
 `StreamingDictationTest` (incl. partial cadence doubling 1→2→4→8→16 s),
 `DictationSegmentPolicyTest`, `StreamingDictationPausePolicyTest` (short gap
 does not split; 1.5 s pause closes once at its start with one silent frame;

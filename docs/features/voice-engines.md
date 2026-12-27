@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, silent windows never decoded, decode worker thread)
+**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, speech-run predicate — windows without 6 bright frames in a row are never decoded, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
@@ -152,12 +152,17 @@ streaming engine is cut:
   so words are not split; only speech with no pause at all falls back to the
   quietest 20 ms frame in the last 3 s. The old 300 ms pause / 12 s limit
   mangled boundaries (GigaAM v4 is trained on a complete utterance).
-- **Silence is never decoded.** A window whose every 20 ms frame is below
-  `silenceRms = 250` is committed/finalised as `""` without a decoder call:
-  GigaAM v4 answers 0.2–2.5 s of room noise with «Okay.»/«Yeah.», which used to
-  become an extra word at the end of a phrase. A fully silent segment is
-  dropped at the memory limit instead of being cut (the old limit cut produced
-  20 ms windows on every 64 ms chunk — 1408 decodes in 120 s of silence).
+- **A window without a speech run is never decoded.** The predicate is a
+  **speech run**: ≥ 6 consecutive 20 ms frames with RMS ≥ `silenceRms = 250`
+  (120 ms). A window/segment without one is committed/finalised as `""`
+  without a decoder call: GigaAM v4 answers 0.2–2.5 s of room noise with
+  «Okay.»/«Yeah.», which used to become an extra word at the end of a phrase.
+  «Every frame below 250» was not enough: in brown noise (RMS 150) single
+  outliers above 250 land in almost every 2 s window (max run 4 in 120 s,
+  max run 1–2 in a 2.2 s tail) and the tail was decoded again. A segment
+  without a speech run is dropped at the memory limit instead of being cut
+  (the old limit cut produced 20 ms windows on every 64 ms chunk — 1408
+  decodes in 120 s of silence; 0 now on room noise with outliers).
 - **Decode off the microphone thread.** The read loop only queues 2 KB PCM
   chunks (~4 min bounded queue); a separate decode thread feeds
   `StreamingDictationSession`. A slow decode adds latency, never dropped audio

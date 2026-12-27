@@ -111,11 +111,16 @@ data class DictationSegmentPolicy(
  *    сегмента.
  * 4. [onFinalPcm] декодирует остаток и дописывает его ровно один раз
  *    (идемпотентно).
- * 5. Окно, в котором **все** кадры ниже [DictationSegmentPolicy.silenceRms],
- *    в декодер не уходит вовсе: GigaAM v4 на 0.2–2.5 с комнатного шума
+ * 5. Признак речи — **серия** подряд идущих громких кадров: не меньше
+ *    [SPEECH_RUN_FRAMES] (6 × 20 мс = 120 мс) кадров с RMS >=
+ *    [DictationSegmentPolicy.silenceRms]. Окно/сегмент без такой серии в
+ *    декодер не уходит вовсе: GigaAM v4 на 0.2–2.5 с комнатного шума
  *    стабильно «договаривает» слово («Okay.»/«Yeah.» — лишнее слово в конце
- *    фразы), а рез полностью тихого сегмента по пределу находил «паузу» с
- *    кадра 0 и давал 20-мс окна на каждом чанке (шторм декодов в тишине).
+ *    фразы), а рез сегмента без речи по пределу находил «паузу» с кадра 0 и
+ *    давал 20-мс окна на каждом чанке (шторм декодов в тишине). «Все кадры
+ *    ниже порога» для этого не годится: в реальном brown-шуме (RMS 150)
+ *    одиночный выброс выше 250 случается в каждом 2-секундном окне, а речь и
+ *    короткое слово («да», 160–250 мс) дают серию из 8+ кадров подряд.
  *    Тихий остаток финализируется как `""`, а тихий сегмент, доросший до
  *    предела, отбрасывается без декода и без реза.
  *
@@ -150,7 +155,10 @@ class StreamingDictationSession(
     /** Сколько полных кадров сегмента уже проверено на речь (инкрементально). */
     private var scannedFrames: Int = 0
 
-    /** В сегменте есть хотя бы один кадр выше порога тишины. */
+    /** Длина текущей серии подряд идущих громких кадров (до [SPEECH_RUN_FRAMES]). */
+    private var loudRunFrames: Int = 0
+
+    /** В сегменте набралась серия речи (>= [SPEECH_RUN_FRAMES] громких кадров подряд). */
     private var speechInSegment: Boolean = false
     private var partialStepBytes: Int = stepBytes
     private var stable: String = ""
@@ -187,7 +195,7 @@ class StreamingDictationSession(
         // Partial по одной тишине не декодируем: модель «договаривает» слово,
         // а предпросмотру всё равно нечего показать. Шаг не сбрасываем — первая
         // же речь в сегменте сразу даст partial.
-        if (segmentAllSilent()) return stable
+        if (!segmentHasSpeech()) return stable
         bytesSinceDecode = 0
         val decodedAtBytes = segment.size
         val text = decodeSegment(segment, DictationWindowKind.Partial)
@@ -212,12 +220,13 @@ class StreamingDictationSession(
      * Закрывает сегмент, если он дозрел: сначала ищем естественную паузу
      * (речь уже длится [DictationSegmentPolicy.minSegmentMs]), иначе режем по
      * пределу [DictationSegmentPolicy.maxSegmentMs].
-     * Тихий сегмент (комнатный шум без речи) не декодируется и не режется:
-     * доросший до предела отбрасывается, чтобы память оставалась ограничена.
+     * Сегмент без серии речи (комнатный шум, даже с одиночными выбросами)
+     * не декодируется и не режется: доросший до предела отбрасывается, чтобы
+     * память оставалась ограничена.
      * Возвращает true, если сегмент был закрыт или сброшен.
      */
     private fun closeSegmentIfDue(): Boolean {
-        if (segmentAllSilent()) {
+        if (!segmentHasSpeech()) {
             if (segment.size < maxSegmentBytes) return false
             segment = ByteArray(0)
             resetSegmentScan()
@@ -387,11 +396,11 @@ class StreamingDictationSession(
 
     private fun decodeSegment(bytes: ByteArray, kind: DictationWindowKind): String {
         if (bytes.isEmpty()) return ""
-        // Окно из одной тишины не декодируем: GigaAM v4 на субпороговом шуме
-        // «договаривает» слово («Okay.»/«Yeah.»), и это лишнее слово в конце
-        // фразы. Исключение из [onDecodedWindow] — тесты видят только то, что
-        // реально ушло в нейросеть.
-        if (allSilent(bytes)) return ""
+        // Окно без серии речи (120 мс подряд громких кадров) не декодируем:
+        // GigaAM v4 на субпороговом шуме «договаривает» слово («Okay.»/
+        // «Yeah.»), и это лишнее слово в конце фразы. Исключение из
+        // [onDecodedWindow] — тесты видят только то, что реально ушло в сеть.
+        if (!hasSpeech(bytes)) return ""
         val text = decodeWindow(bytes)
         onDecodedWindow?.invoke(kind, bytes)
         return text
@@ -401,17 +410,22 @@ class StreamingDictationSession(
 
     private fun isSilentFrame(offset: Int, frame: Int): Boolean = frameRms(offset, frame) < policy.silenceRms
 
-    /** Все кадры окна (и хвост короче кадра) ниже [DictationSegmentPolicy.silenceRms]. */
-    private fun allSilent(bytes: ByteArray): Boolean {
+    /** Есть ли в окне серия речи: >= [SPEECH_RUN_FRAMES] громких кадров подряд. */
+    private fun hasSpeech(bytes: ByteArray): Boolean {
         val frame = frameBytes
-        if (frame <= 0) return false
+        if (frame <= 0) return true
+        var run = 0
         var offset = 0
-        while (offset < bytes.size) {
-            val end = minOf(offset + frame, bytes.size)
-            if (rmsOf(bytes, offset, end) >= policy.silenceRms) return false
+        while (offset + frame <= bytes.size) {
+            if (rmsOf(bytes, offset, offset + frame) >= policy.silenceRms) {
+                run++
+                if (run >= SPEECH_RUN_FRAMES) return true
+            } else {
+                run = 0
+            }
             offset += frame
         }
-        return true
+        return false
     }
 
     /**
@@ -425,9 +439,14 @@ class StreamingDictationSession(
         val frames = segment.size / frame
         if (!speechInSegment) {
             while (scannedFrames < frames) {
-                if (!isSilentFrame(scannedFrames * frame, frame)) {
-                    speechInSegment = true
-                    break
+                if (isSilentFrame(scannedFrames * frame, frame)) {
+                    loudRunFrames = 0
+                } else {
+                    loudRunFrames++
+                    if (loudRunFrames >= SPEECH_RUN_FRAMES) {
+                        speechInSegment = true
+                        break
+                    }
                 }
                 scannedFrames++
             }
@@ -437,25 +456,20 @@ class StreamingDictationSession(
 
     private fun resetSegmentScan() {
         scannedFrames = 0
+        loudRunFrames = 0
         speechInSegment = false
         scanNewFrames()
     }
 
-    /** В текущем сегменте нет ни одного кадра речи (только комнатный шум). */
-    private fun segmentAllSilent(): Boolean {
-        if (speechInSegment) return false
-        val frame = frameBytes
-        if (frame <= 0) return true
-        val tailStart = (segment.size / frame) * frame
-        if (tailStart < segment.size && rmsOf(segment, tailStart, segment.size) >= policy.silenceRms) {
-            return false
-        }
-        return true
-    }
+    /** В текущем сегменте набралась серия речи; иначе это только комнатный шум. */
+    private fun segmentHasSpeech(): Boolean = speechInSegment
 
     private companion object {
         /** 6 кадров = 120 мс подряд тишины: пауза, а не смычка глухого согласного. */
         const val MIN_PAUSE_FRAMES = 6
+
+        /** 6 кадров = 120 мс подряд громких кадров: речь, а не одиночный выброс шума. */
+        const val SPEECH_RUN_FRAMES = 6
     }
 
     /** RMS кадра PCM16 little-endian в пределах сегмента. */
