@@ -31,6 +31,7 @@ internal enum class ToolCategory(val id: String, val summary: String) {
     MINI_APPS("mini-apps", "design and fill the user's mini-apps"),
     VAULT("vault", "password vault entries and secret placeholders"),
     ADB("adb", "Android devices over the local network"),
+    NETWORK("network", "probe hosts and sites, scan the local network, check file/IoC reputation"),
     SYSTEM("system", "shell, sandbox and SSH access"),
     MCP("mcp", "MCP servers: list, add, authorize — and the tools they expose"),
     OTHER("other", "everything else"),
@@ -64,6 +65,7 @@ private val CALENDAR_NAMES = setOf(
 )
 private val WEB_NAMES = setOf("web_search", "fetch_url", "open_url", "get_location_from_ip")
 private val SYSTEM_NAMES = setOf("execute_shell_command", "ask_sandbox_agent", "process_manager", "ssh_configure_host")
+private val NETWORK_NAMES = setOf("network_scan", "network_probe", "file_reputation")
 
 /**
  * Category of [tool]. MCP tools are recognised by type, built-ins by their schema name, so a
@@ -101,6 +103,8 @@ internal fun categoryOf(tool: Tool): ToolCategory {
         name.startsWith("contact") -> ToolCategory.CONTACTS
 
         name in WEB_NAMES -> ToolCategory.WEB
+
+        name in NETWORK_NAMES -> ToolCategory.NETWORK
 
         name == MiniAppDbTool.ID -> ToolCategory.MINI_APPS
 

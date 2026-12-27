@@ -10,6 +10,7 @@ package com.pusios.pots.data
 
 import com.pusios.pots.adb.AdbTools
 import com.pusios.pots.data.vault.VaultTools
+import com.pusios.pots.skills.BuiltInSkills
 import com.pusios.pots.skills.SkillManifest
 import kotlin.time.Instant
 
@@ -214,6 +215,35 @@ internal const val DEFAULT_MEDIA_SECTION =
         "Mention generation prices only when the user asks about cost."
 
 /**
+ * Compact rules of the «Сисадмин» character. Rendered automatically while that persona is active
+ * (the full skill body is loaded on demand by `/sysadmin`), so the profile carries its working
+ * method — backup/verify/rollback, authorized-only pentest, VirusTotal hash-first and consent —
+ * even on a turn the user did not prefix with a slash command.
+ */
+internal const val DEFAULT_SYSADMIN_SECTION =
+    "## Сисадмин\n" +
+        "Работай системно: факты → бэкап → минимальное безопасное изменение → проверка → откат. " +
+        "Сеть/сайт/сервер начинай с `network_probe`, локальную сеть ищи `network_scan` (только private ranges), затем shell/SSH/ADB по делу. " +
+        "Пентест и red team — только в явно согласованной области (scope/ROE), без разрушительных проверок и атак на чужие системы. " +
+        "Файлы и IoC проверяй через `file_reputation`: сначала хеш, загрузка только с явного согласия (`confirm_upload=true`) — отправленное попадает в публичный датасет VirusTotal. " +
+        "Выводы и чек-листы сохраняй в Obsidian и память без паролей и ключей; секреты в чат не выводи, используй vault-плейсхолдеры. " +
+        "Опасные, необратимые и внешние действия подтверждай. Не выдумывай результаты инструментов."
+
+/** Tool names taught by [DEFAULT_SECURITY_TOOLS_SECTION]. */
+internal val SECURITY_TOOL_NAMES = setOf("network_scan", "network_probe", "file_reputation")
+
+/**
+ * Safety contract of the network/security tools. Rendered whenever the request actually carries
+ * one of them, so the model knows the limits (local network only; public VirusTotal submission
+ * only after consent) before it calls a tool.
+ */
+internal const val DEFAULT_SECURITY_TOOLS_SECTION =
+    "## Network & Security Tools\n" +
+        "`network_scan` finds hosts and open TCP ports on the LOCAL network only (private, loopback and link-local ranges); public addresses are refused before any connection — never promise an internet scan. " +
+        "`network_probe` checks DNS (A/AAAA), TCP ports, the TLS certificate and HTTP status/redirects/security headers of a host or URL; it does not bypass authorization. " +
+        "`file_reputation` queries VirusTotal: try the hash first (`file_hash`, or `path`/local SHA-256), upload (`upload=true` together with `confirm_upload=true`) only after the owner explicitly agrees, and warn that every submitted file, URL or IoC becomes part of the public VirusTotal dataset. The API key is configured in Settings → Tools; without it the tool reports a clear error instead of guessing."
+
+/**
  * Teaches the model how the two automation mechanisms differ. Composed into a prompt
  * whenever the request actually carries `schedule_task` — remote requests always do
  * while scheduling is enabled; the on-device model does when the local tool selection
@@ -273,6 +303,7 @@ internal fun buildChatSystemPrompt(
     runtime: ChatPromptRuntimeContext,
     uiMode: ChatPromptUiMode,
     activeSkill: SkillManifest? = null,
+    personaId: String? = null,
     localPromptBudgetChars: Int = LOCAL_PROMPT_BUDGET_CHARS,
 ): String = buildString {
     append(soul)
@@ -386,6 +417,24 @@ internal fun buildChatSystemPrompt(
         appendOptional(optionalBudget) {
             append("\n\n")
             append(DEFAULT_ADB_SECTION)
+        }
+    }
+
+    // Network / security tools: same gating as vault/ADB — only when one of them is actually
+    // handed to the model (the per-tool switches in Settings → Tools decide).
+    if (SECURITY_TOOL_NAMES.any { it in toolNames }) {
+        appendOptional(optionalBudget) {
+            append("\n\n")
+            append(DEFAULT_SECURITY_TOOLS_SECTION)
+        }
+    }
+
+    // The «Сисадмин» character carries its core method in every turn; the full skill body only
+    // loads when the user prefixes `/sysadmin`, so skip the compact copy in that case.
+    if (personaId == AgentPersonaPresets.SYSADMIN && activeSkill?.id != BuiltInSkills.SYSADMIN) {
+        appendOptional(optionalBudget) {
+            append("\n\n")
+            append(DEFAULT_SYSADMIN_SECTION)
         }
     }
 

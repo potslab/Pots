@@ -447,9 +447,9 @@ class AppSettings(internal val settings: Settings) {
     }
 
     fun isActiveProfileSkillEnabled(skillId: String): Boolean {
-        // Built-in skills ship with the app and cannot be uninstalled; keep them available
-        // to every agent profile so the model can always reach them.
-        if (skillId in setOf("create-skill", "obsidian-vault", "media-generation")) return true
+        // Built-in skills ship with the app and cannot be uninstalled; keep every one of them
+        // available to every agent profile so the model can always reach them.
+        if (skillId in com.pusios.pots.skills.BuiltInSkills.IDS) return true
         val profile = getActiveAgentProfile()
         return !profile.skillSelectionConfigured || skillId in profile.enabledSkillIds
     }
@@ -700,6 +700,14 @@ class AppSettings(internal val settings: Settings) {
     // Obsidian vault (Android SAF tree URI)
     fun getObsidianVaultUri(): String = settings.getString(KEY_OBSIDIAN_VAULT_URI, "")
 
+    // VirusTotal API key (Settings → Tools). The settings store is the encrypted one
+    // (createSecureSettings), same as the provider keys.
+    fun getVirusTotalApiKey(): String = settings.getString(KEY_VIRUSTOTAL_API_KEY, "").trim()
+
+    fun setVirusTotalApiKey(key: String) {
+        settings.putString(KEY_VIRUSTOTAL_API_KEY, key.trim())
+    }
+
     fun setObsidianVaultUri(uri: String) {
         settings.putString(KEY_OBSIDIAN_VAULT_URI, uri.trim())
     }
@@ -708,7 +716,18 @@ class AppSettings(internal val settings: Settings) {
 
     fun setSoulPresetId(id: String) {
         val normalized = id.trim().ifBlank { AgentPersonaPresets.ASSISTANT }
-        updateActiveAgentProfile { copy(personaId = normalized) }
+        updateActiveAgentProfile {
+            val base = copy(personaId = normalized)
+            // The «Сисадмин» character ships with its five profile skills: make sure they are
+            // enabled when the user switched a profile that already has an explicit skill
+            // selection. An untouched selection means "all installed", so nothing is added there.
+            if (normalized == AgentPersonaPresets.SYSADMIN && skillSelectionConfigured) {
+                val merged = (enabledSkillIds + com.pusios.pots.skills.BuiltInSkills.SYSADMIN_SKILL_IDS).distinct().sorted()
+                base.copy(enabledSkillIds = merged)
+            } else {
+                base
+            }
+        }
     }
 
     fun isAutoVectorizePhotos(): Boolean = settings.getBoolean(KEY_AUTO_VECTORIZE_PHOTOS, false)
@@ -1395,6 +1414,7 @@ class AppSettings(internal val settings: Settings) {
         const val KEY_TOOL_PREFIX = "tool_enabled_"
         const val KEY_SOUL = "soul_text"
         const val KEY_OBSIDIAN_VAULT_URI = "obsidian_vault_uri"
+        const val KEY_VIRUSTOTAL_API_KEY = "virustotal_api_key"
         const val KEY_SOUL_PRESET = "soul_preset_id"
         const val KEY_AUTO_VECTORIZE_PHOTOS = "auto_vectorize_photos"
         const val KEY_AUTO_VECTORIZE_DOCUMENTS = "auto_vectorize_documents"

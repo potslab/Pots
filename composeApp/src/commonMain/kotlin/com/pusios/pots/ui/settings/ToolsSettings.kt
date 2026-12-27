@@ -17,6 +17,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.DataRepository
@@ -56,6 +59,12 @@ import pots.composeapp.generated.resources.settings_obsidian_vault_description
 import pots.composeapp.generated.resources.settings_obsidian_vault_not_configured
 import pots.composeapp.generated.resources.settings_tools_description
 import pots.composeapp.generated.resources.settings_tools_none_available
+import pots.composeapp.generated.resources.settings_virustotal_api_key_label
+import pots.composeapp.generated.resources.settings_virustotal_clear
+import pots.composeapp.generated.resources.settings_virustotal_description
+import pots.composeapp.generated.resources.settings_virustotal_get_key
+import pots.composeapp.generated.resources.settings_virustotal_saved
+import pots.composeapp.generated.resources.settings_virustotal_title
 
 @Composable
 internal fun ToolsContent(
@@ -146,6 +155,10 @@ internal fun ToolsContent(
 
         Spacer(Modifier.height(24.dp))
 
+        VirusTotalKeySection()
+
+        Spacer(Modifier.height(24.dp))
+
         // MCP Servers section
         McpServersSection(
             mcpServers = mcpServers,
@@ -232,6 +245,53 @@ internal fun ToolsContent(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirusTotalKeySection() {
+    if (LocalInspectionMode.current) return
+    val appSettings = koinInject<AppSettings>()
+    val uriHandler = LocalUriHandler.current
+    var apiKey by remember(appSettings) { mutableStateOf(appSettings.getVirusTotalApiKey()) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = stringResource(Res.string.settings_virustotal_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(Res.string.settings_virustotal_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { value ->
+                    apiKey = value
+                    appSettings.setVirusTotalApiKey(value)
+                },
+                label = { Text(stringResource(Res.string.settings_virustotal_api_key_label)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.TextButton(onClick = { uriHandler.openUri("https://www.virustotal.com/gui/my-apikey") }) {
+                    Text(stringResource(Res.string.settings_virustotal_get_key))
+                }
+                if (apiKey.isNotBlank()) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        apiKey = ""
+                        appSettings.setVirusTotalApiKey("")
+                    }) {
+                        Text(stringResource(Res.string.settings_virustotal_clear))
+                    }
+                    Text(
+                        text = stringResource(Res.string.settings_virustotal_saved),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

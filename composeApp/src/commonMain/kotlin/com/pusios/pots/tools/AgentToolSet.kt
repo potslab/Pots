@@ -126,6 +126,19 @@ fun buildAgentToolSet(
         )
     }
 
+    // Network & security tools: read-only diagnostics, enabled by default; each has its own
+    // switch in Settings → Tools. `file_reputation` reads the VirusTotal key per call from the
+    // encrypted settings store; uploads additionally require upload=true AND confirm_upload=true.
+    if (appSettings.isToolEnabled(NetworkScanTool.ID, defaultEnabled = true)) {
+        add(NetworkScanTool.create())
+    }
+    if (appSettings.isToolEnabled(NetworkProbeTool.ID, defaultEnabled = true)) {
+        add(NetworkProbeTool.create())
+    }
+    if (appSettings.isToolEnabled(FileReputationTool.ID, defaultEnabled = true)) {
+        add(FileReputationTool.create(apiKey = { appSettings.getVirusTotalApiKey() }))
+    }
+
     // Password vault tools. One master toggle, on by default — the owner can turn the
     // whole set off from the Tools tab; the spend-tools additionally ask the owner on
     // every use. Null where Koin has no vault session.

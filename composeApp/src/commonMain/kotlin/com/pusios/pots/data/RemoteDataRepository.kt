@@ -2336,6 +2336,7 @@ class RemoteDataRepository(
             runtime = runtime,
             uiMode = uiMode,
             activeSkill = activeSkill,
+            personaId = appSettings.getSoulPresetId(),
             // The on-device prompt has to fit the model's own window: litert-lm rejects the
             // whole turn when it does not, and there is no provider to fall back to.
             localPromptBudgetChars = if (variant == SystemPromptVariant.CHAT_LOCAL) {

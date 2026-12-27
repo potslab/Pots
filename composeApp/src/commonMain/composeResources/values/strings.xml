@@ -1516,4 +1516,16 @@
     <string name="pots_voice_note_draft_badge">Draft</string>
     <string name="pots_voice_note_synced_badge">In Obsidian</string>
     <string name="pots_voice_note_play">Play</string>
+    <string name="tool_network_scan_name">Network scan</string>
+    <string name="tool_network_scan_description">Find live hosts and open TCP ports on the local network (private ranges only, read-only)</string>
+    <string name="tool_network_probe_name">Network probe</string>
+    <string name="tool_network_probe_description">Check DNS, TCP ports, TLS certificate, HTTP status, redirects and security headers</string>
+    <string name="tool_file_reputation_name">File reputation</string>
+    <string name="tool_file_reputation_description">VirusTotal lookup for a file hash/file, URL, domain or IP: hash first, upload only with explicit consent</string>
+    <string name="settings_virustotal_title">VirusTotal</string>
+    <string name="settings_virustotal_description">API key for the file_reputation tool. The key is stored in the encrypted settings store; a public VirusTotal key is free at virustotal.com.</string>
+    <string name="settings_virustotal_api_key_label">VirusTotal API key</string>
+    <string name="settings_virustotal_get_key">Get a key</string>
+    <string name="settings_virustotal_clear">Clear key</string>
+    <string name="settings_virustotal_saved">Key saved</string>
 </resources>

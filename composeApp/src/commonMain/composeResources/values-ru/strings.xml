@@ -1517,4 +1517,16 @@
     <string name="pots_voice_note_draft_badge">Черновик</string>
     <string name="pots_voice_note_synced_badge">В Obsidian</string>
     <string name="pots_voice_note_play">Воспроизвести</string>
+    <string name="tool_network_scan_name">Сканирование сети</string>
+    <string name="tool_network_scan_description">Поиск живых хостов и открытых TCP-портов в локальной сети (только private ranges, только чтение)</string>
+    <string name="tool_network_probe_name">Проверка узла</string>
+    <string name="tool_network_probe_description">Проверка DNS, TCP-портов, TLS-сертификата, HTTP-статуса, редиректов и заголовков безопасности</string>
+    <string name="tool_file_reputation_name">Репутация файла</string>
+    <string name="tool_file_reputation_description">Проверка хеша/файла, ссылки, домена или IP через VirusTotal: сначала хеш, загрузка только с явного согласия</string>
+    <string name="settings_virustotal_title">VirusTotal</string>
+    <string name="settings_virustotal_description">API-ключ для инструмента file_reputation. Ключ хранится в зашифрованных настройках; бесплатный ключ можно получить на virustotal.com.</string>
+    <string name="settings_virustotal_api_key_label">API-ключ VirusTotal</string>
+    <string name="settings_virustotal_get_key">Получить ключ</string>
+    <string name="settings_virustotal_clear">Очистить ключ</string>
+    <string name="settings_virustotal_saved">Ключ сохранён</string>
 </resources>
