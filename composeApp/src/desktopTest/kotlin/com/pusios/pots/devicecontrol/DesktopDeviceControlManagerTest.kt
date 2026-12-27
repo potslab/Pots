@@ -4,6 +4,7 @@
 
 package com.pusios.pots.devicecontrol
 
+import com.pusios.pots.mcp.McpConfirmation
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
@@ -91,6 +92,25 @@ class DesktopDeviceControlManagerTest {
             assertEquals(device.deviceId, restarted.devices.value.single().device.deviceId)
             assertTrue(File(directory, "devices.json").isFile)
         }
+    }
+
+    @Test
+    fun `discover alone makes the device tools reachable for the agent, also after a restart`() = runBlocking {
+        val manager = DesktopDeviceControlManager(directory, { now }, port = 0)
+        val agent = startOwnAgent(manager.controllerIdentity)
+        val controller = DesktopDeviceControlManager(directory, { now }, port = agent.boundPort)
+        val allow = McpConfirmation { _, _ -> true }
+
+        controller.discover(listOf("127.0.0.1"))
+
+        val names = DeviceControlTools.create(controller, allow).map { it.schema.name }
+        assertTrue("device_devbox_device_info" in names, "discover alone must publish the device tools: $names")
+        assertTrue("device_devbox_exec" in names, names.toString())
+
+        // A fresh manager on the same directory (app restart) still publishes them without discovery.
+        val restarted = DesktopDeviceControlManager(directory, { now }, port = agent.boundPort)
+        val restartedNames = DeviceControlTools.create(restarted, allow).map { it.schema.name }
+        assertTrue("device_devbox_device_info" in restartedNames, "device tools must survive a restart: $restartedNames")
     }
 
     @Test

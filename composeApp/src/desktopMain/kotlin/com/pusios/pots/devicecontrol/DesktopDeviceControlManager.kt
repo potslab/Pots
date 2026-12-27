@@ -18,8 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
  * pinned mTLS connection per call.
  *
  * The registry stores only public device records (address, id, fingerprint, name, os, privilege,
- * enabled) — no keys. Trust comes from the controller identity on disk and from the pinned
- * fingerprint, so editing the JSON cannot add a device the agent would accept.
+ * enabled) and the last known MCP tool list (public metadata) — no keys. Trust comes from the
+ * controller identity on disk and from the pinned fingerprint, so editing the JSON cannot add a
+ * device the agent would accept.
  */
 class DesktopDeviceControlManager(
     private val directory: File,
@@ -63,11 +64,28 @@ class DesktopDeviceControlManager(
      * installations' agents refuse our client certificate at TLS, so they never appear.
      */
     override suspend fun discover(hosts: List<String>?): List<DeviceControlEntry> {
-        if (hosts == null && discoverViaMdns().isNotEmpty()) return _devices.value
+        if (hosts == null && discoverViaMdns().isNotEmpty()) {
+            warmTools()
+            return _devices.value
+        }
         val targets = hosts ?: defaultHosts()
         val found = DeviceDiscovery(controllerIdentity, clock).scan(targets, port)
         if (found.isNotEmpty()) remember(found)
+        warmTools()
         return _devices.value
+    }
+
+    /**
+     * Discovery is the only path the agent has, so it must leave the device tools usable: every
+     * enabled device without a known tool list gets one right away (a failure is not fatal —
+     * the device stays known, just without tools until the next discovery or explicit connect).
+     */
+    private suspend fun warmTools() {
+        for (entry in _devices.value) {
+            if (!entry.enabled) continue
+            if (entry.tools.isNotEmpty() || toolCache.containsKey(entry.device.deviceId)) continue
+            connect(entry.device.deviceId)
+        }
     }
 
     /**
@@ -105,7 +123,8 @@ class DesktopDeviceControlManager(
             val byId = _devices.value.associateBy { it.device.deviceId }.toMutableMap()
             for (record in records) {
                 val existing = byId[record.deviceId]
-                byId[record.deviceId] = DeviceControlEntry(record, existing?.enabled ?: true)
+                byId[record.deviceId] =
+                    DeviceControlEntry(record, existing?.enabled ?: true, existing?.tools.orEmpty())
             }
             _devices.value = byId.values.sortedWith(compareBy({ it.device.name }, { it.device.deviceId }))
             persistRegistry()
@@ -160,6 +179,7 @@ class DesktopDeviceControlManager(
         return try {
             val tools = connector.connect()
             toolCache[deviceId] = tools
+            rememberTools(deviceId, tools)
             Result.success(tools)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -184,7 +204,26 @@ class DesktopDeviceControlManager(
         }
     }
 
-    override fun toolsFor(deviceId: String): List<McpToolDefinition> = toolCache[deviceId].orEmpty()
+    override fun toolsFor(deviceId: String): List<McpToolDefinition> {
+        toolCache[deviceId]?.let { return it }
+        val entry = _devices.value.firstOrNull { it.device.deviceId == deviceId } ?: return emptyList()
+        return if (entry.enabled) entry.tools else emptyList()
+    }
+
+    /** Persists the tool list with the registry so a restart does not need a fresh `tools/list`. */
+    private fun rememberTools(
+        deviceId: String,
+        tools: List<McpToolDefinition>,
+    ) {
+        synchronized(this) {
+            if (_devices.value.none { it.device.deviceId == deviceId }) return
+            _devices.value =
+                _devices.value.map { entry ->
+                    if (entry.device.deviceId == deviceId) entry.copy(tools = tools) else entry
+                }
+            persistRegistry()
+        }
+    }
 
     private fun requireUsable(deviceId: String): DeviceControlEntry? {
         val entry = _devices.value.firstOrNull { it.device.deviceId == deviceId } ?: return null

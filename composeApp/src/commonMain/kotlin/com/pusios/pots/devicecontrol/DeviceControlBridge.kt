@@ -11,6 +11,8 @@ import kotlinx.serialization.json.JsonObject
 data class DeviceControlEntry(
     val device: DeviceRecord,
     val enabled: Boolean = true,
+    /** Last known `tools/list` of the device (public metadata only); survives an app restart. */
+    val tools: List<McpToolDefinition> = emptyList(),
 )
 
 /**
@@ -38,7 +40,11 @@ interface DeviceControlBridge {
         arguments: JsonObject = JsonObject(emptyMap()),
     ): String
 
-    /** Last known tool list of a device (empty before the first connect). */
+    /**
+     * Last known tool list of a device: from a connection made in this session, or from the
+     * persisted registry when the app restarted. Empty before the first discovery and while the
+     * device is disabled.
+     */
     fun toolsFor(deviceId: String): List<McpToolDefinition> = emptyList()
 
     fun setEnabled(deviceId: String, enabled: Boolean)

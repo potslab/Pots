@@ -23,11 +23,11 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Provisioning block (signed, TTL, nonce) + manifest (signed, SHA-256 of artifact) | done, verification rejects tampering and expiry |
 | Agent enrolment (`DeviceAgentProvisioning.enroll` + `AgentIdentityStore`) | done: TTL gates the first acceptance only; restarts keep `did`/`fp` and re-check the anchor |
 | Pinned mTLS transport (TLS 1.3, client certificate, certificate pin) | done |
-| Device Agent MCP endpoint (dual-era, headers, `resultType`, `Origin`, audit) | done; legacy clients sending `MCP-Protocol-Version` are routed by the header's value; legacy sessions expire after 30 min idle |
+| Device Agent MCP endpoint (dual-era, headers, `resultType`, `Origin`, audit) | done; legacy clients sending `MCP-Protocol-Version` are routed by the header's value; a legacy session expires 30 min after `initialize` (absolute TTL, not idle-refreshed) |
 | Desktop agent server (mTLS HttpsServer around the endpoint) | done, LAN-only bind/client guard (`DeviceLanGuard`) |
 | Desktop tool set | `device_info`, `exec`, `files_list`, `files_read`, `process_list`, `network_info` |
-| Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`), enable/disable, forget, tool calls |
-| Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools + `device_<name>_<tool>` per enabled device, destructive tools through the owner confirmation gate |
+| Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`) including the last known tool list per device, enable/disable, forget, tool calls |
+| Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
 | Device sharing server (`DevicePackageServer`) + manifest verifier | ready and tested; the UI/QR/download flow is not wired yet (see below) |
 | Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list |
 | mDNS advertisement/query (`_pots-agent._tcp.local`) | codec (`MdnsCodec`) + JVM responder/querier; `DeviceAgentRuntime` starts the responder on a LAN bind |
@@ -111,8 +111,8 @@ certificate during the TLS handshake; and its `cid` does not match, so discovery
   a supported modern version or a request with modern `_meta` goes to the modern path, a legacy
   version (or no header) to the legacy path, anything else is `400` + `-32022` with
   `data.supported` listing both eras. Legacy sessions are tracked in a `ConcurrentHashMap` and
-  expire after 30 minutes idle; once a legacy session exists, a legacy request without a valid
-  `Mcp-Session-Id` is `400` `-32600`. `tools/list`/`tools/call` legacy results carry no
+  expire 30 minutes after `initialize` (absolute TTL, not idle-refreshed); once a legacy session
+  exists, a legacy request without a valid `Mcp-Session-Id` is `400` `-32600`. `tools/list`/`tools/call` legacy results carry no
   `resultType`.
 - Guards: `GET` → `405`; any `Origin` header → `403` (native clients send none); bodies over
   1 MiB → `413`; the agent binds only to a LAN/loopback address and answers only clients from a
@@ -160,7 +160,11 @@ driven by tests and `DesktopDeviceControlManager.shareInstaller(...)`.
 it owns the controller identity (`~/.pots/device-control/controller-identity.json`, `0600`), the
 device registry (`devices.json`, public fields only), LAN discovery over pinned TLS probes
 (default: loopback plus the `/24` of every private IPv4 address, capped at 512 hosts), per-call
-pinned mTLS connections, enable/disable and forget.
+pinned mTLS connections, enable/disable and forget. The registry stores the last `tools/list` of
+each device (public tool metadata: name, description, input schema, annotations) and `toolsFor`
+falls back to it, so the agent's device tools survive an app restart; `discover()` loads the tool
+list of every enabled device that has none yet, which is what makes `device_<name>_<tool>` appear
+right after the agent runs `device_control_discover`.
 
 `DeviceControlTools` exposes this to the agent through `buildAgentToolSet`, behind the master
 toggle `device_control` (off by default, like ADB): administration tools `device_control_list`,
