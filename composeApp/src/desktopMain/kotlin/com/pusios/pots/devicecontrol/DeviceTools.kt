@@ -44,9 +44,94 @@ object DeviceTools {
         ),
     )
 
-    fun detectPrivilege(user: String): PrivilegeLevel = when {
-        user == "root" -> PrivilegeLevel.Root
-        else -> PrivilegeLevel.User
+    fun detectPrivilege(user: String): PrivilegeLevel = detectPrivilege(
+        user = user,
+        osName = System.getProperty("os.name").orEmpty(),
+        windowsElevated = ::detectWindowsElevation,
+    )
+
+    /**
+     * [osName] and [windowsElevated] are parameters so each platform branch is testable without
+     * depending on the host OS or on the privileges of the process running the tests.
+     */
+    internal fun detectPrivilege(
+        user: String,
+        osName: String,
+        windowsElevated: () -> Boolean?,
+    ): PrivilegeLevel {
+        if (user == "root") return PrivilegeLevel.Root
+        if ("win" in osName.lowercase()) return detectWindowsPrivilege(user, windowsElevated)
+        return PrivilegeLevel.User
+    }
+
+    /**
+     * Windows: SYSTEM and computer accounts are machine-wide admins; any other account is admin
+     * only when the current token is already elevated. Nothing here tries to elevate — it only
+     * reports what the process already has, and an unverifiable probe reports `user`.
+     */
+    internal fun detectWindowsPrivilege(user: String, elevated: () -> Boolean?): PrivilegeLevel {
+        if (user.equals("SYSTEM", ignoreCase = true) || user.endsWith("$")) return PrivilegeLevel.Admin
+        return if (elevated() == true) PrivilegeLevel.Admin else PrivilegeLevel.User
+    }
+
+    /**
+     * Locale-independent elevation probe. `whoami /groups` spells "deny only" in the Windows UI
+     * language (de: "Nur zur Verweigerung verwendete Gruppe"), so its attribute text cannot be
+     * parsed; exit codes and the .NET boolean can. `fltmc` exits 0 only for an elevated token and
+     * 5 (access denied) otherwise; `net session` exits 0 vs 2; PowerShell's IsInRole prints the
+     * non-localized True/False. Stopped probes (e.g. Filter Manager not running) fall through
+     * to the next one, and when no probe answers the result is null — never a guessed `admin`.
+     */
+    internal fun detectWindowsElevation(): Boolean? {
+        val fltmcExit = runForExit("fltmc")?.exitCode
+        elevationFromProbes(fltmcExit, netSessionExit = null, isInRole = null)?.let { return it }
+        val netSessionExit = runForExit("net", "session")?.exitCode
+        elevationFromProbes(fltmcExit, netSessionExit, isInRole = null)?.let { return it }
+        return elevationFromProbes(fltmcExit, netSessionExit, powershellIsInRoleAdmin())
+    }
+
+    internal fun elevationFromProbes(fltmcExit: Int?, netSessionExit: Int?, isInRole: Boolean?): Boolean? = when {
+        fltmcExit == 0 -> true
+        fltmcExit == 5 -> false
+        netSessionExit == 0 -> true
+        netSessionExit == 2 -> false
+        else -> isInRole
+    }
+
+    private fun powershellIsInRoleAdmin(): Boolean? {
+        val script =
+            "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent())" +
+                ".IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"
+        val result = runForExit("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script, timeoutSeconds = 20)
+        return when (result?.output?.trim()?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
+
+    private class ProbeResult(val exitCode: Int, val output: String)
+
+    /** Runs a probe to completion within [timeoutSeconds]; null when it cannot run or times out. */
+    private fun runForExit(vararg command: String, timeoutSeconds: Long = 10): ProbeResult? = try {
+        val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+        val captured = AtomicReference("")
+        val reader =
+            thread(isDaemon = true, name = "pots-agent-privilege-probe") {
+                captured.set(
+                    try {
+                        process.inputStream.bufferedReader().use { it.readText() }
+                    } catch (_: Exception) {
+                        ""
+                    },
+                )
+            }
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        reader.join(1_000)
+        if (finished) ProbeResult(process.exitValue(), captured.get()) else null
+    } catch (_: Exception) {
+        null
     }
 
     fun wireOs(osName: String): String {

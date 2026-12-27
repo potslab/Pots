@@ -30,18 +30,21 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Desktop tool set | `device_info`, `exec`, `files_list`, `files_read`, `process_list`, `network_info` |
 | Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`) including the last known tool list per device, enable/disable, forget, tool calls |
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
-| Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)` |
-| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (Android/iOS/wasm) show only the honest unsupported card — no guide or master-toggle hint there |
+| Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)`; `DeviceProvisionedPackage` wraps the real catalogued installer with a freshly signed provisioning block (Android: APK as-is) |
+| Artifact catalog (`DeviceArtifactStore`, `scripts/package-device-agent.sh`) | done: `manifest.json` (os/arch/filename/size/sha256/kind/primary), every read re-checks size and SHA-256 |
+| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (iOS/wasm) show only the honest unsupported card |
 | QR code of the download link | done: pure-Kotlin encoder (`ui/qr/QrCode.kt`, byte mode, ECC M, versions 1–10, no native dependency), verified against a reference encoder module for module |
 | Master toggle `device_control` in Settings → Tools | done: off by default, added to `getPlatformToolDefinitions()` on desktop; gating covered by a test over the real `buildAgentToolSet` |
-| Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list |
+| Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list; mDNS query runs on `Dispatchers.IO` |
 | mDNS advertisement/query (`_pots-agent._tcp.local`) | codec (`MdnsCodec`) + JVM responder/querier; `DeviceAgentRuntime` starts the responder on a LAN bind |
-| Installers / signing (Linux/Windows/Android, self-contained) | in progress in `t_a2023b05` (autonomous Pots Device Agent + self-contained installers with bundled runtime); macOS deferred |
-| Android agent (enrolment, foreground service, mTLS socket server, tools, TV entry, boot restore) | done in `androidMain`; see «Android agent» below — verified by JVM unit tests and loopback mTLS tests, not yet on a physical device |
+| Standalone agent module (`:device-agent`) | done: same agent sources compiled without Compose/Ktor into a tiny JVM dist; bundled jlink runtime; `--provisioning FILE`/env |
+| Linux packages | done and built locally: tar.gz + .deb with bundled runtime, `install.sh`/`uninstall.sh`, systemd user/system units; tar.gz preserves exec bits |
+| Windows package | self-contained zip (bundled Windows jlink runtime + `install.ps1`/`uninstall.ps1`, Scheduled Task autostart); built via cross-jlink; execution checked only in the CI job |
+| Android package | the APK built by the Android slice (`t_24e74e19` + full Android agent) is catalogued and served as-is (universal arch); not installed on a device here |
+| Android agent (enrolment, foreground service, mTLS socket server, tools, TV entry, boot restore) | done in `androidMain`; initial read-only + root-only `exec` slice accepted; `t_987500c2` adds consent-gated screen/input/apps/clipboard (decision B) — verified by JVM unit tests and loopback mTLS tests, not yet on a physical device |
 | Android controller bridge (`createDeviceControlBridge()`) | done: the shared `DeviceControlManager` over the app's files directory; installer sharing stays desktop-only |
 | Rate limits and hardening (request/call budgets, response cap, concurrent-call cap, destructive audit) | done on the shared agent core and the controller manager, covered by unit tests |
-| Android AccessibilityService / MediaProjection / screen capture / input injection | not implemented and **not advertised** (`capabilities_detail` says `false`) |
-| Android package sharing (`DevicePackageServer`) | desktop only (JDK HTTP server); Android shares no installers yet |
+| macOS packages | deferred (not built, not offered in UI/catalog) |
 
 ## Phase 0 findings
 
@@ -170,31 +173,83 @@ what Android actually allows and honest about it:
 | `process_list` | own app process plus whatever `/proc` exposes to the app uid; result carries `restricted: true` and a `scope` note |
 | `exec` | **only when `su` is present** (`root`); otherwise `capabilities` omits `exec`, `capabilities_detail.exec = false` and a call fails with a clear error telling the owner the agent has no root and ADB is not reachable from inside the app. When root exists: bounded output (64 KiB), timeout 1–60 s, `timed_out`/`truncated` reported |
 
-AccessibilityService input, MediaProjection screen capture, `app_*`, `system_power` and clipboard
-tools are **not implemented in this slice and not advertised**: the agent never claims a
-capability it lacks.
+AccessibilityService input, MediaProjection screen capture, `app_*` and clipboard tools are not
+implemented in the initial read-only slice; card `t_987500c2` (decision B) adds them as
+consent-gated tools and updates `capabilities_detail` truthfully (true only when the user granted
+the consent / enabled the service on the device).
 
-## Package sharing (wired to the Settings section)
+## Package sharing (real artifacts, signed on the wire)
 
-`DevicePackageServer` and `DeviceManifestVerifier` publish a chosen artifact under a random
-one-time token URL with a short TTL and a manifest signed by the controller key;
-`DeviceManifestVerifier` checks the provisioning signature, the manifest signature, the artifact
-size and its SHA-256, so a tampered artifact is caught even over plain HTTP. One download is
-served exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired or revoked
-tokens answer `410`, unknown tokens `404`. `sharePayload(...)` is the variant whose bytes embed the
+`DevicePackageServer` and `DeviceManifestVerifier` publish a chosen artifact under a random one-time
+token URL with a short TTL and a manifest signed by the controller key;
+`DeviceManifestVerifier` checks the provisioning signature, the manifest signature, the artifact size
+and its SHA-256, so a tampered artifact is caught even over plain HTTP. One download is served
+exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired or revoked tokens
+answer `410`, unknown tokens `404`. `sharePayload(...)` is the variant whose bytes embed the
 provisioning block the manifest commits to.
 
-`DesktopDeviceControlManager.shareInstaller(os)` (also reachable through
-`DeviceControlBridge`) publishes a ZIP named `pots-device-agent-<os>-<arch>-provisioning.zip`
-containing the signed `provisioning.json` and a short README (data directory per OS, first-start
-enrolment, expiry). The returned `DeviceInstallerShare.artifactUrl` is the one-time LAN URL shown
-as a link and encoded in the QR code; `manifestUrl` is the signed manifest next to it.
+`DeviceArtifactStore` reads the packages shipped next to the app
+(`~/.pots/device-control/artifacts`, overridable with `POTS_DEVICE_ARTIFACTS_DIR`): `manifest.json`
+lists `os`, `arch`, `filename`, `size`, `sha256`, `kind` (`tar.gz`, `deb`, `zip`, `apk`), `primary`
+and a note. `find(os)` picks the primary artifact for the OS (`universal` matches any arch, which is
+how the Android APK is catalogued); `read()` re-checks size and SHA-256 before any byte is served.
 
-What does **not** exist yet: the OS installers themselves (Windows/Linux self-contained package
-with a bundled runtime, the Android agent as a self-contained APK with no root or extra apps, and
-signing), and the receiver-side flow that unpacks the package and runs the installer
-automatically. Those are separate packaging cards; the Settings section already shares the
-provisioned package they will consume. macOS is deferred and is not offered in the picker.
+`DesktopDeviceControlManager.shareInstaller(os) -> Result<DeviceInstallerShare>` (through
+`DeviceControlBridge`) takes the catalogued package and wraps it with a freshly signed provisioning
+block through `DevicePackageServer.sharePayload`:
+
+- **Linux / Windows**: `DeviceProvisionedPackage` builds a ZIP named
+  `pots-device-agent-<os>-<arch>-<version>-provisioned.zip` with the unchanged installer payload,
+  `provisioning.json`, `README.txt` and a one-step wrapper (`install-from-package.sh` /
+  `install-from-package.ps1`) that runs the payload's installer with `--provisioning` /
+  `-ProvisioningFile`. The signed manifest commits to the ZIP's SHA-256.
+- **Android**: the catalogued APK is served as-is (`os=android`, `arch=universal`) with the
+  provisioning block in the signed manifest; the device enrols through the
+  `potsdevice://provision?data=...` deep link.
+- **macOS**: no artifact is catalogued and `shareInstaller(DeviceOs.MacOS)` fails with a clear
+  message; macOS is deferred.
+
+`scripts/package-device-agent.sh` builds the packages, copies them into `dist/device-agent/`,
+hashes them and writes `manifest.json`. A live share keeps the artifact bytes in memory until
+download or expiry.
+
+## Pots Device Agent distribution (Linux, Windows, Android)
+
+`:device-agent` is a plain Kotlin/JVM module compiling the *same* agent sources as the desktop app
+(`DeviceAgentServer`, `DeviceMcpEndpoint`, `DeviceTools`, `DeviceMdns`, `DeviceAgentRuntime`,
+`DeviceCrypto`, `DeviceProvisioningVerifier`, `ControllerIdentity`, models) — no copy, no drift.
+Its runtime dependencies are kotlin-stdlib, kotlinx-serialization-json, BouncyCastle and a `jlink`
+image of `java.base,java.logging,jdk.httpserver,jdk.crypto.ec` (~52 MiB unpacked). **No Java,
+Python, Node or VC++ redistributable is required on the target** — the runtime is bundled.
+
+| OS | File | Contents / install |
+|---|---|---|
+| Linux | `pots-device-agent-<v>-linux-amd64.tar.gz` | `bin/pots-device-agent`, `lib/*.jar`, `runtime/` (jlink), `install.sh`, `uninstall.sh`, systemd units, README/LICENSE; exec bits preserved in the archive |
+| Linux | `pots-device-agent-<v>-linux-amd64.deb` | same payload under `/opt/pots-device-agent`, `/usr/bin` symlink, systemd unit, maintainer scripts, `Depends: libc6` |
+| Windows | `pots-device-agent-<v>-windows-amd64.zip` | `bin/pots-device-agent.cmd`, `lib/*.jar`, `runtime/` (Windows jlink image), `install.ps1`, `uninstall.ps1`, README/LICENSE; Scheduled Task autostart (SYSTEM or per-user logon) |
+| Android | APK from the Android slice (catalogued as `pots-device-agent-android.apk`) | sideload, no root; foreground service + boot receiver + `LEANBACK_LAUNCHER` + `potsdevice://` intent; all dependencies inside the APK |
+| macOS | — | deferred in 3.26 (no LaunchAgent/pkg, no catalog entry, not offered in UI) |
+
+- **Linux install**: `./install.sh [--user|--system] [--provisioning FILE] [--prefix DIR] ...`
+  installs the bundled runtime, systemd unit (system for root → `privilege=root`, `systemd --user`
+  for a normal user → `privilege=user`), never calls sudo; `uninstall.sh [--purge]` removes it.
+- **Windows install**: `install.ps1 [-ProvisioningFile FILE] [-User|-System] ...` installs the
+  bundled runtime, registers a Scheduled Task at startup/logon and (elevated mode) a firewall rule
+  for TCP 47100 on the Private profile; it never elevates itself. In user mode Windows Defender
+  Firewall prompts on first start; without the rule the LAN endpoint is unreachable. No mDNS/UDP
+  5353 on Windows — discovery uses the `/24` TCP 47100 scan.
+- **Android APK**: opt-in foreground service started after a provisioning link is opened; autostart
+  after reboot restored only when enrolled and enabled; no root, no external apps/services.
+- **Verified locally (Linux host, JDK 21)**: `:device-agent:test` (CLI provisioning, `--version`,
+  staged launcher on the bundled runtime, tar.gz exec-bit/plain extraction, loopback run of the
+  packaged agent with pinned mTLS `server/discover` + `tools/call device_info`, audit, SIGTERM);
+  targeted desktop tests for the catalog, tampered artifacts, provisioned ZIPs and package server;
+  Linux tar.gz/deb built and tar.gz installed/extracted/uninstalled in a scratch prefix.
+  **Not verified**: Windows execution (zip built via cross-jlink; CI job
+  `.github/workflows/device-agent.yml` on `windows-latest` is the native check), real Android
+  device/TV behaviour, and `dpkg -i` (dpkg-deb absent on the host; `ar`/control/unit checked).
+- **Signing**: unsigned Windows/Linux builds with SHA-256 manifest; catalogued Android APK is the
+  debug-signed build; Authenticode / release-key signing is a follow-up (open question 1).
 
 ## Settings section «Контроль устройств»
 
@@ -377,30 +432,22 @@ the address scan).
 
 ## Not implemented yet (follow-up phases)
 
-- **OS installers** — Windows/Linux self-contained (bundled runtime) and Android as a
-  self-contained APK (no root, no extra apps), plus signing (Authenticode, Android signing): the
-  Settings section shares the provisioned package (ZIP with `provisioning.json` + README) and the
-  signed manifest; producing a real installer that embeds that block and sets up autostart is a
-  separate packaging card (`t_a2023b05`). macOS is deferred and not offered in the UI.
 - **mDNS responder in a packaged agent**: `MdnsCodec` + `DeviceMdnsResponder`/`DeviceMdnsQuerier`
   exist, the codec is tested and `DeviceAgentRuntime` starts the responder on a LAN bind; the
   responder's socket loop itself is not exercised by `desktopTest` (no guaranteed multicast in
   the test host). Android NSD is part of the Android card.
-- **Agent entry point packaging**: `DeviceAgentMain` (JVM) exists (`--data-dir`, `--host`, `--port`,
-  `--name`, `--no-mdns`) and reads `provisioning.json` on first start; no launcher script, service
-  unit or installer archive is produced yet.
-- **Installers and signing**: Linux tar.gz/deb + systemd and Windows self-contained installer with
-  bundled runtime are in progress in `t_a2023b05`; Android APK is built by the app. macOS is
-  deferred (no pkg/dmg/Apple notarization in 3.26); SHA-256 manifest is already in place, and the
-  packaging slice wires it to real artifacts. Authenticode/Apple signing is not done (unsigned
-  artifacts with SHA-256 manifest).
-- **Android agent** accessibility / screen / input tools: `AccessibilityService` input injection,
-  MediaProjection capture, `app_*`, clipboard and `system_power` are not implemented; the Android
-  agent advertises only `device_info`, `network_info`, `files_*` (sandbox `files/device-agent/shared/`),
-  `process_list` (restricted) and root-only `exec`. The app already ships MediaProjection plumbing
-  for the Потсик screen mode (`PotsikScreenCaptureService`), so a future slice can reuse it behind
-  the owner's consent; the scope decision for 3.26 (read-only + root-only `exec`) is with
-  @pots/Archi (see Open questions).
+- **Code signing**: the SHA-256 manifest chain is in place (catalog hashes + controller-signed
+  per-share manifest); Authenticode, Apple notarization and release-key Android signing are not —
+  the APK in the catalog is the debug-signed build, Windows/Linux builds are unsigned (open
+  question 1).
+- **Windows MSI/EXE**: 3.26 ships the self-contained zip + `install.ps1` (Scheduled Task autostart).
+  An MSI wrapper is not produced yet; `.github/workflows/device-agent.yml` is the native Windows
+  check.
+- **macOS packages** (`pkg`/LaunchAgent/notarization): deferred out of 3.26.
+- **Android agent** accessibility / screen / input tools: the initial read-only slice does not
+  include them; card `t_987500c2` (decision B) adds consent-gated `screen_capture` (MediaProjection),
+  `input_control` (AccessibilityService), `app_list`/`app_launch`, `clipboard` and truthful
+  capabilities. `system_power` and app installation remain follow-ups unless explicitly verified.
 - **Android package sharing**: `DevicePackageServer` is desktop-only (JDK HTTP server); serving a
   provisioned APK from a phone and the QR/download UI are not wired.
 - **Android controller identity in Keystore**: the controller key is an app-private file on
@@ -422,15 +469,14 @@ the address scan).
 ## Open questions (raised on the 3.26 card)
 
 1. Code-signing certificates (Authenticode / Apple Developer) for 3.26 — default until answered:
-   unsigned builds with a warning, SHA-256 manifest only.
-2. Android agent: APK + Accessibility + MediaProjection without root — the owner's updated
-   requirement (relayed by Archi) is a self-contained APK without root or any external runtime on
-   stock Android/TV; the current 3.26 Android agent meets the self-contained part (everything
-   inside the APK, read-only tools plus `process_list` on stock Android, `exec` only when `su`
-   exists, no external service required) but does **not** claim screen capture / input injection.
-   Whether 3.26 ships that way (read-only + root-only `exec`) or waits for AccessibilityService /
-   MediaProjection is a @pots/Archi decision recorded before release; the agent never claims a
-   capability it does not have (`capabilities_detail` says `false`).
+   unsigned builds with a warning, SHA-256 manifest only. The Windows package works unsigned
+   (SmartScreen warning); the catalogued Android APK is debug-signed.
+2. Android agent: APK + Accessibility + MediaProjection without root — **decision B** (Archi):
+   3.26 Android-агент полноценный, самодостаточный APK без root и внешних приложений:
+   `screen_capture` (MediaProjection с явным согласием), `input_control` (AccessibilityService,
+   включается пользователем), `app_list`/`app_launch`, `clipboard`; capability true только после
+   согласия/включения сервиса, иначе false. Реализация — карта `t_987500c2`; начальный срез
+   read-only + root-only `exec` остаётся основой.
 3. Default confirmation policy — default until answered: destructive and shell calls need owner
    confirmation on the controller; "trusted device" full control is an opt-in switch, not the
    default.
@@ -467,6 +513,16 @@ the address scan).
 | `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN (desktop) |
 | `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Desktop controller manager: shared manager plus installer sharing |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Desktop agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceArtifactStore.kt` | Artifact catalog (`manifest.json`), `find(os)`/`read()` with size+SHA-256 checks |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceProvisionedPackage.kt` | Wraps a catalogued installer with provisioning into the served ZIP; raw APK for Android |
+| `device-agent/build.gradle.kts` | `:device-agent` module: shared agent sources, jar, jlink runtime, tar.gz/deb/Windows zip tasks |
+| `device-agent/packaging/linux/` | Launcher, `install.sh`/`uninstall.sh`, systemd units, `make-deb.sh` |
+| `device-agent/packaging/windows/` | `pots-device-agent.cmd`, `install.ps1`, `uninstall.ps1` |
+| `device-agent/packaging/README.txt` | End-user install/autostart/provisioning notes shipped inside the packages |
+| `device-agent/src/test/.../DeviceAgentCliTest.kt` | CLI provisioning, `--version`, staged launcher, tar.gz exec-bit/plain-extraction check, packaged-agent loopback mTLS run |
+| `device-agent/src/test/.../DevicePrivilegeTest.kt` | Privilege rules via injected platform/elevation seams; language-independent Windows probe predicate |
+| `scripts/package-device-agent.sh` | Builds/copies all artifacts incl. the Android APK and writes `dist/device-agent/manifest.json` |
+| `.github/workflows/device-agent.yml` | Manual Linux/Windows runner job (Windows package + installer smoke) |
 | `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceTools.kt` | Android tool set: Scoped Storage files, restricted processes, root-only `exec`, honest capabilities |
 | `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceAgent.kt` | Android enrolment, Keystore AES-GCM key sealing (`AndroidKeystoreSecretBox`), root runner, status/prefs |
 | `composeApp/src/androidMain/.../devicecontrol/DeviceAgentService.kt` | Foreground service (`specialUse`) serving the Android agent with mDNS + multicast lock |

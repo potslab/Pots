@@ -36,6 +36,8 @@ __pycache__/
 /scripts/publish-apk.sh
 /run-pots-desktop.sh
 /scripts/ollama-models.sh
+# Built device-agent packages and catalog (scripts/package-device-agent.sh); rebuildable, large.
+/dist/
 .worktrees/
 
 # --- Secrets: never commit ---

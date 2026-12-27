@@ -1,9 +1,6 @@
 package com.pusios.pots.devicecontrol
 
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
  * Desktop controller-side device control: the shared [DeviceControlManager] plus installer
@@ -16,9 +13,13 @@ class DesktopDeviceControlManager(
     probeTimeoutMillis: Int = 2_000,
     callTimeoutMillis: Int = 10_000,
     mdnsQueryMillis: Long = 800,
+    /** Local packages for other OSes shipped next to the app; defaults to `artifacts/` in [directory]. */
+    private val artifacts: DeviceArtifactStore? = null,
 ) : DeviceControlManager(directory, clock, port, probeTimeoutMillis, callTimeoutMillis, mdnsQueryMillis) {
 
     private var packageServer: DevicePackageServer? = null
+
+    private val artifactStore: DeviceArtifactStore by lazy { artifacts ?: DeviceArtifactStore.defaultFor(directory) }
 
     // ------------------------------------------------------------------ installer sharing
 
@@ -50,27 +51,32 @@ class DesktopDeviceControlManager(
     }
 
     /**
-     * Publishes the provisioned package for [os] on the LAN: a ZIP with the signed
-     * `provisioning.json` and a short README, served under a one-time URL whose manifest is signed
-     * by this controller key. The OS installer that unpacks this is a packaging task of its own —
-     * this is the package the installer (or the agent started by hand) consumes.
+     * Publishes the real provisioned package for [os] on the LAN: the catalogued installer
+     * (self-contained runtime included) wrapped together with a freshly signed provisioning block
+     * into one ZIP, or the APK itself for Android. The signed manifest commits to the SHA-256 of
+     * the served file, so a tampered download is rejected on the receiver.
      */
     override fun shareInstaller(os: DeviceOs): Result<DeviceInstallerShare> = try {
-        val server = packageServer ?: DevicePackageServer(controllerIdentity, clock).also { created ->
-            created.start("0.0.0.0", 0)
-            packageServer = created
-        }
-        val arch = defaultArch()
-        val filename = "pots-device-agent-${os.wire}-$arch-provisioning.zip"
+        val store = artifactStore
+        val record =
+            store.find(os)
+                ?: throw DeviceArtifactException("no ${os.wire} package in the artifact catalog at ${store.root.absolutePath}")
+        val version = store.catalog().version
+        val payload = store.read(record)
+        val filename = DeviceProvisionedPackage.servedFilename(record, version)
+        val server =
+            packageServer ?: DevicePackageServer(controllerIdentity, clock).also { created ->
+                created.start("0.0.0.0", 0)
+                packageServer = created
+            }
         val advertiseHost = localLanIpv4() ?: "127.0.0.1"
-        val share = server.sharePayload(
-            os = os,
-            arch = arch,
-            filename = filename,
-            advertiseHost = advertiseHost,
-        ) { provisioning ->
-            provisioningPackage(os, arch, provisioning)
-        }
+        val share =
+            server.sharePayload(
+                os = os,
+                arch = record.arch,
+                filename = filename,
+                advertiseHost = advertiseHost,
+            ) { provisioning -> DeviceProvisionedPackage.build(record, payload, provisioning, version) }
         Result.success(
             DeviceInstallerShare(
                 os = os,
@@ -87,51 +93,5 @@ class DesktopDeviceControlManager(
     override fun stopSharing() {
         packageServer?.stop()
         packageServer = null
-    }
-
-    private fun defaultArch(): String {
-        val arch = System.getProperty("os.arch").orEmpty().lowercase()
-        return when {
-            "aarch64" in arch || "arm64" in arch -> "arm64"
-            else -> "amd64"
-        }
-    }
-
-    private fun provisioningPackage(os: DeviceOs, arch: String, provisioning: DeviceProvisioning): ByteArray {
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zip ->
-            zip.putNextEntry(ZipEntry("provisioning.json"))
-            zip.write(DeviceControlJson.json.encodeToString(DeviceProvisioning.serializer(), provisioning).encodeToByteArray())
-            zip.closeEntry()
-            zip.putNextEntry(ZipEntry("README.txt"))
-            zip.write(provisioningReadme(os, arch, provisioning).encodeToByteArray())
-            zip.closeEntry()
-        }
-        return out.toByteArray()
-    }
-
-    private fun provisioningReadme(os: DeviceOs, arch: String, provisioning: DeviceProvisioning): String {
-        val dataDir = when (os) {
-            DeviceOs.Windows -> "%LOCALAPPDATA%\\pots-agent"
-            DeviceOs.MacOS -> "~/Library/Application Support/pots-agent"
-            DeviceOs.Linux -> "~/.local/share/pots-agent (or \$XDG_DATA_HOME/pots-agent)"
-            DeviceOs.Android -> "the agent app's private files directory"
-        }
-        return buildString {
-            appendLine("Pots Device Agent — provisioning package")
-            appendLine("OS: ${os.label} ($arch)")
-            appendLine()
-            appendLine("provisioning.json in this archive was issued by this Pots installation.")
-            appendLine("It carries only public material (controller public key and certificate, a")
-            appendLine("one-time nonce and an expiry) — no private keys.")
-            appendLine()
-            appendLine("1. Unpack provisioning.json into the agent data directory: $dataDir")
-            appendLine("2. Start the agent (pots-device-agent). On its first start it verifies the")
-            appendLine("   provisioning block and enrols this device; the block is accepted once.")
-            appendLine("3. In Pots open Settings → Device control and run «Find devices on the network».")
-            appendLine()
-            appendLine("The provisioning block expires at ${provisioning.expiresAt} (Unix seconds).")
-            appendLine("The OS installer that performs these steps automatically ships in a later build.")
-        }
     }
 }

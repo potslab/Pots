@@ -1,0 +1,63 @@
+name: Device Agent packages
+
+# Manual workflow: builds the self-contained Pots Device Agent distributions on Linux and
+# Windows. Local packaging (scripts/package-device-agent.sh) produces the Linux tar.gz/.deb and,
+# given a Windows JDK, the Windows zip; this workflow builds them on native runners (so the
+# Windows launcher/install.ps1 path is executed on a real Windows host) and uploads the files.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build agent and Linux packages
+        run: ./gradlew :device-agent:assembleAgentDistribution
+      - name: Agent tests (bundled-runtime loopback)
+        run: ./gradlew :device-agent:test
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: pots-device-agent-linux
+          path: |
+            device-agent/build/agent-dist/pots-device-agent-*.tar.gz
+            device-agent/build/agent-dist/pots-device-agent-*.deb
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build Windows package
+        shell: pwsh
+        run: ./gradlew :device-agent:agentWindowsZip
+      - name: PowerShell installer smoke test (user mode, no autostart start)
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem device-agent/build/agent-dist/pots-device-agent-*-windows-amd64.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath smoke -Force
+          $payload = "smoke\pots-device-agent"
+          Set-Content -Path smoke\provisioning.json -Value '{"placeholder":true}'
+          $installDir = Join-Path $env:RUNNER_TEMP "pots-agent-install"
+          $dataDir = Join-Path $env:RUNNER_TEMP "pots-agent-data"
+          & "$payload\install.ps1" -User -NoStart -ProvisioningFile smoke\provisioning.json -InstallDir $installDir -DataDir $dataDir
+          if (-not (Test-Path (Join-Path $installDir "runtime\bin\java.exe"))) { throw "bundled runtime missing after install" }
+          if (-not (Test-Path (Join-Path $dataDir "provisioning.json"))) { throw "provisioning was not copied" }
+          & "$payload\uninstall.ps1" -InstallDir $installDir -DataDir $dataDir -Purge
+          if (Test-Path $installDir) { throw "install dir still exists after uninstall" }
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: pots-device-agent-windows
+          path: device-agent/build/agent-dist/pots-device-agent-*-windows-amd64.zip

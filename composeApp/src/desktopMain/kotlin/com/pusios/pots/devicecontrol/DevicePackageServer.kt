@@ -88,8 +88,9 @@ class DevicePackageServer(
 
     /**
      * Publishes a package whose bytes embed the provisioning block: [buildArtifact] receives the
-     * signed provisioning and returns the artifact (e.g. a ZIP with `provisioning.json` inside), so
-     * the downloaded file carries the same block the signed manifest commits to.
+     * signed provisioning and returns the artifact (a ZIP with `provisioning.json` next to the
+     * installer payload), so the downloaded file carries the same block the signed manifest
+     * commits to.
      */
     fun sharePayload(
         os: DeviceOs,

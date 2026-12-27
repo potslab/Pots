@@ -136,6 +136,9 @@ class DeviceAgentRuntime(
         const val PROVISIONING_FILE = "provisioning.json"
         const val AUDIT_FILE = "audit.jsonl"
 
+        /** Version of the packaged agent distribution (filenames, `--version`). */
+        const val PACKAGE_VERSION = "3.26.0"
+
         fun detectOs(): DeviceOs {
             val osName = System.getProperty("os.name").orEmpty().lowercase()
             return when {
@@ -155,38 +158,81 @@ class DeviceAgentRuntime(
             target.writeText(DeviceControlJson.json.encodeToString(DeviceProvisioning.serializer(), provisioning))
             restrictOwnerOnly(target)
         }
+
+        /**
+         * Installs a provisioning block handed to the CLI/installer (`--provisioning FILE` or
+         * `POTS_AGENT_PROVISIONING`) into the data directory. An already enrolled agent keeps its
+         * identity and the incoming block is ignored: trust is anchored at first enrolment only.
+         */
+        fun importProvisioning(
+            dataDir: File,
+            source: File,
+        ): Boolean {
+            if (File(dataDir, AGENT_IDENTITY_FILE).isFile) return false
+            if (!source.isFile) throw ProvisioningRejected("provisioning file ${source.absolutePath} does not exist")
+            val provisioning =
+                try {
+                    DeviceControlJson.json.decodeFromString(DeviceProvisioning.serializer(), source.readText())
+                } catch (e: Exception) {
+                    throw ProvisioningRejected("provisioning file ${source.name} is not a valid provisioning block: ${e.message}")
+                }
+            writeProvisioning(dataDir, provisioning)
+            return true
+        }
     }
 }
 
 /**
  * CLI entry point of the standalone agent:
- * `pots-device-agent [--data-dir DIR] [--host 0.0.0.0] [--port 47100] [--name NAME] [--no-mdns]`.
- * Runs in the foreground until the process is stopped; the OS service wrapper (systemd unit,
- * LaunchAgent, Task Scheduler) keeps it alive.
+ * `pots-device-agent [--data-dir DIR] [--provisioning FILE] [--host 0.0.0.0] [--port 47100]
+ * [--name NAME] [--no-mdns] [--version]`.
+ *
+ * The same knobs are accepted from the environment for service units that cannot pass arguments
+ * easily: `POTS_AGENT_DATA_DIR`, `POTS_AGENT_PROVISIONING`, `POTS_AGENT_HOST`, `POTS_AGENT_PORT`,
+ * `POTS_AGENT_NAME`, `POTS_AGENT_NO_MDNS=1`. Runs in the foreground until the process is stopped;
+ * the OS service wrapper (systemd unit, Task Scheduler, LaunchAgent) keeps it alive.
  */
 object DeviceAgentMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val options = parseArgs(args)
-        val dataDir = File(options["data-dir"] ?: defaultDataDir())
-        val runtime =
-            DeviceAgentRuntime(
-                dataDir = dataDir,
-                host = options["host"] ?: "0.0.0.0",
-                port = options["port"]?.toIntOrNull() ?: DeviceControlProtocol.DEFAULT_PORT,
-                name = options["name"] ?: (runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: "pots-device"),
-                enableMdns = options["no-mdns"] == null,
+        if (options.containsKey("version")) {
+            println(
+                "pots-device-agent ${DeviceAgentRuntime.PACKAGE_VERSION} " +
+                    "(agent $DEVICE_AGENT_VERSION, protocol ${DeviceControlProtocol.VERSION})",
             )
-        val server = runtime.start()
-        println("Pots Device Agent listening on https://${server.url} (data: ${dataDir.absolutePath})")
-        val latch = java.util.concurrent.CountDownLatch(1)
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                runtime.stop()
-                latch.countDown()
-            },
-        )
-        latch.await()
+            return
+        }
+        val dataDir = File(options["data-dir"] ?: env("POTS_AGENT_DATA_DIR") ?: defaultDataDir())
+        val provisioning = options["provisioning"] ?: env("POTS_AGENT_PROVISIONING")
+        try {
+            if (provisioning != null) DeviceAgentRuntime.importProvisioning(dataDir, File(provisioning))
+            val runtime =
+                DeviceAgentRuntime(
+                    dataDir = dataDir,
+                    host = options["host"] ?: env("POTS_AGENT_HOST") ?: "0.0.0.0",
+                    port = (options["port"] ?: env("POTS_AGENT_PORT"))?.toIntOrNull() ?: DeviceControlProtocol.DEFAULT_PORT,
+                    name = options["name"] ?: env("POTS_AGENT_NAME") ?: defaultHostName(),
+                    enableMdns = options["no-mdns"] == null && env("POTS_AGENT_NO_MDNS") != "1",
+                )
+            val server = runtime.start()
+            println("Pots Device Agent listening on ${server.url} (data: ${dataDir.absolutePath})")
+            System.out.flush()
+            val latch = java.util.concurrent.CountDownLatch(1)
+            Runtime.getRuntime().addShutdownHook(
+                Thread {
+                    runtime.stop()
+                    latch.countDown()
+                },
+            )
+            latch.await()
+        } catch (e: ProvisioningRejected) {
+            System.err.println("pots-device-agent: provisioning rejected: ${e.message}")
+            kotlin.system.exitProcess(2)
+        } catch (e: Exception) {
+            System.err.println("pots-device-agent: ${e.message ?: e::class.simpleName}")
+            kotlin.system.exitProcess(1)
+        }
     }
 
     internal fun parseArgs(args: Array<String>): Map<String, String> {
@@ -211,15 +257,19 @@ object DeviceAgentMain {
         return out
     }
 
+    private fun env(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+
+    private fun defaultHostName(): String = runCatching { InetAddress.getLocalHost().hostName }.getOrNull() ?: "pots-device"
+
     private fun defaultDataDir(): String {
         val base =
-            System.getenv("POTS_AGENT_DATA_DIR")?.takeIf { it.isNotBlank() }
+            env("POTS_AGENT_DATA_DIR")
                 ?: when (DeviceAgentRuntime.detectOs()) {
                     DeviceOs.Windows -> (System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")) + "\\.pots-agent"
 
                     DeviceOs.MacOS -> System.getProperty("user.home") + "/Library/Application Support/pots-agent"
 
-                    else -> System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }?.let { "$it/pots-agent" }
+                    else -> env("XDG_DATA_HOME")?.let { "$it/pots-agent" }
                         ?: System.getProperty("user.home") + "/.local/share/pots-agent"
                 }
         return base

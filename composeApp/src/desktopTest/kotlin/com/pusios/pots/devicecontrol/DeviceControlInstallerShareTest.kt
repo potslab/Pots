@@ -22,6 +22,39 @@ class DeviceControlInstallerShareTest {
     private val directory: File = Files.createTempDirectory("pots-device-share").toFile()
     private var manager: DesktopDeviceControlManager? = null
 
+    private fun writeArtifacts(): DeviceArtifactStore {
+        val root = File(directory, "artifacts").apply { mkdirs() }
+        fun record(os: DeviceOs, filename: String, bytes: ByteArray, kind: String) =
+            DeviceArtifactFile(
+                os = os.wire,
+                arch = "amd64",
+                filename = filename,
+                size = bytes.size.toLong(),
+                sha256 = DeviceCrypto.sha256Hex(bytes),
+                kind = kind,
+                primary = true,
+            )
+        val linux = "pots-device-agent linux tar.gz payload".encodeToByteArray()
+        val windows = "pots-device-agent windows zip payload".encodeToByteArray()
+        val linuxName = "pots-device-agent-3.26.0-linux-amd64.tar.gz"
+        val windowsName = "pots-device-agent-3.26.0-windows-amd64.zip"
+        File(root, linuxName).writeBytes(linux)
+        File(root, windowsName).writeBytes(windows)
+        val catalog =
+            DeviceArtifactCatalog(
+                schema = 1,
+                version = "3.26.0",
+                generatedAt = "2026-12-27",
+                artifacts = listOf(
+                    record(DeviceOs.Linux, linuxName, linux, "tar.gz"),
+                    record(DeviceOs.Windows, windowsName, windows, "zip"),
+                ),
+            )
+        File(root, DeviceArtifactStore.MANIFEST_FILE)
+            .writeText(DeviceControlJson.json.encodeToString(DeviceArtifactCatalog.serializer(), catalog))
+        return DeviceArtifactStore(root)
+    }
+
     @AfterTest
     fun tearDown() {
         manager?.stopSharing()
@@ -46,7 +79,7 @@ class DeviceControlInstallerShareTest {
 
     @Test
     fun `sharing publishes a verifiable one-time provisioning package on the LAN`() {
-        val created = DesktopDeviceControlManager(directory, { now })
+        val created = DesktopDeviceControlManager(directory, { now }, artifacts = writeArtifacts())
         manager = created
 
         val share = created.shareInstaller(DeviceOs.Linux).getOrThrow()
@@ -90,7 +123,7 @@ class DeviceControlInstallerShareTest {
 
     @Test
     fun `stopping the share makes the old link dead and a new share gets a new token`() {
-        val created = DesktopDeviceControlManager(directory, { now })
+        val created = DesktopDeviceControlManager(directory, { now }, artifacts = writeArtifacts())
         manager = created
         val first = created.shareInstaller(DeviceOs.Windows).getOrThrow()
 
