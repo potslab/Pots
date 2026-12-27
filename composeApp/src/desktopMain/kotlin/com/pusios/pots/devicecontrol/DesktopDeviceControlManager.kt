@@ -27,6 +27,7 @@ class DesktopDeviceControlManager(
     private val port: Int = DeviceControlProtocol.DEFAULT_PORT,
     private val probeTimeoutMillis: Int = 2_000,
     private val callTimeoutMillis: Int = 10_000,
+    private val mdnsQueryMillis: Long = 800,
 ) : DeviceControlBridge {
 
     @Serializable
@@ -57,15 +58,45 @@ class DesktopDeviceControlManager(
     // ------------------------------------------------------------------ discovery & registry
 
     /**
-     * Probes [hosts] (or every private /24 this machine is on plus loopback) for agents bound to
-     * this installation and remembers the ones that answer. Other installations' agents refuse our
-     * client certificate at TLS, so they never appear.
+     * Probes [hosts] (or, when null: mDNS first, then every private /24 this machine is on plus
+     * loopback) for agents bound to this installation and remembers the ones that answer. Other
+     * installations' agents refuse our client certificate at TLS, so they never appear.
      */
     override suspend fun discover(hosts: List<String>?): List<DeviceControlEntry> {
+        if (hosts == null && discoverViaMdns().isNotEmpty()) return _devices.value
         val targets = hosts ?: defaultHosts()
         val found = DeviceDiscovery(controllerIdentity, clock).scan(targets, port)
         if (found.isNotEmpty()) remember(found)
         return _devices.value
+    }
+
+    /**
+     * mDNS is an advertisement, not trust: each announced host is probed with the announced
+     * fingerprint pinned, so a spoofed record fails the pin check or the controller id check.
+     */
+    private suspend fun discoverViaMdns(): List<DeviceRecord> {
+        val services =
+            try {
+                DeviceMdnsQuerier().query(mdnsQueryMillis)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        if (services.isEmpty()) return emptyList()
+        val discovery = DeviceDiscovery(controllerIdentity, clock)
+        val found = mutableListOf<DeviceRecord>()
+        for (service in services) {
+            if (service.announcement.cid != controllerIdentity.controllerId) continue
+            val record =
+                discovery.probe(
+                    host = service.host,
+                    port = service.port,
+                    expectedFingerprint = service.announcement.fp,
+                    timeoutMillis = probeTimeoutMillis,
+                )
+            if (record != null) found += record
+        }
+        if (found.isNotEmpty()) remember(found)
+        return found
     }
 
     /** Adds or refreshes device records; an already-known device keeps its enabled switch. */

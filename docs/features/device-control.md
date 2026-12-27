@@ -29,11 +29,11 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`), enable/disable, forget, tool calls |
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools + `device_<name>_<tool>` per enabled device, destructive tools through the owner confirmation gate |
 | Device sharing server (`DevicePackageServer`) + manifest verifier | ready and tested; the UI/QR/download flow is not wired yet (see below) |
-| Discovery | pinned TLS probe + concurrent address scan (fallback path); mDNS multicast not yet |
+| Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list |
+| mDNS advertisement/query (`_pots-agent._tcp.local`) | codec (`MdnsCodec`) + JVM responder/querier; `DeviceAgentRuntime` starts the responder on a LAN bind |
 | Settings UI «Контроль устройств» | not in this change |
 | Installers / signing (MSI, pkg, tar.gz, APK) | not in this change |
 | Android agent (foreground service, Accessibility, MediaProjection, TV) | not in this change |
-| mDNS multicast advertisement/query (`_pots-agent._tcp.local`) | not in this change |
 
 ## Phase 0 findings
 
@@ -172,6 +172,17 @@ unannotated tools ask the owner through `McpGate` and never reach the device whe
 Android/iOS/wasm have no controller implementation yet (`createDeviceControlBridge()` returns
 `null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`).
 
+## Agent runtime and entry point (desktop JVM)
+
+`DeviceAgentRuntime` is the agent's process body: first start reads `provisioning.json` from the
+data directory (written by `DeviceAgentRuntime.writeProvisioning` — the installer payload), enrols
+the device and stores `agent-identity.json`; later starts reload the identity and re-check the
+provisioning anchor only. It then opens the mTLS MCP endpoint, appends tool calls to
+`audit.jsonl` and (on a LAN bind) answers mDNS queries. `DeviceAgentMain` is the CLI wrapper:
+`pots-device-agent [--data-dir DIR] [--host 0.0.0.0] [--port 47100] [--name NAME] [--no-mdns]`;
+the default data directory follows the OS (`%LOCALAPPDATA%\pots-agent`,
+`~/Library/Application Support/pots-agent`, `~/.local/share/pots-agent`).
+
 ## Discovery
 
 `DeviceDiscovery.probe(host, port)` performs a TLS handshake with the controller client
@@ -181,14 +192,27 @@ controller's and the captured fingerprint equals the announced (and pinned) `fp`
 `DeviceDiscovery.scan(hosts, port)` probes a list of addresses concurrently — the fallback for
 networks where multicast is filtered.
 
+`Discovery` on the desktop manager: without an explicit host list it first sends an mDNS PTR query
+for `_pots-agent._tcp.local` (`DeviceMdnsQuerier`, 800 ms), skips records whose `cid` is not ours,
+and probes each announced `host:port` with the announced `fp` pinned. If mDNS yields nothing it
+falls back to the address scan (loopback plus the `/24` of every private IPv4 address, capped at
+512 hosts). `DeviceMdnsResponder` answers PTR queries with PTR + SRV + TXT + A records (no
+secrets) and is started by `DeviceAgentRuntime` when the agent binds to a LAN address; the codec
+is covered by tests, the socket loop itself is best effort (a host without multicast falls back to
+the address scan).
+
 ## Not implemented yet (follow-up phases)
 
 - **Settings section** «Контроль устройств»: description, guide, OS dropdown, link + QR, device
   list/search/revoke, enable switch. Not in this change (UI design belongs to the designer role).
   The Koin binding `DeviceControlBridge` and `DeviceControlTools` are already in place for it.
-- **mDNS multicast** (`_pots-agent._tcp.local`): the TXT model (`DeviceAnnouncement.toTxt` /
-  `fromTxt`) and the announcement fields exist; the responder/querier on Android NSD and desktop
-  is not written here — until then discovery uses the TLS probe/scan fallback.
+- **mDNS responder in a packaged agent**: `MdnsCodec` + `DeviceMdnsResponder`/`DeviceMdnsQuerier`
+  exist, the codec is tested and `DeviceAgentRuntime` starts the responder on a LAN bind; the
+  responder's socket loop itself is not exercised by `desktopTest` (no guaranteed multicast in
+  the test host). Android NSD is part of the Android card.
+- **Agent entry point packaging**: `DeviceAgentMain` (JVM) exists (`--data-dir`, `--host`, `--port`,
+  `--name`, `--no-mdns`) and reads `provisioning.json` on first start; no launcher script, service
+  unit or installer archive is produced yet.
 - **Installers and signing**: MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK; Authenticode /
   Apple notarization / Android signing; SHA-256 manifest is in place. The artifact packaging step
   that embeds the provisioning block into a real installer also does not exist yet.
@@ -234,6 +258,10 @@ networks where multicast is filtered.
 | `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceDiscovery.kt` | Pinned TLS probe/scan and `DeviceMcpConnector` |
 | `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Controller-side manager: registry, discovery, connect, call, enable/disable, forget, share |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceMdns.kt` | DNS-SD codec, mDNS responder (agent) and querier (controller) |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceMdnsTest.kt` | mDNS query/response wire format round trip and malformed packets |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentRuntimeTest.kt` | Enrollment from `provisioning.json`, restart after TTL, CLI args |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceProvisioningTest.kt` | Signing, expiry, foreign key, store round trip and permissions |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentEnrollmentTest.kt` | Enrolment, restart after TTL keeps `fp`, LAN guard |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpEndpointTest.kt` | Wire-level endpoint rules, annotations, audit, legacy handshake, legacy header routing, session TTL |
