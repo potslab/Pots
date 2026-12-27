@@ -1,6 +1,6 @@
 # MCP Servers
 
-**Last verified:** 2026-11-28
+**Last verified:** 2026-12-27
 
 Pots supports external tool servers via the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP). Users can connect to remote MCP servers using Streamable HTTP transport and use their tools alongside native tools.
 
@@ -43,11 +43,20 @@ MCP server configurations are included in the settings export/import feature, so
 When a server is added or enabled:
 
 1. Pots creates an MCP client for the server URL and headers
-2. Sends an `initialize` JSON-RPC request with client capabilities
-3. Sends a `notifications/initialized` notification
-4. Calls `tools/list` to discover available tools
-5. Registers discovered tools with their metadata (name, description, input schema)
-6. The server appears as connected (green dot) in settings
+2. It probes the server with `server/discover` as a stateless `2026-07-28` request: `_meta` carries
+   `io.modelcontextprotocol/protocolVersion` and `clientCapabilities`, the HTTP headers mirror
+   `MCP-Protocol-Version`, `Mcp-Method` (and `Mcp-Name` on `tools/call`), and no `Mcp-Session-Id` is
+   sent or expected
+3. A server that answers like a pre-`2026-07-28` one (a `4xx` without a recognized modern JSON-RPC
+   error, or HTTP 200 with `-32601` for `server/discover`) gets the legacy `initialize` +
+   `notifications/initialized` handshake instead, and the era is cached for the connection's lifetime;
+   an `UnsupportedProtocolVersionError` (`-32022`) makes the client follow the server's supported list
+4. Every result is checked against `resultType`: absent counts as `complete` (legacy servers),
+   `input_required` and unknown values surface as a protocol error instead of being misread
+5. Calls `tools/list` to discover available tools (annotations survive: `readOnlyHint`,
+   `destructiveHint`)
+6. Registers discovered tools with their metadata (name, description, input schema)
+7. The server appears as connected (green dot) in settings
 
 If any step fails, the server keeps its place in the list, its last known tool list and a human-readable reason:
 
@@ -81,7 +90,7 @@ The UI uses the same card style, status dot colors, and spacing as the Services 
 Only Streamable HTTP transport is supported:
 
 - POST requests with `Content-Type: application/json` and `Accept: application/json, text/event-stream`
-- The client tracks `Mcp-Session-Id` headers for session management
+- Stateless `2026-07-28` requests carry `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`) `Mcp-Name` headers; LEGACY connections still track `Mcp-Session-Id`
 - Both direct JSON responses and SSE (Server-Sent Events) responses are handled
 - No stdio transport support
 
@@ -181,7 +190,8 @@ Two migrations run once on the first start of 3.21.4 and need no owner action:
 
 | File | Purpose |
 |---|---|
-| `composeApp/src/commonMain/.../mcp/McpClient.kt` | MCP JSON-RPC client over HTTP/SSE |
+| `composeApp/src/commonMain/.../mcp/McpClient.kt` | MCP JSON-RPC client over HTTP/SSE: dual-era (`2026-07-28` stateless + legacy `initialize`) |
+| `composeApp/src/commonMain/.../mcp/McpTransport.kt` | One-POST transport seam (`McpTransport`), Ktor implementation, response model |
 | `composeApp/src/commonMain/.../mcp/McpServerManager.kt` | Server configuration, persisted state, live sessions, reconnect |
 | `composeApp/src/commonMain/.../mcp/McpStatus.kt` | `McpServerStatus`, `McpServerStateKind`, `McpFailureKind`, HTTP-failure classification |
 | `composeApp/src/commonMain/.../mcp/McpAuth.kt` | WWW-Authenticate parsing, discovery, DCR, PKCE, token exchange/refresh, token store, SSRF guard |
@@ -201,3 +211,5 @@ Two migrations run once on the first start of 3.21.4 and need no owner action:
 | `composeApp/src/commonMain/.../data/AppSettings.kt` | MCP server config, status and token persistence, backup of undecodable JSON |
 | `composeApp/src/desktopTest/.../mcp/McpAuthTest.kt` | Challenge parsing, PKCE vector, authorize URL, discovery candidates, SSRF guard |
 | `composeApp/src/desktopTest/.../mcp/McpServerStateTest.kt` | State transitions on 401/500/network failure, cache survival, tool-name stability, gate, agent tools |
+| `composeApp/src/desktopTest/.../mcp/McpStatelessClientTest.kt` | Wire-level `2026-07-28` requests, header mirroring, `resultType`, legacy fallback, version negotiation |
+| `composeApp/src/commonTest/.../mcp/McpProtocolTest.kt` | Header-value encoding, version choice, modern header set |

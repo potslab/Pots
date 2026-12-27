@@ -174,6 +174,7 @@ kotlin {
                 implementation(libs.koin.android)
                 implementation(libs.material)
                 implementation(libs.bouncycastle.provider)
+                implementation(libs.bouncycastle.pkix)
                 // ADB agent: libadb-android is the only JVM client with a real pairing handshake
                 // (SPAKE2 + TLS), and Conscrypt is what that handshake runs on outside the
                 // platform's own provider. libadb declares bcprov-jdk15to18; it is excluded
@@ -207,6 +208,7 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.ktor.client.cio)
                 implementation(libs.bouncycastle.provider)
+                implementation(libs.bouncycastle.pkix)
                 implementation(libs.slf4j.nop)
                 implementation(libs.litert.lm.jvm)
                 implementation(libs.sqldelight.sqlite.driver)

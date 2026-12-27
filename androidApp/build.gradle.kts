@@ -42,7 +42,9 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // BouncyCastle ships the same META-INF/LICENSE.md in bcprov, bcpkix and bcutil
+            // (device control certificates need bcpkix next to the existing bcprov).
+            excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE.md}"
         }
         jniLibs {
             useLegacyPackaging = true

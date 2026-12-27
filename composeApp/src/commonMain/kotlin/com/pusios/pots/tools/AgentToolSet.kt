@@ -12,6 +12,8 @@ import com.pusios.pots.data.TaskStore
 import com.pusios.pots.data.miniapp.MiniAppRepository
 import com.pusios.pots.data.vault.VaultToolDependencies
 import com.pusios.pots.data.vault.VaultTools
+import com.pusios.pots.devicecontrol.DeviceControlBridge
+import com.pusios.pots.devicecontrol.DeviceControlTools
 import com.pusios.pots.mcp.McpServerManager
 import com.pusios.pots.media.ActiveMediaProvider
 import com.pusios.pots.media.activeMediaService
@@ -53,6 +55,8 @@ fun buildAgentToolSet(
     // before the tool result is built. Conservative default: the text-only route, so the
     // tool never claims a picture reached the model without the repository saying so.
     cameraDelivery: (() -> com.pusios.pots.camera.CameraDeliveryInfo)? = null,
+    // Controller-side device control (LAN MCP agents); null where the platform lacks it.
+    deviceControl: DeviceControlBridge? = null,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
     addAll(CommonTools.getCommonTools(appSettings))
@@ -173,6 +177,14 @@ fun buildAgentToolSet(
                 delivery = cameraDelivery ?: { CameraDeliveryInfo(CameraVisionRoute.TEXT_ONLY, inCurrentTurn = false) },
             ),
         )
+    }
+
+    // Devices controlled over LAN ("Device control"). Same rule as ADB: OFF by default. Remote
+    // tools of enabled devices join the set; destructive ones ask the owner through the MCP gate.
+    if (deviceControl != null && deviceControl.available &&
+        appSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled = false)
+    ) {
+        addAll(DeviceControlTools.create(deviceControl, mcpServerManager.gate))
     }
 
     platformExtras()

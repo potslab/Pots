@@ -34,6 +34,9 @@ import com.pusios.pots.data.vault.VaultStore
 import com.pusios.pots.data.vault.createVaultBiometricUnlock
 import com.pusios.pots.data.vault.createVaultCryptoEngine
 import com.pusios.pots.data.vault.createVaultFileAccess
+import com.pusios.pots.devicecontrol.DeviceControlBridge
+import com.pusios.pots.devicecontrol.UnsupportedDeviceControlBridge
+import com.pusios.pots.devicecontrol.createDeviceControlBridge
 import com.pusios.pots.email.EmailPoller
 import com.pusios.pots.inference.createLocalInferenceEngine
 import com.pusios.pots.inference.createVectorizationManager
@@ -181,6 +184,9 @@ val appModule = module {
     }
     single<McpServerManager> {
         McpServerManager(get())
+    }
+    single<DeviceControlBridge> {
+        createDeviceControlBridge() ?: UnsupportedDeviceControlBridge
     }
     single<SkillManager> {
         SkillManager(get<SandboxController>())
