@@ -74,6 +74,42 @@ class DevicePackageServer(
         val activeServer = checkNotNull(server) { "package server not started" }
         val now = clock()
         val provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = provisioningTtlSeconds, nonce = nonce)
+        return publish(activeServer, os, arch, filename, provisioning, artifact, advertiseHost, now, shareTtlSeconds)
+    }
+
+    /**
+     * Publishes a package whose bytes embed the provisioning block: [buildArtifact] receives the
+     * signed provisioning and returns the artifact (e.g. a ZIP with `provisioning.json` inside), so
+     * the downloaded file carries the same block the signed manifest commits to.
+     */
+    fun sharePayload(
+        os: DeviceOs,
+        arch: String,
+        filename: String,
+        advertiseHost: String = "127.0.0.1",
+        provisioningTtlSeconds: Long = DeviceControlProtocol.PROVISIONING_TTL_SECONDS,
+        shareTtlSeconds: Long = 600L,
+        nonce: String = DeviceCrypto.randomHex(16),
+        buildArtifact: (DeviceProvisioning) -> ByteArray,
+    ): Share {
+        val activeServer = checkNotNull(server) { "package server not started" }
+        val now = clock()
+        val provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = provisioningTtlSeconds, nonce = nonce)
+        val artifact = buildArtifact(provisioning)
+        return publish(activeServer, os, arch, filename, provisioning, artifact, advertiseHost, now, shareTtlSeconds)
+    }
+
+    private fun publish(
+        activeServer: HttpServer,
+        os: DeviceOs,
+        arch: String,
+        filename: String,
+        provisioning: DeviceProvisioning,
+        artifact: ByteArray,
+        advertiseHost: String,
+        now: Long,
+        shareTtlSeconds: Long,
+    ): Share {
         val manifest =
             controller.signManifest(
                 DeviceArtifactManifest(

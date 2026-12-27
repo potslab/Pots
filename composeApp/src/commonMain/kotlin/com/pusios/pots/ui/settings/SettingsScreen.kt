@@ -101,6 +101,7 @@ import pots.composeapp.generated.resources.settings_licenses
 import pots.composeapp.generated.resources.settings_licenses_close
 import pots.composeapp.generated.resources.settings_tab_adb
 import pots.composeapp.generated.resources.settings_tab_agent
+import pots.composeapp.generated.resources.settings_tab_device_control
 import pots.composeapp.generated.resources.settings_tab_general
 import pots.composeapp.generated.resources.settings_tab_integrations
 import pots.composeapp.generated.resources.settings_tab_potsiki
@@ -169,6 +170,7 @@ fun SettingsScreen(
             },
             vaultContent = { VaultManagerScreen() },
             adbContent = { AdbSettingsScreen() },
+            deviceControlContent = { DeviceControlSettingsScreen() },
         )
     }
 }
@@ -192,6 +194,7 @@ fun SettingsScreenContent(
     mediaServiceSection: (@Composable (List<ConfiguredServiceEntry>) -> Unit)? = null,
     vaultContent: (@Composable () -> Unit)? = null,
     adbContent: (@Composable () -> Unit)? = null,
+    deviceControlContent: (@Composable () -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val undoLabel = stringResource(Res.string.snackbar_undo)
@@ -396,6 +399,10 @@ fun SettingsScreenContent(
                                     adbContent?.invoke()
                                 }
 
+                                SettingsTab.DeviceControl -> {
+                                    deviceControlContent?.invoke()
+                                }
+
                                 SettingsTab.Sandbox -> {
                                     SandboxSettingsCard(
                                         sandboxState = sandboxState,
@@ -475,6 +482,7 @@ private fun SettingsTabSelector(
             SettingsTab.Tools -> stringResource(Res.string.settings_tab_tools)
             SettingsTab.Vault -> stringResource(Res.string.settings_tab_vault)
             SettingsTab.Adb -> stringResource(Res.string.settings_tab_adb)
+            SettingsTab.DeviceControl -> stringResource(Res.string.settings_tab_device_control)
             SettingsTab.Sandbox -> stringResource(Res.string.settings_tab_sandbox)
             SettingsTab.Integrations -> stringResource(Res.string.settings_tab_integrations)
             SettingsTab.Potsiki -> stringResource(Res.string.settings_tab_potsiki)
