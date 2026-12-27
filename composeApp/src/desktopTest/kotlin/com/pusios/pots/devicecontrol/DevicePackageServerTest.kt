@@ -1,0 +1,108 @@
+// The owner's phone hands a provisioned installer to their other device over the LAN: a
+// one-time token URL with a signed manifest, verified signature and artifact hash, revoked after
+// one download and after its TTL.
+
+package com.pusios.pots.devicecontrol
+
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class DevicePackageServerTest {
+    private var now = 1_800_000_000L
+    private val controller = ControllerIdentity.create()
+    private val server = DevicePackageServer(controller) { now }
+    private val artifact = "pots-device-agent-linux-amd64 installer bytes".encodeToByteArray()
+
+    @BeforeTest
+    fun setUp() {
+        server.start("127.0.0.1", 0)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        server.stop()
+    }
+
+    private fun get(url: String): Pair<Int, ByteArray> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 3_000
+        connection.readTimeout = 3_000
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+        connection.disconnect()
+        return status to bytes
+    }
+
+    @Test
+    fun `a downloaded manifest verifies against the controller key and the artifact hash`() {
+        val share =
+            server.share(
+                os = DeviceOs.Linux,
+                arch = "amd64",
+                filename = "pots-agent-linux-amd64.bin",
+                artifact = artifact,
+                advertiseHost = "127.0.0.1",
+            )
+
+        val (status, manifestBytes) = get(share.manifestUrl)
+        assertEquals(200, status)
+        val manifest = DeviceControlJson.json.decodeFromString(DeviceArtifactManifest.serializer(), manifestBytes.decodeToString())
+        assertEquals("linux", manifest.os)
+        assertEquals("amd64", manifest.arch)
+        assertEquals(artifact.size.toLong(), manifest.size)
+        assertEquals(controller.controllerId, manifest.provisioning.controllerId)
+
+        val provisioning = DeviceManifestVerifier.verify(manifest, artifact, now)
+        assertEquals(controller.controllerId, provisioning.controllerId)
+
+        // A tampered artifact is caught by the hash in the signed manifest.
+        val tampered = artifact + "x".encodeToByteArray()
+        assertFailsWith<ProvisioningRejected> { DeviceManifestVerifier.verify(manifest, tampered, now) }
+    }
+
+    @Test
+    fun `the artifact downloads once and the share is revoked afterwards`() {
+        val share =
+            server.share(
+                os = DeviceOs.Windows,
+                arch = "amd64",
+                filename = "PotsAgentSetup.exe",
+                artifact = artifact,
+                advertiseHost = "127.0.0.1",
+            )
+
+        val (status, downloaded) = get(share.artifactUrl)
+        assertEquals(200, status)
+        assertTrue(downloaded.contentEquals(artifact), "the served bytes are the artifact")
+
+        assertEquals(410, get(share.artifactUrl).first, "a second download must be gone")
+        assertEquals(410, get(share.manifestUrl).first, "the whole share is revoked after the download")
+    }
+
+    @Test
+    fun `unknown tokens are 404 and expired shares are 410`() {
+        assertEquals(404, get("http://127.0.0.1:${server.boundPort}/p/deadbeef/manifest.json").first)
+
+        val share =
+            server.share(
+                os = DeviceOs.MacOS,
+                arch = "arm64",
+                filename = "PotsAgent.pkg",
+                artifact = artifact,
+                advertiseHost = "127.0.0.1",
+                shareTtlSeconds = 300,
+            )
+        assertEquals(200, get(share.manifestUrl).first)
+
+        now += 301
+        assertEquals(410, get(share.manifestUrl).first)
+        assertEquals(410, get(share.artifactUrl).first)
+    }
+}

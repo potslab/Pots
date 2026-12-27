@@ -100,6 +100,8 @@ compose-components-resources = { module = "org.jetbrains.compose.components:comp
 compose-components-uiToolingPreview = { module = "org.jetbrains.compose.components:components-ui-tooling-preview", version.ref = "compose-multiplatform" }
 compose-ui-tooling = { module = "org.jetbrains.compose.ui:ui-tooling", version.ref = "compose-multiplatform" }
 bouncycastle-provider = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+# X.509 certificate issuance for device control (controller CA + client certs, pinned server certs).
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 # LXC Debian rootfs for Pots Build ships as .tar.xz
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
