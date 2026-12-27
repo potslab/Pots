@@ -18,19 +18,22 @@ Implemented and covered by `:composeApp:desktopTest`:
 
 | Area | State |
 |---|---|
-| MCP `2026-07-28` client (`McpClient`) | dual-era: stateless requests + legacy `initialize` fallback |
+| MCP `2026-07-28` client (`McpClient`) | dual-era: stateless requests + legacy `initialize` fallback; `-32602` on 400 is a legacy signal |
 | Controller identity (P-256 key, controller CA cert, `controller_id`) | done, file store with `0600` permissions |
 | Provisioning block (signed, TTL, nonce) + manifest (signed, SHA-256 of artifact) | done, verification rejects tampering and expiry |
+| Agent enrolment (`DeviceAgentProvisioning.enroll` + `AgentIdentityStore`) | done: TTL gates the first acceptance only; restarts keep `did`/`fp` and re-check the anchor |
 | Pinned mTLS transport (TLS 1.3, client certificate, certificate pin) | done |
-| Device Agent MCP endpoint (dual-era, headers, `resultType`, `Origin`, audit) | done |
-| Desktop agent server (mTLS HttpsServer around the endpoint) | done |
+| Device Agent MCP endpoint (dual-era, headers, `resultType`, `Origin`, audit) | done; legacy clients sending `MCP-Protocol-Version` are routed by the header's value; legacy sessions expire after 30 min idle |
+| Desktop agent server (mTLS HttpsServer around the endpoint) | done, LAN-only bind/client guard (`DeviceLanGuard`) |
 | Desktop tool set | `device_info`, `exec`, `files_list`, `files_read`, `process_list`, `network_info` |
-| Package sharing (one-time token URL + signed manifest, TTL, revoke after download) | done |
-| Discovery | TLS probe + concurrent address scan (fallback path); see "Not implemented yet" |
+| Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`), enable/disable, forget, tool calls |
+| Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools + `device_<name>_<tool>` per enabled device, destructive tools through the owner confirmation gate |
+| Device sharing server (`DevicePackageServer`) + manifest verifier | ready and tested; the UI/QR/download flow is not wired yet (see below) |
+| Discovery | pinned TLS probe + concurrent address scan (fallback path); mDNS multicast not yet |
 | Settings UI «Контроль устройств» | not in this change |
 | Installers / signing (MSI, pkg, tar.gz, APK) | not in this change |
 | Android agent (foreground service, Accessibility, MediaProjection, TV) | not in this change |
-| mDNS multicast advertisement (`_pots-agent._tcp.local`) | not in this change |
+| mDNS multicast advertisement/query (`_pots-agent._tcp.local`) | not in this change |
 
 ## Phase 0 findings
 
@@ -70,10 +73,14 @@ Implemented and covered by `:composeApp:desktopTest`:
    key material.
 3. An installer manifest (`DeviceArtifactManifest`) adds OS/arch/filename/size/SHA-256 of the
    artifact and is signed by the same controller key, so the artifact hash cannot be swapped.
-4. On first start the agent verifies the provisioning block (version, expiry, future skew,
-   `cid == SHA-256(C_pub)`, certificate ↔ key, signature), generates its own P-256 key pair and
-   self-signed **server certificate** (`CN=pots-device-<did>`), sees its own `did` and computes
-   `fp = SHA-256(certificate DER)`.
+4. On first start (enrolment) the agent verifies the provisioning block in full (version, expiry,
+   future skew, `cid == SHA-256(C_pub)`, certificate ↔ key, signature), generates its own P-256 key
+   pair and self-signed **server certificate** (`CN=pots-device-<did>`), sees its own `did` and
+   computes `fp = SHA-256(certificate DER)`, then stores the key, certificate, accepted block and
+   announcement fields in `agent-identity.json` (`0600`). Later starts reload that file and only
+   re-check the anchor: the 30-minute provisioning TTL gates the first acceptance, not every restart
+   (re-checking it used to stop a healthy agent 30 minutes after install and lose its pin on
+   restart).
 5. The agent's TLS trust anchor is the controller certificate from its provisioning; the server
    requires client authentication and accepts TLS 1.3 only. The controller presents a client
    certificate signed by `C`; the controller trusts the agent only when the presented server
@@ -97,11 +104,19 @@ certificate during the TLS handshake; and its `cid` does not match, so discovery
   `400` + `-32022` with `data.supported`. `server/discover`, `tools/list` and `tools/call` return
   `resultType: "complete"` plus `_meta` with `serverInfo` and `io.pots/device`. Unknown methods
   are `404` + `-32601`.
-- Legacy (no `MCP-Protocol-Version` header): `initialize` returns a result and an
-  `Mcp-Session-Id`; `notifications/initialized` → `202`; `tools/list`/`tools/call` results carry
-  no `resultType`. Unknown session ids are rejected once a legacy session exists.
+- Legacy (no `MCP-Protocol-Version` header, or the header names a legacy revision such as
+  `2025-11-25`): `initialize` returns a result and an `Mcp-Session-Id`; `notifications/initialized`
+  → `202`. Legacy revisions oblige the client to repeat the negotiated version in
+  `MCP-Protocol-Version` after `initialize`, so the endpoint routes by the header's **value**:
+  a supported modern version or a request with modern `_meta` goes to the modern path, a legacy
+  version (or no header) to the legacy path, anything else is `400` + `-32022` with
+  `data.supported` listing both eras. Legacy sessions are tracked in a `ConcurrentHashMap` and
+  expire after 30 minutes idle; once a legacy session exists, a legacy request without a valid
+  `Mcp-Session-Id` is `400` `-32600`. `tools/list`/`tools/call` legacy results carry no
+  `resultType`.
 - Guards: `GET` → `405`; any `Origin` header → `403` (native clients send none); bodies over
-  1 MiB → `413`.
+  1 MiB → `413`; the agent binds only to a LAN/loopback address and answers only clients from a
+  private/loopback address (`DeviceLanGuard`; a non-LAN bind host is refused at `start()`).
 - Tools advertise annotations: `readOnlyHint`, `destructiveHint`, `idempotentHint: false`,
   `openWorldHint: false`. The controller's `DeviceToolPolicy` requires owner confirmation for
   anything marked destructive or not explicitly read-only, and for tools whose annotations are
@@ -125,14 +140,37 @@ The agent reports the privilege level it actually has (`root` for `user.name == 
 capability it does not expose. Screen capture, input injection, power and installer tools are not
 advertised until their OS hooks exist.
 
-## Package sharing
+## Package sharing (server and verifier ready; the download flow is not wired)
 
-`DevicePackageServer` serves a chosen installer to the owner's other device over the LAN: a
-random token URL, a short TTL, the signed manifest and the artifact. The manifest is downloaded
-first and verified (`DeviceManifestVerifier`: provisioning signature, manifest signature, artifact
-size and SHA-256), so a tampered artifact is caught even though the LAN hop is plain HTTP. The
-download is one-time and the whole share is revoked after it (`410`); expired tokens answer `410`,
-unknown tokens `404`. The QR code in the UI encodes the artifact URL.
+`DevicePackageServer` and `DeviceManifestVerifier` are implemented and tested: the server publishes
+a chosen artifact under a random one-time token URL with a short TTL and a manifest signed by the
+controller key; `DeviceManifestVerifier` checks the provisioning signature, the manifest signature,
+the artifact size and its SHA-256, so a tampered artifact is caught even over plain HTTP. One
+download is served exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired
+or revoked tokens answer `410`, unknown tokens `404`.
+
+What does **not** exist yet: the QR code and the download screen, the artifact packaging step
+(producing a real installer with the provisioning block embedded), and the receiver-side flow that
+downloads, verifies and runs the installer. Until the UI/packaging phase is done the server is only
+driven by tests and `DesktopDeviceControlManager.shareInstaller(...)`.
+
+## Controller side in the app
+
+`DeviceControlBridge` (common) is the seam; `DesktopDeviceControlManager` (JVM) implements it:
+it owns the controller identity (`~/.pots/device-control/controller-identity.json`, `0600`), the
+device registry (`devices.json`, public fields only), LAN discovery over pinned TLS probes
+(default: loopback plus the `/24` of every private IPv4 address, capped at 512 hosts), per-call
+pinned mTLS connections, enable/disable and forget.
+
+`DeviceControlTools` exposes this to the agent through `buildAgentToolSet`, behind the master
+toggle `device_control` (off by default, like ADB): administration tools `device_control_list`,
+`device_control_discover`, `device_control_forget` (forget asks the owner), plus every tool of every
+enabled device as `device_<device>_<tool>`. `DeviceToolPolicy` decides from the agent's own
+annotations whether a call needs confirmation: read-only tools run directly, destructive or
+unannotated tools ask the owner through `McpGate` and never reach the device when declined.
+
+Android/iOS/wasm have no controller implementation yet (`createDeviceControlBridge()` returns
+`null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`).
 
 ## Discovery
 
@@ -147,14 +185,21 @@ networks where multicast is filtered.
 
 - **Settings section** «Контроль устройств»: description, guide, OS dropdown, link + QR, device
   list/search/revoke, enable switch. Not in this change (UI design belongs to the designer role).
+  The Koin binding `DeviceControlBridge` and `DeviceControlTools` are already in place for it.
 - **mDNS multicast** (`_pots-agent._tcp.local`): the TXT model (`DeviceAnnouncement.toTxt` /
   `fromTxt`) and the announcement fields exist; the responder/querier on Android NSD and desktop
   is not written here — until then discovery uses the TLS probe/scan fallback.
 - **Installers and signing**: MSI/EXE, pkg/dmg, tar.gz + systemd/LaunchAgent, APK; Authenticode /
-  Apple notarization / Android signing; SHA-256 manifest is in place.
-- **Android agent** (foreground service, AccessibilityService, MediaProjection, TV build).
-- **mTLS enrollment storage on Android**: `ControllerIdentityStore` is a 0600 file on the JVM;
-  wrapping the key in Android Keystore belongs to the UI/platform phase.
+  Apple notarization / Android signing; SHA-256 manifest is in place. The artifact packaging step
+  that embeds the provisioning block into a real installer also does not exist yet.
+- **Android agent** (foreground service, AccessibilityService, MediaProjection, TV build) and the
+  **Android controller side** (`createDeviceControlBridge()` returns `null` there).
+- **mTLS enrollment storage on Android**: `ControllerIdentityStore` and `AgentIdentityStore` are
+  0600 files on the JVM; wrapping keys in Android Keystore belongs to the Android phase.
+- **Server-side denial-of-service guards**: request body size (1 MiB) and LAN-only bind/client
+  checks exist; per-client rate limiting, concurrent-call caps and per-tool server-side timeouts are
+  not implemented yet (Phase 3 hardening). Tool `exec` itself has a 1–60 s timeout and a 64 KiB
+  output cap.
 - **Relay** (out of 3.26): OAuth 2.1 profile per MCP `2026-07-28`, outbound tunnel, E2E payload
   encryption; the identity model above is the invariant it must preserve.
 
@@ -176,18 +221,24 @@ networks where multicast is filtered.
 | `composeApp/src/commonMain/.../mcp/McpClient.kt` | Dual-era MCP client: stateless `2026-07-28` + legacy fallback, `resultType` guard, `discover()` |
 | `composeApp/src/commonMain/.../mcp/McpTransport.kt` | `McpTransport` seam, `McpHttpResponse`, Ktor transport |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceControlModels.kt` | Protocol constants, `DeviceOs`, `PrivilegeLevel`, `DeviceProvisioning`, `DeviceAnnouncement`, `DeviceRecord`, `DeviceAuditEntry`, `DeviceArtifactManifest`, `CanonicalJson` |
+| `composeApp/src/commonMain/.../devicecontrol/DeviceControlBridge.kt` | Controller-side seam (`DeviceControlBridge`, `DeviceControlEntry`, `UnsupportedDeviceControlBridge`, `createDeviceControlBridge`) |
+| `composeApp/src/commonMain/.../devicecontrol/DeviceControlTools.kt` | Agent tools: `device_control_list/discover/forget` + `device_<name>_<tool>` with confirmation policy |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceToolPolicy.kt` | Confirmation policy from tool annotations |
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceCrypto.kt` | P-256 keys, ECDSA sign/verify, X.509 certificate issuance, SHA-256, SSL context |
 | `composeApp/src/jvmShared/.../devicecontrol/ControllerIdentity.kt` | Controller identity, client certificate, key store, provisioning/manifest signing, 0600 store |
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceProvisioningVerifier.kt` | Provisioning and manifest verification rules |
 | `composeApp/src/jvmShared/.../devicecontrol/PinnedMtlsTransport.kt` | TLS 1.3 mTLS HTTP transport with certificate pinning |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentServer.kt` | Agent identity, mTLS HTTPS server, provisioning entry point |
+| `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentServer.kt` | Agent identity, mTLS HTTPS server, provisioning entry point, enrolment store (`AgentIdentityStore`), LAN guard |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceMcpEndpoint.kt` | MCP core: `server/discover`, `tools/list`, `tools/call`, legacy `initialize`, header validation, `resultType` |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceTools.kt` | Tool registry, desktop tools, audit log |
 | `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceDiscovery.kt` | Pinned TLS probe/scan and `DeviceMcpConnector` |
+| `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Controller-side manager: registry, discovery, connect, call, enable/disable, forget, share |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceProvisioningTest.kt` | Signing, expiry, foreign key, store round trip and permissions |
-| `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpEndpointTest.kt` | Wire-level endpoint rules, annotations, audit, legacy handshake |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentEnrollmentTest.kt` | Enrolment, restart after TTL keeps `fp`, LAN guard |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpEndpointTest.kt` | Wire-level endpoint rules, annotations, audit, legacy handshake, legacy header routing, session TTL |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlPocTest.kt` | Phase 0 PoC: own controller finds and drives the agent; foreign controller and wrong pin are refused |
-| `composeApp/src/desktopTest/.../devicecontrol/DevicePackageServerTest.kt` | Manifest verification, one-time download, expiry |
+| `composeApp/src/desktopTest/.../devicecontrol/DevicePackageServerTest.kt` | Manifest verification, one-time download (also concurrent), expiry |
+| `composeApp/src/desktopTest/.../devicecontrol/DesktopDeviceControlManagerTest.kt` | Registry persistence, discovery, connect/call, disable, forget, foreign agent invisible |
+| `composeApp/src/desktopTest/.../devicecontrol/DeviceControlToolsTest.kt` | Agent tool names, read-only vs gated calls, forget confirmation |
 | `composeApp/src/desktopTest/.../mcp/McpStatelessClientTest.kt` | Client wire shape and era fallback against a loopback stub server |

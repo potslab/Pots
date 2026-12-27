@@ -173,6 +173,9 @@ actual fun getAvailableTools(): List<Tool> {
     val vaultRevealBridge: VaultRevealBridge by inject(VaultRevealBridge::class.java)
     val vaultGate: VaultGate by inject(VaultGate::class.java)
     val vault = VaultToolDependencies(vaultSession, vaultStore, vaultFormBridge, vaultRevealBridge, vaultGate)
+    val deviceControl: com.pusios.pots.devicecontrol.DeviceControlBridge by inject(
+        com.pusios.pots.devicecontrol.DeviceControlBridge::class.java,
+    )
 
     return buildAgentToolSet(
         appSettings = appSettings,
@@ -183,6 +186,7 @@ actual fun getAvailableTools(): List<Tool> {
         emailStore = emailStore,
         miniAppRepository = miniAppRepository,
         vault = vault,
+        deviceControl = deviceControl,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value
