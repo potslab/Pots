@@ -72,7 +72,7 @@ enum class TtsEngine {
  * Which engine recognises speech in the hands-free loop.
  *
  * VOSK is the bundled offline engine (works without internet, Android only);
- * NEURAL is the sherpa-onnx engine with a Russian GigaAM v3 model that is
+ * NEURAL is the sherpa-onnx engine with a Russian GigaAM v4 model that is
  * downloaded on first use — the most accurate of the three, but it recognises
  * whole phrases rather than words as they are said; SYSTEM is the platform
  * recognizer (Android `SpeechRecognizer`, which on most devices needs the
@@ -949,14 +949,19 @@ class AppSettings(internal val settings: Settings) {
         _sttVoskModelFlow.value = modelId
     }
 
-    private val _sttNeuralModelFlow = MutableStateFlow(settings.getString(KEY_STT_NEURAL_MODEL, DEFAULT_STT_NEURAL_MODEL))
+    // Old releases stored a GigaAM v3 id; this build ships one model, so the
+    // stored value is normalised on read and existing users keep working.
+    private val _sttNeuralModelFlow = MutableStateFlow(
+        normalizeSttNeuralModel(settings.getString(KEY_STT_NEURAL_MODEL, DEFAULT_STT_NEURAL_MODEL)),
+    )
     val sttNeuralModelFlow: StateFlow<String> = _sttNeuralModelFlow
 
     fun getSttNeuralModel(): String = _sttNeuralModelFlow.value
 
     fun setSttNeuralModel(modelId: String) {
-        settings.putString(KEY_STT_NEURAL_MODEL, modelId)
-        _sttNeuralModelFlow.value = modelId
+        val normalized = normalizeSttNeuralModel(modelId)
+        settings.putString(KEY_STT_NEURAL_MODEL, normalized)
+        _sttNeuralModelFlow.value = normalized
     }
 
     // Потсик — the animated character.
@@ -1425,8 +1430,14 @@ class AppSettings(internal val settings: Settings) {
         /** The Vosk model selected out of the box: the recommended small Russian model. */
         const val DEFAULT_STT_VOSK_MODEL = "vosk-model-small-ru-0.22"
 
-        /** The neural model selected out of the box: GigaAM v3 with punctuation, 214 MB. */
-        const val DEFAULT_STT_NEURAL_MODEL = "gigaam-v3-ctc-punct-int8"
+        /** The one neural model this build ships: GigaAM v4 with punctuation, ~236 MB. */
+        const val DEFAULT_STT_NEURAL_MODEL = "gigaam-v4-rnnt-punct-int8"
+
+        /** GigaAM v3 ids written by earlier releases; read back as [DEFAULT_STT_NEURAL_MODEL]. */
+        private val LEGACY_STT_NEURAL_MODELS = setOf("gigaam-v3-ctc-punct-int8", "gigaam-v3-ctc-int8")
+
+        /** Maps a stored neural-model id to the one this build knows. */
+        fun normalizeSttNeuralModel(modelId: String): String = if (modelId in LEGACY_STT_NEURAL_MODELS) DEFAULT_STT_NEURAL_MODEL else modelId
         const val KEY_ANIMATED_BACKGROUND = "animated_background"
         const val KEY_DAEMON_ENABLED = "daemon_enabled"
         const val KEY_HEARTBEAT_CONFIG = "heartbeat_config"

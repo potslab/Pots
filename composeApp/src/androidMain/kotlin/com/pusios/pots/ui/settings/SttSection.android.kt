@@ -60,7 +60,7 @@ actual fun neuralSttDownloadState(): NeuralSttDownloadState? {
 }
 
 /**
- * The download runs on its own thread: 214 MB is minutes of network, and the
+ * The download runs on its own thread: 236 MB is minutes of network, and the
  * card only polls [neuralSttDownloadState] — nothing here may block the frame.
  */
 actual fun downloadNeuralSttModel(modelId: String) {

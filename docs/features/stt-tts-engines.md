@@ -4,6 +4,14 @@
 **Дата:** 2026-11-28. **Ветка-источник:** `origin/main` @ `74dbe2f` (релиз 3.21.4).
 **Автор:** researcher (карта `t_f907fa49`).
 
+> **Обновление 3.25 (2026-12-27).** Исследование ниже (§1–12) описывает
+> состояние на 3.21.5: GigaAM v3 CTC и sherpa-onnx 2.0.1. В 3.25 движок
+> обновлён до **sherpa-onnx 2.0.4**, а нейро-модель заменена на единственную
+> **GigaAM v4 transducer (RNNT) с пунктуацией** (`gigaam-v4-rnnt-punct-int8`,
+> 4 файла, ~236 МБ). Актуальное состояние — в разделе «Implementation status
+> (3.25)» в конце документа; цифры и ссылки §1–12 — историческое обоснование
+> выбора, не текущая поставка.
+
 Пометки: **ДОКАЗАНО** — проверено первоисточником или живым прогоном (указано каким);
 **ГИПОТЕЗА** — следует из логики/доков, но не проверено на устройстве.
 
@@ -496,6 +504,68 @@ JNI, Android AAR, уже в проекте.
    + commons-compress, если берём) не измерен — локальные Gradle-сборки запрещены, гейт только CI.
 9. **Лицензионная чистота Parakeet (CC-BY-4.0) и LFM Open License** в контексте распространения APK —
    требует отдельного решения, если эти модели попадут в поставку.
+
+## Implementation status (3.25 — GigaAM v4)
+
+Shipped in 3.25:
+
+- **Engine AAR:** `composeApp/libs/sherpa-onnx-2.0.4.aar` (sha256 `1a0408dd…05efc`,
+  Apache-2.0) replaces 2.0.1; `composeApp/build.gradle.kts`,
+  `THIRD_PARTY_NOTICES.txt` and `THIRD_PARTY_LICENSES.md` updated.
+- **One neural model:** `gigaam-v4-rnnt-punct-int8` — a GigaAM v4 **transducer
+  (RNNT)** export with punctuation and capitalisation, from
+  `csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28`
+  @ `963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1`. The GigaAM v3 CTC models (punct
+  and plain) are gone from `MODELS` and from the Settings picker.
+- **Four pinned files** in `SherpaSttModels.kt`:
+  `encoder.int8.onnx` (240 077 125 B, `fb46dc31…ce9d`),
+  `decoder.onnx` (4 600 143 B, `af4b2b18…73d2`),
+  `joiner.onnx` (2 712 927 B, `5dd00da8…8aee`),
+  `tokens.txt` (9 982 B, `4af4f592…e923`); ~236 MiB total. The existing
+  download path already iterates over a model's file list, so progress, HTTP
+  `Range` resume, cancellation, SHA-256 verification and the `.verified` marker
+  work for all four.
+- **Recognizer config (RNNT, not CTC):**
+  `FeatureConfig(sampleRate = 16000, featureDim = 64)` (64-bin mel, not 80),
+  `OfflineModelConfig(transducer = OfflineTransducerModelConfig(encoder, decoder,
+  joiner), tokens = …, numThreads = 2, modelType = "nemo_transducer",
+  debug = false)`, `decodingMethod = "modified_beam_search"`, `maxActivePaths = 2`.
+  The old `OfflineNemoEncDecCtcModelConfig` / `nemo_ctc` config is no longer
+  used anywhere.
+- **Migration:** a stored `stt_neural_model` of `gigaam-v3-ctc-punct-int8` or
+  `gigaam-v3-ctc-int8` reads back as `gigaam-v4-rnnt-punct-int8`
+  (`AppSettings.normalizeSttNeuralModel`, applied on load, on save, in
+  `SherpaSttModels.model()`, in the Settings picker and in the mic test), so an
+  upgrading user sees the v4 model selected and the engine keeps routing as
+  before. Legacy `filesDir/stt/gigaam-v3-*` directories are removed only after
+  the v4 download has verified (a failed or cancelled download changes nothing;
+  until the user downloads v4 the unused v3 files sit idle and Vosk remains the
+  offline fallback).
+- **Settings texts** (RU/EN) say «Нейро (GigaAM v4)», «GigaAM v4 (с
+  пунктуацией)» / «GigaAM v4 (with punctuation)» and state that the model
+  (~236 MB) is downloaded from the internet once; the plain-model key and all
+  v3/214 MB mentions are gone.
+- **`docs/features/voice-engines.md`** rewritten for the single v4 model.
+
+Verification for 3.25:
+
+- HF HEAD probes against the pinned revision: all four files answer 200 with
+  content-length equal to the pinned sizes (240 077 125 / 4 600 143 / 2 712 927 /
+  9 982); the three small files were downloaded and SHA-256-checked locally
+  (`af4b2b18…73d2`, `5dd00da8…8aee`, `4af4f592…e923`).
+- `javap` on `sherpa-onnx-2.0.4.aar` confirms `OfflineTransducerModelConfig`,
+  `OfflineModelConfig.transducer`, `OfflineRecognizerConfig.decodingMethod` and
+  `maxActivePaths`; `:androidApp:compileFossDebugKotlin` compiles the Android
+  sources against 2.0.4.
+- Unit tests: `SttSettingsTest` (default id, round-trip, v3→v4 migration for
+  both legacy ids, export exclusion), `SessionRoutedSpeechToTextTest`,
+  `DesktopSpeechToTextRoutingTest`.
+
+Not verified in 3.25: a live download and decode of the v4 model on a device or
+emulator (no adb device was attached during the run) — the runtime config
+matches the model's sherpa-onnx conversion README, and the file digests are
+pinned, but RTF/RSS and recognition quality on a phone still need a manual
+check.
 
 ## Implementation status (3.21.5)
 

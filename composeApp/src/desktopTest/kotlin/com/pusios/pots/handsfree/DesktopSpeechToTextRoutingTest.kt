@@ -17,21 +17,25 @@ class DesktopSpeechToTextRoutingTest {
 
     @Test
     fun systemEngineIsAbsentOnDesktop() {
-        assertNull(createSpeechToText(SttEngine.System, "vosk-ru", "gigaam-v3"))
+        assertNull(createSpeechToText(SttEngine.System, "vosk-ru", NEURAL_MODEL))
     }
 
     @Test
     fun voskEngineUsesDesktopLocalCapture() {
-        assertTrue(createSpeechToText(SttEngine.Vosk, "vosk-ru", "gigaam-v3") is DesktopVoskSpeechToText)
+        assertTrue(createSpeechToText(SttEngine.Vosk, "vosk-ru", NEURAL_MODEL) is DesktopVoskSpeechToText)
     }
 
     @Test
     fun neuralFallsBackToVoskWithExplicitFallback() {
-        val facts = sttRuntimeFacts("gigaam-v3")
+        val facts = sttRuntimeFacts(NEURAL_MODEL)
         assertFalse(facts.neuralModelInstalled, "на desktop нет sherpa-рантайма/модели — не притворяемся")
         val route = routeSttEngine(SttEngine.Neural, facts)
         assertEquals(SttEngine.Vosk, route.engine)
         assertEquals(SttFallback.ModelMissing, route.fallback, "фолбэк объявлен, а не молчаливый")
-        assertTrue(createSpeechToText(SttEngine.Neural, "vosk-ru", "gigaam-v3") is DesktopVoskSpeechToText)
+        assertTrue(createSpeechToText(SttEngine.Neural, "vosk-ru", NEURAL_MODEL) is DesktopVoskSpeechToText)
+    }
+
+    private companion object {
+        const val NEURAL_MODEL = "gigaam-v4-rnnt-punct-int8"
     }
 }

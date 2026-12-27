@@ -18,6 +18,7 @@ class SttSettingsTest {
         val appSettings = AppSettings(MapSettings())
         assertEquals(SttEngine.Vosk, appSettings.getSttEngine())
         assertEquals(AppSettings.DEFAULT_STT_NEURAL_MODEL, appSettings.getSttNeuralModel())
+        assertEquals("gigaam-v4-rnnt-punct-int8", appSettings.getSttNeuralModel())
     }
 
     @Test
@@ -32,11 +33,27 @@ class SttSettingsTest {
         val settings = MapSettings()
         val appSettings = AppSettings(settings)
         appSettings.setSttEngine(SttEngine.Neural)
-        appSettings.setSttNeuralModel("gigaam-v3-ctc-int8")
+        appSettings.setSttNeuralModel("gigaam-v4-rnnt-punct-int8")
 
         val reopened = AppSettings(settings)
         assertEquals(SttEngine.Neural, reopened.getSttEngine())
-        assertEquals("gigaam-v3-ctc-int8", reopened.getSttNeuralModel())
+        assertEquals("gigaam-v4-rnnt-punct-int8", reopened.getSttNeuralModel())
+    }
+
+    @Test
+    fun `stored GigaAM v3 model ids migrate to the v4 model`() {
+        for (legacy in listOf("gigaam-v3-ctc-punct-int8", "gigaam-v3-ctc-int8")) {
+            val settings = MapSettings()
+            settings.putString("stt_neural_model", legacy)
+
+            val appSettings = AppSettings(settings)
+            assertEquals("gigaam-v4-rnnt-punct-int8", appSettings.getSttNeuralModel())
+            assertEquals("gigaam-v4-rnnt-punct-int8", appSettings.sttNeuralModelFlow.value)
+
+            // Saving the legacy id again must not write it back.
+            appSettings.setSttNeuralModel(legacy)
+            assertEquals("gigaam-v4-rnnt-punct-int8", settings.getString("stt_neural_model", ""))
+        }
     }
 
     @Test
@@ -56,7 +73,7 @@ class SttSettingsTest {
     fun `the engine choice stays out of the exported settings`() {
         val appSettings = AppSettings(MapSettings())
         appSettings.setSttEngine(SttEngine.Neural)
-        appSettings.setSttNeuralModel("gigaam-v3-ctc-int8")
+        appSettings.setSttNeuralModel("gigaam-v4-rnnt-punct-int8")
 
         val keys = appSettings.exportToJson(emptyList()).keys
         assertFalse("stt_engine" in keys)

@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.SttEngine
 import com.pusios.pots.handsfree.SttFallback
 import com.pusios.pots.handsfree.routeSttEngine
@@ -60,7 +61,6 @@ import pots.composeapp.generated.resources.settings_stt_model_cancel
 import pots.composeapp.generated.resources.settings_stt_model_delete
 import pots.composeapp.generated.resources.settings_stt_model_download
 import pots.composeapp.generated.resources.settings_stt_model_downloading
-import pots.composeapp.generated.resources.settings_stt_model_gigaam_plain
 import pots.composeapp.generated.resources.settings_stt_model_gigaam_punct
 import pots.composeapp.generated.resources.settings_stt_model_installed
 import pots.composeapp.generated.resources.settings_stt_model_installing
@@ -273,8 +273,11 @@ private fun NeuralModelPicker(
 ) {
     val options = remember(refreshTick) { neuralSttModelOptions() }
     val download = remember(refreshTick) { neuralSttDownloadState() }
-    val route = remember(refreshTick, selectedModel) {
-        routeSttEngine(SttEngine.Neural, sttRuntimeFacts(selectedModel))
+    // A settings file from an earlier release may hold a GigaAM v3 id: the v4
+    // model is the one that runs, so the card shows it selected.
+    val selected = remember(selectedModel) { AppSettings.normalizeSttNeuralModel(selectedModel) }
+    val route = remember(refreshTick, selected) {
+        routeSttEngine(SttEngine.Neural, sttRuntimeFacts(selected))
     }
     var testState by remember { mutableStateOf<MicTestState>(MicTestState.Idle) }
     val scope = rememberCoroutineScope()
@@ -304,7 +307,7 @@ private fun NeuralModelPicker(
     }
 
     options.forEach { option ->
-        val isSelected = option.id == selectedModel
+        val isSelected = option.id == selected
         val isDownloadingThis = download?.modelId == option.id
         Card(
             onClick = { if (!isDownloadingThis) onChangeModel(option.id) },
@@ -465,9 +468,8 @@ private fun NeuralNotice(text: String) {
 
 /** The model name; an id this build does not know (a newer settings file) falls back to the id. */
 @Composable
-private fun neuralModelLabel(id: String): String = when (id) {
-    "gigaam-v3-ctc-punct-int8" -> stringResource(Res.string.settings_stt_model_gigaam_punct)
-    "gigaam-v3-ctc-int8" -> stringResource(Res.string.settings_stt_model_gigaam_plain)
+private fun neuralModelLabel(id: String): String = when (AppSettings.normalizeSttNeuralModel(id)) {
+    AppSettings.DEFAULT_STT_NEURAL_MODEL -> stringResource(Res.string.settings_stt_model_gigaam_punct)
     else -> id
 }
 
