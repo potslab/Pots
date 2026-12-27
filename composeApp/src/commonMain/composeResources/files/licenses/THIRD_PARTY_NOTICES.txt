@@ -53,14 +53,14 @@ License:   GNU General Public License, version 3 (full text below)
 Copyright: Copyright (C) piper-phonemize authors
 Source:    https://github.com/csukuangfj/piper-phonemize/tree/v1.5.9
 
-sherpa-onnx 2.0.1
-Files:     composeApp/libs/sherpa-onnx-2.0.1.aar (libsherpa-onnx-jni.so,
+sherpa-onnx 2.0.4
+Files:     composeApp/libs/sherpa-onnx-2.0.4.aar (libsherpa-onnx-jni.so,
            libsherpa-onnx-c-api.so, libsherpa-onnx-cxx-api.so,
            libonnxruntime.so)
 License:   Apache License, Version 2.0
            https://www.apache.org/licenses/LICENSE-2.0
 Copyright: Copyright (C) sherpa-onnx authors (k2-fsa)
-Source:    https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.1
+Source:    https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
 
 Piper voice ru_RU-irina-medium
 Files:     assets/piper/ru_RU-irina-medium/*

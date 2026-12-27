@@ -33,7 +33,7 @@ The full LGPL-3.0 license text is available at: https://www.gnu.org/licenses/lgp
 Offline speech synthesis and recognition, linked on Android with models shipped in the assets:
 
 - **piper-phonemize v1.5.9** — GPL-3.0, https://github.com/csukuangfj/piper-phonemize (Piper text frontend)
-- **sherpa-onnx 2.0.1** — Apache-2.0, https://github.com/k2-fsa/sherpa-onnx (vendored AAR in `composeApp/libs/`)
+- **sherpa-onnx 2.0.4** — Apache-2.0, https://github.com/k2-fsa/sherpa-onnx (vendored AAR in `composeApp/libs/`)
 - **Piper voice ru_RU-irina-medium** — MIT, https://huggingface.co/rhasspy/piper-voices (bundled in `androidApp/src/main/assets/piper/`)
 - **vosk-android 0.3.47** — Apache-2.0, https://github.com/alphacephei/vosk-api
 - **Vosk model vosk-model-small-ru-0.22** — Apache-2.0, https://alphacephei.com/vosk/models (bundled in `androidApp/src/main/assets/vosk/`)

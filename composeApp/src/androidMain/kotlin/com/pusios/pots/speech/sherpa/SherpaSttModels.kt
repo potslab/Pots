@@ -4,9 +4,10 @@ import android.content.Context
 import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import com.pusios.pots.data.AppSettings
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -16,16 +17,17 @@ import java.security.MessageDigest
 /**
  * The one owner of the neural (sherpa-onnx) speech models on this device.
  *
- * The models are **not** in the APK: each is two files downloaded on first use
- * from the Hugging Face mirror of the upstream sherpa-onnx release, at a pinned
- * revision, and checked against a pinned SHA-256 before the model is marked
- * installed. The runtime that reads them (`libsherpa-onnx-jni.so`) already
- * ships with the app for Piper, so the engine itself adds no native code.
+ * The models are **not** in the APK: the one GigaAM v4 model is four files
+ * (encoder, decoder, joiner, tokens) downloaded on first use from the Hugging
+ * Face mirror of the upstream sherpa-onnx release, at a pinned revision, and
+ * checked against pinned SHA-256 digests before the model is marked installed.
+ * The runtime that reads them (`libsherpa-onnx-jni.so`) already ships with the
+ * app for Piper, so the engine itself adds no native code.
  *
  * One download runs at a time; [progress]/[status] describe it for the settings
  * card. A partially downloaded file is kept under `.part` and resumed with an
  * HTTP `Range` request, so a dropped connection costs the tail, not the whole
- * 214 MB.
+ * 236 MB.
  */
 internal object SherpaSttModels {
     private const val TAG = "SherpaSttModels"
@@ -48,68 +50,66 @@ internal object SherpaSttModels {
         val files: List<ModelFile>,
     )
 
-    private const val MODEL_FILE = "model.int8.onnx"
+    private const val ENCODER_FILE = "encoder.int8.onnx"
+    private const val DECODER_FILE = "decoder.onnx"
+    private const val JOINER_FILE = "joiner.onnx"
     private const val TOKENS_FILE = "tokens.txt"
 
     /** Written last: its presence is what «installed» means. */
     private const val MARKER_FILE = ".verified"
 
     private const val SAMPLE_RATE_HZ = 16_000
-    private const val FEATURE_DIM = 80
+
+    /** GigaAM v4 (NeMo transducer) expects 64-bin mel features, not the CTC 80. */
+    private const val FEATURE_DIM = 64
 
     /** Two threads: four measured slower than two on the same ARM core cluster. */
     private const val THREADS = 2
 
-    /** The GigaAM v3 CTC exports published by the sherpa-onnx project. */
-    private val GIGAAM_PUNCT = "https://huggingface.co/csukuangfj/" +
-        "sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16/resolve/" +
-        "4fb5407ff028a69fec516cdf4c10fac9ddea7c16"
-    private val GIGAAM_PLAIN = "https://huggingface.co/csukuangfj/" +
-        "sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16/resolve/" +
-        "32a4c7cc81809bd132e2d935ab99e9e6ab47fbec"
+    /** GigaAM v4 transducer export (RU/EN, with punctuation) from the sherpa-onnx project. */
+    private val GIGAAM_V4 = "https://huggingface.co/csukuangfj/" +
+        "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28/resolve/" +
+        "963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1"
 
     val MODELS: List<ModelSpec> = listOf(
         ModelSpec(
-            id = "gigaam-v3-ctc-punct-int8",
-            sizeMb = 214,
+            id = AppSettings.DEFAULT_STT_NEURAL_MODEL,
+            sizeMb = 236,
             punctuated = true,
             files = listOf(
                 ModelFile(
-                    name = MODEL_FILE,
-                    url = "$GIGAAM_PUNCT/$MODEL_FILE",
-                    sizeBytes = 224_893_661,
-                    sha256 = "d5fea8df94263c285e54b21e5774b707c707192d3bdbeffd7b1eb07fb6743b35",
+                    name = ENCODER_FILE,
+                    url = "$GIGAAM_V4/$ENCODER_FILE",
+                    sizeBytes = 240_077_125,
+                    sha256 = "fb46dc31e87e4984dae9a2505dceb2cb9bf7b45dc12992dd09425dc0a773ce9d",
+                ),
+                ModelFile(
+                    name = DECODER_FILE,
+                    url = "$GIGAAM_V4/$DECODER_FILE",
+                    sizeBytes = 4_600_143,
+                    sha256 = "af4b2b18119edd8886f7f1707e425fdf6d33b04fecee10694946c097b75073d2",
+                ),
+                ModelFile(
+                    name = JOINER_FILE,
+                    url = "$GIGAAM_V4/$JOINER_FILE",
+                    sizeBytes = 2_712_927,
+                    sha256 = "5dd00da87105cefba92ee239a04d6e1fdb8b22c3e8240223aa435da732828aee",
                 ),
                 ModelFile(
                     name = TOKENS_FILE,
-                    url = "$GIGAAM_PUNCT/$TOKENS_FILE",
-                    sizeBytes = 2_007,
-                    sha256 = "142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd",
-                ),
-            ),
-        ),
-        ModelSpec(
-            id = "gigaam-v3-ctc-int8",
-            sizeMb = 214,
-            punctuated = false,
-            files = listOf(
-                ModelFile(
-                    name = MODEL_FILE,
-                    url = "$GIGAAM_PLAIN/$MODEL_FILE",
-                    sizeBytes = 224_721_476,
-                    sha256 = "f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec",
-                ),
-                ModelFile(
-                    name = TOKENS_FILE,
-                    url = "$GIGAAM_PLAIN/$TOKENS_FILE",
-                    sizeBytes = 196,
-                    sha256 = "17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2",
+                    url = "$GIGAAM_V4/$TOKENS_FILE",
+                    sizeBytes = 9_982,
+                    sha256 = "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923",
                 ),
             ),
         ),
     )
 
-    fun model(id: String): ModelSpec = MODELS.firstOrNull { it.id == id } ?: MODELS[0]
+    /** Directories of the GigaAM v3 models earlier releases downloaded. */
+    private val LEGACY_MODEL_IDS = listOf("gigaam-v3-ctc-punct-int8", "gigaam-v3-ctc-int8")
+
+    /** Unknown and legacy ids resolve to the single model this build ships. */
+    fun model(id: String): ModelSpec = MODELS.firstOrNull { it.id == AppSettings.normalizeSttNeuralModel(id) } ?: MODELS[0]
 
     private val lock = Any()
     private val loaded = HashMap<String, OfflineRecognizer>()
@@ -205,6 +205,10 @@ internal object SherpaSttModels {
             progress = 100
             status = "installed"
             Log.i(TAG, "neural model installed: ${spec.id}")
+            // The v3 model this replaces is never read again: drop its files
+            // only now, after the v4 install verified, so a failed download
+            // leaves the device exactly as it was.
+            removeLegacyModels(ctx)
             return true
         } catch (t: Throwable) {
             Log.w(TAG, "download failed: ${spec.id}", t)
@@ -212,6 +216,16 @@ internal object SherpaSttModels {
             return false
         } finally {
             installingId = null
+        }
+    }
+
+    /** Removes the directories of GigaAM v3 models downloaded by earlier releases. */
+    private fun removeLegacyModels(ctx: Context) {
+        for (legacyId in LEGACY_MODEL_IDS) {
+            val legacyDir = File(ctx.filesDir, "stt/$legacyId")
+            if (legacyDir.isDirectory && legacyDir.deleteRecursively()) {
+                Log.i(TAG, "removed legacy neural model: $legacyId")
+            }
         }
     }
 
@@ -241,12 +255,18 @@ internal object SherpaSttModels {
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE_HZ, featureDim = FEATURE_DIM),
             modelConfig = OfflineModelConfig(
-                nemo = OfflineNemoEncDecCtcModelConfig(model = File(d, MODEL_FILE).absolutePath),
+                transducer = OfflineTransducerModelConfig(
+                    encoder = File(d, ENCODER_FILE).absolutePath,
+                    decoder = File(d, DECODER_FILE).absolutePath,
+                    joiner = File(d, JOINER_FILE).absolutePath,
+                ),
                 tokens = File(d, TOKENS_FILE).absolutePath,
                 numThreads = THREADS,
-                modelType = "nemo_ctc",
+                modelType = "nemo_transducer",
                 debug = false,
             ),
+            decodingMethod = "modified_beam_search",
+            maxActivePaths = 2,
         )
         // assetManager must stay null: the model lives in filesDir, not in
         // assets. With a non-null one, sherpa-onnx sends every path through

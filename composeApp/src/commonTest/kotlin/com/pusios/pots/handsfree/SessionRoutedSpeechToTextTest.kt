@@ -22,7 +22,7 @@ class SessionRoutedSpeechToTextTest {
     ) = SessionRoutedSpeechToText(
         requested = requested,
         voskModelId = "vosk-small",
-        neuralModelId = "gigaam-v3-ctc-punct-int8",
+        neuralModelId = "gigaam-v4-rnnt-punct-int8",
         facts = { facts },
         create = { engine, _, _ ->
             if (!available) {

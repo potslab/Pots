@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 
 /**
  * Speech recognition for the hands-free dialogue loop, backed by a sherpa-onnx
- * neural model (GigaAM v3 by default).
+ * neural model (GigaAM v4, transducer, with punctuation).
  *
  * Fully offline once the model is downloaded, and the most accurate of the
  * three engines on Russian. It is an **offline** (window) recognizer — no

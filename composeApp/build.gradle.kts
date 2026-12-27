@@ -187,7 +187,7 @@ kotlin {
                 // Piper offline TTS: sherpa-onnx runtime (vendored AAR, GitHub
                 // releases have no Maven coordinate) + the piper-phonemize text
                 // frontend (JitPack, see settings.gradle.kts).
-                implementation(files("libs/sherpa-onnx-2.0.1.aar"))
+                implementation(files("libs/sherpa-onnx-2.0.4.aar"))
                 implementation("com.github.csukuangfj.piper-phonemize:piper-phonemize:v1.5.9")
             }
         }

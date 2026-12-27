@@ -1,11 +1,11 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-11-28
+**Last verified:** 2026-12-27
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
 Ирина), and **Vosk** recognizes speech. A third recognition engine — the
-sherpa-onnx **neural** model (GigaAM v3), downloaded on first use — is the most
+sherpa-onnx **neural** model (GigaAM v4), downloaded on first use — is the most
 accurate of the three on Russian. The system engines remain available as
 alternatives in the settings.
 
@@ -59,10 +59,11 @@ the engine and, for the two offline engines, the model:
 
 - **Vosk (офлайн)** — the default. The small Russian model ships inside the
   APK and is unpacked on first use, so recognition works with no network.
-- **Нейро (GigaAM v3)** — the sherpa-onnx engine with a Russian GigaAM v3 CTC
-  model: the most accurate of the three on Russian, and it adds no native code,
-  because the runtime is already in the APK for Piper. The model is **not** in
-  the APK — it is downloaded on first use and verified before it is used.
+- **Нейро (GigaAM v4)** — the sherpa-onnx engine with a Russian GigaAM v4
+  transducer (RNNT) model with punctuation and capitalisation: the most accurate
+  of the three on Russian, and it adds no native code, because the runtime is
+  already in the APK for Piper. The model is **not** in the APK — it is
+  downloaded from the internet on first use and verified before it is used.
 - **Системное** — the device's own recognition service.
 
 Three Vosk models are selectable:
@@ -79,21 +80,35 @@ pick up the chosen engine and model the next time a session starts.
 
 ### The neural model
 
-Two GigaAM v3 CTC exports are selectable. Both are Russian-only, ~214 MB
-installed, and live in `filesDir/stt/<model-id>/`:
+One model is selectable: `gigaam-v4-rnnt-punct-int8`, a Russian GigaAM v4
+transducer (RNNT) export **with punctuation and capitalisation**, ~236 MB
+installed, living in `filesDir/stt/<model-id>/`. The earlier GigaAM v3 models
+(punctuated and plain) were removed in 3.25; a stored v3 id is normalised to
+the v4 id on read in `AppSettings` and in `SherpaSttModels.model()`.
 
-| Model | Punctuation | Source (pinned revision) |
+| Model | Task / features | Source (pinned revision) |
 |---|---|---|
-| `gigaam-v3-ctc-punct-int8` (default) | yes, with capitalisation | `csukuangfj/sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16` |
-| `gigaam-v3-ctc-int8` | no | `csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16` |
+| `gigaam-v4-rnnt-punct-int8` (default and only) | transducer (RNNT), 64-bin mel, punctuation + capitalisation | `csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28` @ `963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1` |
 
-Each model is two files (`model.int8.onnx`, `tokens.txt`) fetched from the
-Hugging Face mirror of the upstream sherpa-onnx release at a pinned commit, with
-the size and SHA-256 pinned in the code. The card shows the size **before** the
-download, a progress bar with `Отменить` while it runs, and `Удалить` once the
-model is installed. A dropped connection resumes with an HTTP `Range` request
-from the byte it stopped at; a checksum mismatch deletes the file and starts it
-over, so a half-downloaded model can never be marked installed.
+The model is four files — `encoder.int8.onnx` (240 077 125 B),
+`decoder.onnx` (4 600 143 B), `joiner.onnx` (2 712 927 B) and `tokens.txt`
+(9 982 B) — fetched from the Hugging Face mirror of the upstream sherpa-onnx
+release at a pinned commit, with the size and SHA-256 of every file pinned in
+`SherpaSttModels.kt`. The recognizer is built with
+`OfflineRecognizerConfig(featConfig = FeatureConfig(sampleRate = 16000,
+featureDim = 64), modelConfig = OfflineModelConfig(transducer =
+OfflineTransducerModelConfig(encoder, decoder, joiner), tokens = …,
+numThreads = 2, modelType = "nemo_transducer", debug = false),
+decodingMethod = "modified_beam_search", maxActivePaths = 2)`.
+
+The card shows the size **before** the download, a progress bar with `Отменить`
+while it runs, and `Удалить` once the model is installed. A dropped connection
+resumes with an HTTP `Range` request from the byte it stopped at; a checksum
+mismatch deletes the file and starts it over, so a half-downloaded model can
+never be marked installed. Legacy `filesDir/stt/gigaam-v3-*` directories are
+deleted only after the v4 install has verified; until then they simply sit
+unused (the runtime never reads them and the bundled Vosk keeps offline
+recognition working).
 
 `Проверить на микрофоне` records three seconds and transcribes them with the
 selected engine, through the same routing and the same decode path the dialogue
@@ -129,9 +144,11 @@ pause, and appends each decoded phrase to the transcript.
 
 The decode runs inline on the microphone read loop, so audio is not drained
 while a phrase is being transcribed. It fires inside the 3 s silence window
-that preceded it and costs RTF 0.14 on ARM (≈0.2 s for a short phrase), so on a
-phone this is not visible; a very long phrase on a slow device could lose the
-beginning of the next one. Moving the decode off the read loop is a follow-up.
+that preceded it; the v3 CTC export cost RTF 0.14 on ARM (≈0.2 s for a short
+phrase), and the v4 transducer has not been measured on a phone yet. On a
+phone the pause usually hides the decode; a very long phrase on a slow device
+could lose the beginning of the next one. Moving the decode off the read loop
+is a follow-up.
 
 ## Size and licensing
 
@@ -142,12 +159,12 @@ links, and the model itself is a download.
 
 | Component | Version | License |
 |---|---|---|
-| sherpa-onnx runtime (vendored AAR, `composeApp/libs/`) | 2.0.1 | Apache 2.0 |
+| sherpa-onnx runtime (vendored AAR, `composeApp/libs/`) | 2.0.4 | Apache 2.0 |
 | piper-phonemize (JitPack `com.github.csukuangfj.piper-phonemize`) | v1.5.9 | **GPL v3.0** |
 | Piper voice `ru_RU-irina-medium` | — | MIT (Piper voice; dataset RHVoice-derived) |
 | vosk-android | 0.3.47 | Apache 2.0 |
 | Vosk models | 0.22 / 0.15 / 0.42 | Apache 2.0 |
-| GigaAM v3 CTC models (downloaded on first use, not in the APK) | 2025-12-16 | MIT |
+| GigaAM v4 transducer model (downloaded on first use, not in the APK) | 2026-11-28 | MIT |
 
 Note the GPL: `piper-phonemize` is GPLv3, and Pots links it on Android. That
 is compatible with Pots because the app itself is open source and the combined
@@ -173,6 +190,6 @@ redistribution of the Android build.
 | `composeApp/src/commonMain/.../ui/settings/SttMicTest.kt` | The Settings «проверить на микрофоне» button backend |
 | `composeApp/src/androidMain/.../handsfree/VoskSpeechToText.kt` | Vosk-backed recognizer (audio capture + endpointing) |
 | `composeApp/src/androidMain/.../companion/cophone/CoPhoneTts.kt` | Cube dialogue TTS, Piper-first with system fallback |
-| `composeApp/libs/sherpa-onnx-2.0.1.aar` | Vendored sherpa-onnx Android runtime |
+| `composeApp/libs/sherpa-onnx-2.0.4.aar` | Vendored sherpa-onnx Android runtime |
 | `androidApp/src/main/assets/piper/ru_RU-irina-medium/` | Bundled voice (onnx, tokens, config) |
 | `androidApp/src/main/assets/vosk/vosk-model-small-ru-0.22.zip` | Bundled default Vosk model |
