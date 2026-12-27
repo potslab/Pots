@@ -25,6 +25,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,10 +44,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.pusios.pots.data.AppSettings
+import com.pusios.pots.data.SttEngine
+import com.pusios.pots.handsfree.createSessionRoutedSpeechToText
 import com.pusios.pots.isImageCompressionSupported
 import com.pusios.pots.media.AudioFlow
 import com.pusios.pots.media.MediaKind
@@ -67,16 +72,21 @@ import com.pusios.pots.media.qualitySelectorAxis
 import com.pusios.pots.media.videoEditingPlatformSupported
 import com.pusios.pots.readAppStorageBytes
 import com.pusios.pots.saveFileToDevice
+import com.pusios.pots.tools.AppPermission
+import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.ui.handCursor
 import com.pusios.pots.ui.potsik.PotsikAnchor
 import com.pusios.pots.ui.potsik.PotsikAnchorKind
+import com.pusios.pots.ui.rememberPermissionLauncher
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import io.github.vinceglb.filekit.name
 import io.github.vinceglb.filekit.readBytes
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 
 @Composable
 fun MediaStudioScreenFull(
@@ -147,6 +157,46 @@ fun MediaStudioScreenFull(
     val mode by viewModel.mode.collectAsState()
     val promptKey = mediaDraftKey(mode, audioFlow)
     val prompt = drafts[promptKey].orEmpty()
+
+    // Voice input into the prompt field (3.25): the active STT engine/model from
+    // settings, a manual dictation session with no auto-send. Recognised text is
+    // appended to the draft of the current mode (plain string drafts keep no
+    // cursor offset across the dock and the sheet). The recognizer is created
+    // per engine selection and released with the screen.
+    val isPreview = LocalInspectionMode.current
+    val appSettings: AppSettings? = if (!isPreview) koinInject() else null
+    val sttEngine by (appSettings?.sttEngineFlow ?: remember { MutableStateFlow(SttEngine.System) }).collectAsState()
+    val sttVoskModel by (appSettings?.sttVoskModelFlow ?: remember { MutableStateFlow(AppSettings.DEFAULT_STT_VOSK_MODEL) }).collectAsState()
+    val sttNeuralModel by (appSettings?.sttNeuralModelFlow ?: remember { MutableStateFlow(AppSettings.DEFAULT_STT_NEURAL_MODEL) }).collectAsState()
+    val speechToText = remember(sttEngine, sttVoskModel, sttNeuralModel, isPreview) {
+        if (isPreview) null else createSessionRoutedSpeechToText(sttEngine, sttVoskModel, sttNeuralModel)
+    }
+    val dictation = remember(speechToText, scope) { MediaDictationController(scope, speechToText) }
+    val dictationState by dictation.state.collectAsState()
+    DisposableEffect(speechToText) {
+        val controller = dictation
+        onDispose {
+            controller.cancel()
+            speechToText?.cancel()
+            speechToText?.release()
+        }
+    }
+    // Switching mode/flow closes the session and restores the draft of the old one.
+    LaunchedEffect(mode, audioFlow) { dictation.cancel() }
+    val startDictation = {
+        dictation.start(prompt, onDraft = { viewModel.setDraft(mode, audioFlow, it) })
+    }
+    val requestMicPermission = rememberPermissionLauncher { granted ->
+        if (granted) startDictation() else dictation.onPermissionDenied()
+    }
+    val onMicClick: () -> Unit = {
+        when {
+            dictationState.isListening -> dictation.stop()
+            PermissionController(AppPermission.RECORD_AUDIO).hasPermission() -> startDictation()
+            else -> requestMicPermission("android.permission.RECORD_AUDIO")
+        }
+    }
+    val micState = if (dictation.isSupported) dictationState else null
     var canvasScale by remember { mutableFloatStateOf(1f) }
     var canvasOffset by remember { mutableStateOf(Offset.Zero) }
     // Text editing. The panel lives in the bottom bar — part of the layout — so
@@ -458,11 +508,14 @@ fun MediaStudioScreenFull(
                             }
                         },
                         onEnhancePrompt = {
-                            viewModel.enhancePrompt(prompt) { viewModel.setDraft(mode, audioFlow, it) }
+                            viewModel.enhancePrompt(prompt)
                         },
                         onExpand = { showExpandedPrompt = true },
                         createEnabled = !overLimit,
                         overLimitNote = if (overLimit) "Лимит модели: $promptLimit символов" else null,
+                        micState = micState,
+                        onMicClick = onMicClick,
+                        onMicCancel = { dictation.cancel() },
                     )
                 }
             }
@@ -814,9 +867,12 @@ fun MediaStudioScreenFull(
                 }
             },
             onEnhancePrompt = {
-                viewModel.enhancePrompt(prompt) { viewModel.setDraft(mode, audioFlow, it) }
+                viewModel.enhancePrompt(prompt)
             },
             onDismiss = { showExpandedPrompt = false },
+            micState = micState,
+            onMicClick = onMicClick,
+            onMicCancel = { dictation.cancel() },
         )
     }
 

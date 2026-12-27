@@ -1019,6 +1019,16 @@
     <string name="media_section_images">Images</string>
     <string name="media_section_video">Video</string>
     <string name="media_section_audio">Audio</string>
+    <string name="media_voice_input">Voice input</string>
+    <string name="media_voice_input_stop">Stop voice input</string>
+    <string name="media_voice_input_cancel">Cancel voice input</string>
+    <string name="media_voice_input_error">Voice input error</string>
+    <string name="media_voice_error_permission">No microphone access — allow audio recording in settings</string>
+    <string name="media_voice_error_unavailable">Speech recognition unavailable: the engine or model is not installed</string>
+    <string name="media_voice_error_service">Speech recognition service is unavailable</string>
+    <string name="media_voice_error_nomatch">Nothing recognized — try again</string>
+    <string name="media_voice_error_timeout">Speech recognition is not responding</string>
+    <string name="media_voice_error_failed">Could not recognize speech</string>
     <string name="pots_build_open">Open Pots Build</string>
     <string name="pots_build_title">Pots Build</string>
     <string name="pots_build_exit_content_description">Exit Pots Build</string>

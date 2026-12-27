@@ -56,6 +56,10 @@ internal fun MediaPromptSheet(
     onCreate: () -> Unit,
     onEnhancePrompt: () -> Unit,
     onDismiss: () -> Unit,
+    /** Voice input state; null hides the mic button (platform without a recognizer). */
+    micState: MediaDictationUiState? = null,
+    onMicClick: () -> Unit = {},
+    onMicCancel: () -> Unit = {},
 ) {
     val overLimit = promptLimit != null && prompt.length > promptLimit
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -98,6 +102,20 @@ internal fun MediaPromptSheet(
             )
             Spacer(Modifier.size(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (micState != null) {
+                    MediaMicButton(
+                        state = micState,
+                        onClick = onMicClick,
+                        onCancel = onMicCancel,
+                        size = 40.dp,
+                        iconSize = 18.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    if (micState.isListening) {
+                        MediaMicCancelButton(onCancel = onMicCancel, size = 40.dp, iconSize = 18.dp)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                }
                 Surface(
                     onClick = onEnhancePrompt,
                     enabled = !isEnhancing,
@@ -123,10 +141,16 @@ internal fun MediaPromptSheet(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
+                val micError = micState?.error
+                val statusText = when {
+                    overLimit -> "Текст длиннее лимита модели"
+                    micError != null -> mediaDictationErrorMessage(micError)
+                    else -> "Переносы строк сохраняются"
+                }
                 Text(
-                    if (overLimit) "Текст длиннее лимита модели" else "Переносы строк сохраняются",
+                    statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (overLimit || micError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
