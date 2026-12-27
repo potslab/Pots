@@ -5,12 +5,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Пятиминутная ручная диктовка: внутренняя нарезка 15 с (профиль
+ * Пятиминутная ручная диктовка: внутренняя нарезка 30 с (профиль
  * [RecognitionProfile.ManualDictation]) не должна обрезать слова, повторять
  * текст или растить память сессии. PCM синтетический, декодер подменён —
  * модель и микрофон не нужны.
  *
- * Слова идут без пауз ≥ 300 мс, поэтому единственный способ закрыть сегмент —
+ * Слова идут без пауз ≥ 1,2 с, поэтому единственный способ закрыть сегмент —
  * предел: рез обязан попасть в паузу между словами.
  */
 class StreamingDictationFiveMinuteTest {
@@ -30,7 +30,7 @@ class StreamingDictationFiveMinuteTest {
         val windows = mutableListOf<Pair<DictationWindowKind, ByteArray>>()
         val session = StreamingDictationSession(
             decodeWindow = decoder,
-            maxSegmentMs = RecognitionProfile.ManualDictation.segmentMs,
+            policy = DictationSegmentPolicy.forProfile(RecognitionProfile.ManualDictation.segmentMs),
         )
         session.onDecodedWindow = { kind, bytes -> windows += kind to bytes }
 
@@ -47,7 +47,7 @@ class StreamingDictationFiveMinuteTest {
         }
         val final = session.onFinalPcm()
 
-        // Текст без повторов и обрезков: 15-с рез не рвёт слово.
+        // Текст без повторов и обрезков: 30-с рез не рвёт слово.
         assertEquals(words, tokens(final), "каждое слово ровно один раз и в порядке речи")
 
         // Каждый сэмпл ушёл в декодер ровно один раз: Segment+Final окна
@@ -58,12 +58,14 @@ class StreamingDictationFiveMinuteTest {
         assertEquals(pcm.size, decodedBytes, "Segment+Final окна покрывают PCM целиком")
 
         val commits = windows.filter { it.first == DictationWindowKind.Segment }.map { it.second.size }
-        assertTrue(commits.size >= 18, "пятиминутная запись режется на ~15-с сегменты: ${commits.size}")
-        val limitBytes = 15_000 * SyntheticSpeaker.BYTES_PER_MS
-        val minBytes = 13_000 * SyntheticSpeaker.BYTES_PER_MS
+        assertTrue(commits.size >= 8, "пятиминутная запись режется на 25–30-с сегменты: ${commits.size}")
+        val limitBytes = 30_000 * SyntheticSpeaker.BYTES_PER_MS
+        // Рез по пределу идёт по последней паузе перед ним; при ритме слов
+        // 5 с она бывает на 25 с, а не ровно на 30-й.
+        val minBytes = 24_000 * SyntheticSpeaker.BYTES_PER_MS
         for (bytes in commits) {
-            assertTrue(bytes <= limitBytes, "сегмент $bytes байт больше 15 с")
-            assertTrue(bytes >= minBytes, "сегмент $bytes байт заметно короче 15 с")
+            assertTrue(bytes <= limitBytes, "сегмент $bytes байт больше 30 с")
+            assertTrue(bytes >= minBytes, "сегмент $bytes байт заметно короче 30 с")
         }
     }
 }

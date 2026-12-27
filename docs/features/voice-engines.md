@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-27
+**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, speech-run predicate — windows without 6 bright frames in a row are never decoded, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
@@ -94,12 +94,15 @@ The model is four files — `encoder.int8.onnx` (240 077 125 B),
 `decoder.onnx` (4 600 143 B), `joiner.onnx` (2 712 927 B) and `tokens.txt`
 (9 982 B) — fetched from the Hugging Face mirror of the upstream sherpa-onnx
 release at a pinned commit, with the size and SHA-256 of every file pinned in
-`SherpaSttModels.kt`. The recognizer is built with
-`OfflineRecognizerConfig(featConfig = FeatureConfig(sampleRate = 16000,
-featureDim = 64), modelConfig = OfflineModelConfig(transducer =
-OfflineTransducerModelConfig(encoder, decoder, joiner), tokens = …,
-numThreads = 2, modelType = "nemo_transducer", debug = false),
-decodingMethod = "modified_beam_search", maxActivePaths = 2)`.
+`SherpaSttModels.kt`. The recognizer parameters live in the pure-Kotlin
+`SherpaSttConfig.GigaAmV4` (`commonMain/.../speech/SherpaSttConfig.kt`):
+`sampleRateHz = 16 000`, `featureDim = 64`, `numThreads = 2`,
+`modelType = "nemo_transducer"`, `decodingMethod = "modified_beam_search"`,
+`maxActivePaths = 2`, `blankPenalty = 0`, `dither = 0`; Android maps them into
+`OfflineRecognizerConfig` (transducer encoder/decoder/joiner + tokens, asset
+manager null). The values were re-checked by A/B against greedy/beam 4/8,
+blank penalty −1…+2, 1/2/4 threads and tail padding in 3.26 — see
+`stt-tts-engines.md` «Implementation status (3.26)».
 
 The card shows the size **before** the download, a progress bar with `Отменить`
 while it runs, and `Удалить` once the model is installed. A dropped connection
@@ -137,18 +140,47 @@ built: `SessionRoutedSpeechToText` swaps the engine when the answer changed, so
 a model downloaded while the chat or the pill is open is used by the next
 phrase instead of after a restart.
 
-The neural engine is an **offline** recognizer — it transcribes a phrase that
-has already ended, so there are no word-by-word partials. The session keeps
-Vosk's end-of-speech rules (3 s of silence, 120 s cap), keeps listening after a
-pause, and appends each decoded phrase to the transcript.
+The neural engine is an **offline full-context** recognizer — it transcribes a
+phrase that has already ended, so there are no word-by-word streaming partials.
+Since 3.26 the session is built around that instead of cutting it the way a
+streaming engine is cut:
 
-The decode runs inline on the microphone read loop, so audio is not drained
-while a phrase is being transcribed. It fires inside the 3 s silence window
-that preceded it; the v3 CTC export cost RTF 0.14 on ARM (≈0.2 s for a short
-phrase), and the v4 transducer has not been measured on a phone yet. On a
-phone the pause usually hides the decode; a very long phrase on a slow device
-could lose the beginning of the next one. Moving the decode off the read loop
-is a follow-up.
+- **Windows.** A segment grows to the whole utterance up to **30 s** (≈960 KB
+  PCM) and is closed by its own silent state: a phrase pause of **1.2 s**
+  after at least 4 s of speech, or the 30 s limit. The limit cut prefers the
+  last real pause (≥ 120 ms of silence that has speech before it) before it,
+  so words are not split; only speech with no pause at all falls back to the
+  quietest 20 ms frame in the last 3 s. The old 300 ms pause / 12 s limit
+  mangled boundaries (GigaAM v4 is trained on a complete utterance).
+- **A window without a speech run is never decoded.** The predicate is a
+  **speech run**: ≥ 6 consecutive 20 ms frames with RMS ≥ `silenceRms = 250`
+  (120 ms). A window/segment without one is committed/finalised as `""`
+  without a decoder call: GigaAM v4 answers 0.2–2.5 s of room noise with
+  «Okay.»/«Yeah.», which used to become an extra word at the end of a phrase.
+  «Every frame below 250» was not enough: in brown noise (RMS 150) single
+  outliers above 250 land in almost every 2 s window (max run 4 in 120 s,
+  max run 1–2 in a 2.2 s tail) and the tail was decoded again. A segment
+  without a speech run is dropped at the memory limit instead of being cut
+  (the old limit cut produced 20 ms windows on every 64 ms chunk — 1408
+  decodes in 120 s of silence; 0 now on room noise with outliers).
+- **Decode off the microphone thread.** The read loop only queues 2 KB PCM
+  chunks (~4 min bounded queue); a separate decode thread feeds
+  `StreamingDictationSession`. A slow decode adds latency, never dropped audio
+  — decoding inline on the read loop was the instability source.
+- **Partial preview.** The word-level preview updates at 1 s, then 2, 4, 8,
+  16 s of the segment (the step grows with the window so partial decoding
+  costs about RTF); the last word is held back, and partials never commit
+  text. Partials on a silent prefix are skipped. `onFinalPcm` decodes the
+  remainder on the same worker thread.
+- **End of speech** still uses Vosk's rules (3 s of silence, 120 s cap), and
+  `stop()` lets the queued tail finish; `cancel()` discards it. Continuous
+  sessions (Пин) and manual dictation get finished fragments through
+  `onSegment` as before.
+
+Decode cost on the desktop CPU (2 threads): RTF ≈ 0.18–0.22 for 11–60 s of
+speech; the phone has not been measured yet. The first hypothesis on screen
+appears after 1 s of speech, but while a long window is being decoded the
+preview lags behind live speech — the audio is queued, not lost.
 
 ## Size and licensing
 
@@ -183,9 +215,11 @@ redistribution of the Android build.
 | `composeApp/src/commonMain/.../ui/settings/PiperVoiceTest.kt` | The Settings "test the voice" button backend |
 | `composeApp/src/commonMain/.../ui/settings/GeneralSettings.kt` | Engine cards, voice row and test button UI |
 | `composeApp/src/androidMain/.../speech/vosk/VoskModels.kt` | Vosk model registry, asset install and download |
-| `composeApp/src/androidMain/.../speech/sherpa/SherpaSttModels.kt` | Neural model registry (pinned URL/size/SHA-256), resumable download, verified install, recognizer cache |
+| `composeApp/src/androidMain/.../speech/sherpa/SherpaSttModels.kt` | Neural model registry (pinned URL/size/SHA-256), resumable download, verified install, recognizer cache, config builder |
+| `composeApp/src/commonMain/.../speech/SherpaSttConfig.kt` | Pure-Kotlin sherpa recognizer parameters (A/B-chosen: 64 mel, beam 2, 2 threads, zero penalties) |
+| `composeApp/src/commonMain/.../handsfree/StreamingDictation.kt` | Offline-window session: `DictationSegmentPolicy` (30 s / 1.2 s pause), segmentation, partial cadence, text commits |
 | `composeApp/src/commonMain/.../handsfree/SpeechEngineRouting.kt` | The single engine decision (model present? enough memory?) shared by every consumer |
-| `composeApp/src/androidMain/.../handsfree/SherpaSpeechToText.kt` | Neural recognizer (audio capture, phrase buffering, offline decode) |
+| `composeApp/src/androidMain/.../handsfree/SherpaSpeechToText.kt` | Neural recognizer (capture thread + decode worker thread, phrase buffering, offline decode) |
 | `composeApp/src/androidMain/.../handsfree/AudioPcm.kt` | Microphone level and PCM→float conversion shared by the offline engines |
 | `composeApp/src/commonMain/.../ui/settings/SttMicTest.kt` | The Settings «проверить на микрофоне» button backend |
 | `composeApp/src/androidMain/.../handsfree/VoskSpeechToText.kt` | Vosk-backed recognizer (audio capture + endpointing) |

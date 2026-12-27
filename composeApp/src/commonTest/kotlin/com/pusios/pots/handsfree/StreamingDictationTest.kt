@@ -126,10 +126,28 @@ class StreamingDictationTest {
 
     @Test
     fun segmentLimitDefaultsToEngineWindowAndHonoursTheRequestedValue() {
-        // 0 — дефолт движка (12 с), 15 с — ручная диктовка; расчёт maxSegmentBytes
-        // остаётся арифметикой байт на миллисекунду.
-        assertEquals(12_000, StreamingDictationSession(decodeWindow = { "" }).maxSegmentBytes / 32)
-        assertEquals(15_000, StreamingDictationSession(decodeWindow = { "" }, maxSegmentMs = 15_000).maxSegmentBytes / 32)
+        // 0 — дефолт движка (30 с полного высказывания GigaAM v4), профиль
+        // ручной диктовки просит 30 с; расчёт maxSegmentBytes остаётся
+        // арифметикой байт на миллисекунду.
+        assertEquals(30_000, StreamingDictationSession(decodeWindow = { "" }).maxSegmentBytes / 32)
+        assertEquals(
+            20_000,
+            StreamingDictationSession(
+                decodeWindow = { "" },
+                policy = DictationSegmentPolicy(maxSegmentMs = 20_000),
+            ).maxSegmentBytes / 32,
+        )
+    }
+
+    @Test
+    fun partialCadenceDoublesWithTheWindowInsteadOfDecodingEverySecond() {
+        // Partial — предпросмотр. Декод всего окна на каждый 1 с речи
+        // пережигает CPU и не успевает за микрофоном, поэтому шаг растёт
+        // вместе с окном: 1 → 2 → 4 → 8 → 16 с.
+        val decoder = FakeDecoder()
+        val s = session(decoder)
+        repeat(16) { s.onPcm(speech(1_000)) }
+        assertEquals(5, decoder.calls, "partial на 1, 2, 4, 8 и 16 с — пять декодов за 16 с речи")
     }
 
     @Test
@@ -140,7 +158,7 @@ class StreamingDictationTest {
         val segments = mutableListOf<Triple<String, Long, Long>>()
         val s = StreamingDictationSession(
             decodeWindow = SyntheticWindowDecoder(speaker),
-            minSegmentMs = 800,
+            policy = DictationSegmentPolicy(minSegmentMs = 800, trailingSilenceMs = 300),
             emitSegments = true,
             onSegment = { text, startMs, endMs -> segments += Triple(text, startMs, endMs) },
         )

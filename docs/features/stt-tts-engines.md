@@ -505,6 +505,176 @@ JNI, Android AAR, уже в проекте.
 9. **Лицензионная чистота Parakeet (CC-BY-4.0) и LFM Open License** в контексте распространения APK —
    требует отдельного решения, если эти модели попадут в поставку.
 
+## Implementation status (3.26 — GigaAM v4 quality fix)
+
+Shipped in 3.26 (base 3.25.0, commit on `feat/3.26-stt-v4-quality`):
+
+**Root cause (measured).** The v4 model itself was not the problem: decoding
+`example.wav` from the pinned HF repo (11.29 s) with the same sherpa-onnx 2.0.4
+and the same files returns the reference text. Two properties of the *session*
+around the offline model were:
+
+1. **Full-context audio was cut into short non-overlapping windows.** The
+   session closed a segment after 4 s of speech + a 300 ms pause, and at a
+   hard 12 s limit on the frame of lowest energy in the last 3 s. GigaAM v4 is
+   an offline full-context model; every cut through speech corrupts both sides
+   of the boundary. Reproduced with sherpa-onnx 2.0.4 (Python, same config as
+   Android) on `test_wavs/example.wav`:
+   * pause of 0.6 s inserted at 5.5 s, old policy → `«…любви... Смотрит…»`
+     (the window cut `Посмотрит` in half; whole phrase → `«…любви Посмотрит…»`);
+   * pause at 8.0 s, old policy → `«На песни грешной. Мои…»` instead of
+     `«На песни грешные мои»` (word split across two windows);
+   * 35.1 s of speech (three copies with 0.6 s gaps), old max-cut at 12 s →
+     `«…Ты сладкой…»`, `«…Этом любви…»` (suffix junk at the cut);
+   * Piper TTS phrase «Открой заметки и запиши: купить молоко, хлеб, сыр и
+     что-нибудь к чаю.» with 3.4 s room silence, old policy cut at the comma →
+     `«…купить молоко, хлеб. Сыр…»` (comma lost, «Сыр» capitalised).
+2. **Windows made of silence (or room noise) were decoded.** GigaAM v4 on
+   0.2–2.5 s of sub-threshold room noise (RMS ≈ 150 i16) answers with a word
+   instead of nothing — «Yeah.» at 0.2 s, 0.4 s and «Okay.» at 0.6 s, 1.0 s on
+   the uniform ±260 probe; the reviewer measured 5/5 non-empty on brown noise
+   0.2–1.4 s and 10/10 on 1.0 s white noise. The session closed a segment by
+   its 1.2 s trailing pause and then decoded the all-silent remainder in
+   `onFinalPcm` — that is the extra word at the end of a phrase. Reproduced on
+   `tts/p2.wav` (4.71 s) + 0.98 s of room noise (seed 7): old policy →
+   `Segment 4480 ms` + `Final 1214 ms` → final `«Напомни мне завтра утром
+   позвонить в поликлинику и записаться к врачу. Okay.»`; the same with 1.0 s
+   noise. (The reviewer's brown-noise case `p2.wav + 3 s` had `Final 2193 ms` →
+   «Okay.».) This also explains why the symptom was intermittent: it depends on
+   the noise colour and remainder length — the same uniform noise returned
+   `«»` for 1.4–3.2 s remainders. A first guard «every 20 ms frame is below
+   `silenceRms`» is not enough for real room noise: in brown noise (RMS 150,
+   AR(1) a = 0.995, seed 4242: 333 of 6000 frames ≥ 250, longest run 4) a
+   single outlier lands in almost every 2 s window, so the 2193 ms tail with
+   one frame ≥ 250 was decoded again → «…к врачу. Okay.», and 120 s of that
+   noise still cost 41 decode calls (11 committed windows up to 29.2 s + 30
+   partials, 5 of them returned «Okay.»/«Yeah.»). **The shipped predicate is a
+   speech run**: a window/segment counts as speech only if it has ≥ 6
+   consecutive 20 ms frames with RMS ≥ `silenceRms` (120 ms, mirrored by the
+   6-frame pause rule). On the same files the brown noise has max run 4 and
+   the 2.2 s tail max run 1–2, while speech (`p2.wav`) has a run of 43 and a
+   short word (160–250 ms = 8–12 frames) still forms a run of 8+. Measured
+   with the pinned model on `p2.wav` + 0.8 s noise with one click + a 2.2 s
+   brown tail (seed 48, one frame 316 ≥ 250, first 60 frames quiet): old
+   predicate → `Segment 5760 ms` + `Final 1967 ms` = «…к врачу. Okay.»; the
+   speech-run predicate → `Segment 5760 ms` + `Final-skip` = «…к врачу.».
+   On 120 s of brown noise: old 41 decodes → 0 decodes, no 640 B windows,
+   empty result.
+3. **Empty (silent) segments were cut into 20 ms windows.** `maxSegmentCutBytes`
+   looked for a pause from the end and, on a fully silent segment, found the
+   «pause» starting at frame 0 → `cut = 1 frame = 640 B`, while the remainder
+   stayed ≥ 30 s. The session then decoded a 20 ms window on every 64 ms chunk.
+   Measured on 120 s of sub-threshold room noise: **1408 decode calls**
+   (1407 of them 640 B) against 11 for the old 12 s policy, and one 20 ms decode
+   costs 70.7 ms of CPU for 64 ms of audio on the desktop — the decode thread
+   falls behind real time, the queue fills and `DecodeWorker.offer` blocks the
+   microphone read loop.
+4. **Decoding ran inline on the `AudioRecord` read loop.** `onPcm` decoded the
+   growing window for partial output every 1 s of audio, and closed segments
+   there too. Measured on the desktop CPU (2 threads): partial decode of the
+   growing window at 1 s steps costs 0.27, 0.37, 0.63, 0.75, 0.93, **1.35,
+   1.47, 1.47, 1.60, 1.86, 1.95 s** for windows 1…11 s — 12.6 s of decode for
+   the first 11 s of speech, and from 6 s the decode is longer than the 1 s
+   budget. On a phone with a 64 ms `AudioRecord` buffer that blocks capture and
+   overruns the recorder buffer, dropping audio between partials — the
+   «нестабильно в большинстве случаев» symptom. (Mechanism proven from the
+   code and timings; no adb device was attached during this run, so the
+   overrun itself was not logged on hardware.)
+
+**Fix.**
+
+- `DictationSegmentPolicy` (pure Kotlin, `commonMain/.../handsfree/StreamingDictation.kt`)
+  with A/B-chosen defaults: `maxSegmentMs = 30 000` (memory bound ≈ 960 KB
+  PCM), `minSegmentMs = 4 000`, `trailingSilenceMs = 1 200` (a real phrase
+  pause, not a 300 ms word gap), `cutSearchMs = 3 000`, `stepMs = 1 000`,
+  `silenceRms = 250.0`. `RecognitionProfile.ManualDictation.segmentMs` raised
+  from 15 s to 30 s; `forProfile(0)` uses the engine default.
+- At the 30 s limit the cut now prefers the **last real pause** (≥ 120 ms of
+  consecutive silent 20 ms frames) that has speech before it anywhere before
+  the limit and cuts at its start with one silent frame in the left part; only
+  if there is no pause at all does it fall back to the lowest-energy frame in
+  the last 3 s (`maxSegmentCutBytes`). The 35.1 s case now cuts at 23.2 s (the
+  0.6 s gap) and both windows decode cleanly. (120 ms instead of 80 ms: 80 ms
+  coincides with the closure of a voiceless consonant inside a word.)
+- **A window without a speech run is never decoded**
+  (`StreamingDictationSession.decodeSegment`): it returns `""` without calling
+  the decoder when it has no run of ≥ 6 consecutive 20 ms frames with RMS ≥
+  `silenceRms` (120 ms of speech), so a remainder made of room noise — even
+  with single outliers above the threshold — is finalised/committed as empty
+  instead of «Okay.»/«Yeah.», and partials on a silent prefix are skipped.
+  The same predicate drives `segmentHasSpeech` (`scanNewFrames`), so a segment
+  of noise is neither cut nor decoded: when it reaches `maxSegmentBytes` it is
+  dropped (memory stays bounded). Re-measured on `p2.wav + 0.98 s` noise: old
+  2 decodes → final `«…к врачу. Okay.»`; new 1 decode, remainder `final-skip`,
+  final `«…к врачу.»`. On 120 s of brown noise (AR(1) a = 0.995, seed 4242,
+  RMS 150, 333/6000 frames ≥ 250, max run 4): the `allSilent` guard of
+  52383427c still made 41 decode calls (5 partials returned «Okay.»/«Yeah.»),
+  the speech-run guard makes **0 decode calls**, no 640 B windows, empty
+  result; the identical audio spends 0 ms in the decoder. On real `p2.wav`
+  (speech run 43) nothing is lost; a one-word utterance of 160–250 ms (8–12
+  frames) is still decoded (tests `shortOneWordUtteranceIsStillDecoded`,
+  `fiveFrameBurstIsNoiseAndSixFrameBurstIsSpeech`).
+- Partial cadence grows with the window: 1 → 2 → 4 → 8 → 16 s
+  (`partialStepBytes = max(step, window size at last decode)`), so partial
+  decoding costs ≈ RTF instead of RTF × window; partials remain a preview and
+  never commit text.
+- `SherpaSpeechToText` (Android) now captures and decodes on two threads: the
+  read loop copies each 2 KB chunk into a bounded queue
+  (`ArrayBlockingQueue`, 4096 chunks ≈ 8 MB ≈ 4 min, never drops audio), and a
+  decode thread drains it into `StreamingDictationSession`. The recorder is
+  stopped before the tail decode waits; `onFinalising` and the result are
+  posted from the decode thread in order. `SherpaSttModels.transcribe` is
+  serialised on the shared recognizer, so a cancelled session finishing a
+  native decode never races a new one.
+- Decoder/mel parameters moved into the pure-Kotlin `SherpaSttConfig`
+  (`commonMain/.../speech/SherpaSttConfig.kt`) and `recognizerConfig(...)`
+  builder in `SherpaSttModels.kt`: the A/B values stay
+  `featureDim = 64`, `sampleRate = 16 000`, `numThreads = 2`,
+  `modelType = "nemo_transducer"`, `decodingMethod = "modified_beam_search"`,
+  `maxActivePaths = 2`, `blankPenalty = 0`, `dither = 0`.
+  A/B evidence on `example.wav`: greedy vs beam 2 — same words, beam 2 keeps a
+  sentence-final comma that greedy drops; beam 4 → «надежды» instead of
+  «надеждой»; beam 8 same as 2 but 1.5× slower; `blankPenalty` −1…+2 only
+  shuffled punctuation/one word; threads 1/2/4 identical text (1 is 1.45×
+  slower); tail padding 0.5–2 s changed «надеждой» → «надежды» (no gain),
+  trimming edge silence was neutral — no padding/trim is added to windows.
+- `AudioRecord` source stays `VOICE_RECOGNITION`; the alternative
+  `UNPROCESSED` was not A/B-tested (no device attached) and is not a
+  guaranteed capability.
+
+**Tests (targeted `:composeApp:desktopTest --tests …`):**
+`StreamingDictationSilenceTest` (tail noise after a phrase pause is finalised
+empty with zero silent decodes; the same on noise with single outliers (max
+run < 6) that defeats the old «all frames < 250» guard; 0.8 s of silence-only
+→ `""`, 0 decoder calls; 120 s of room noise with and without outliers under
+`ContinuousSession` → 0 decodes, no 640 B windows; a one-word 160 ms utterance
+is still decoded; 5 loud frames = noise, 6 = speech; speech after an 8 s
+silent prefix is still recognised),
+`StreamingDictationTest` (incl. partial cadence doubling 1→2→4→8→16 s),
+`DictationSegmentPolicyTest`, `StreamingDictationPausePolicyTest` (short gap
+does not split; 1.5 s pause closes once at its start with one silent frame;
+30 s limit cuts at the last real pause, never mid-word),
+`StreamingDictationSegmentBoundaryTest`, `StreamingDictationLongSessionTest`,
+`StreamingDictationSegmentGateTest`, `StreamingDictationFiveMinuteTest`,
+`RecognitionProfileCapTest`, `SherpaSttConfigTest`, plus the untouched
+`AdaptiveSpeechGateTest`, `HandsFreeControllerTest`, `ManualDictationPcmTest`,
+`PcmChunkSnapshotTest`, `SessionRoutedSpeechToTextTest`, `SttRoutingTest`.
+`:androidApp:compileFossDebugKotlin` compiles the two-thread engine.
+
+**Not verified / follow-ups.** Live recognition on a phone was not run (no adb
+device attached): RTF/RSS of v4 on device, `AudioRecord.overrunCount` before/
+after, and the microphone source comparison remain manual checks.
+**Native streaming GigaAM v4 was not prototyped.** Checked facts: upstream
+GigaAM is MIT, v4 has streaming with 160/320/640 ms future context and an
+`OnnxGigaAMStreaming` export, but it is a separate graph set/stateful runner
+and needs its own ONNX Runtime path; sherpa-onnx's online recognizers do not
+cover it, and a Hugging Face search for a sherpa streaming GigaAM v4 model
+returns nothing (`sherpa-onnx-streaming-giga-am-v4` → 0 results; only the
+offline NeMo transducer exports exist). With the segmentation and decode-loop
+fixes the offline model decodes 60 s coherently (RTF 0.224 on the desktop CPU,
+2 threads), so streaming would be a latency/size follow-up, not a correctness
+requirement.
+
 ## Implementation status (3.25 — GigaAM v4)
 
 Shipped in 3.25:

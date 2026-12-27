@@ -7,21 +7,22 @@ import kotlin.test.assertTrue
 /**
  * Границы сегментов: что реально уходит в декодер.
  *
- * Паузы между словами короче 300 мс, поэтому естественная пауза не закрывает
- * сегмент — работает только предел [StreamingDictationSession.maxSegmentBytes],
- * который режет по кадру минимальной энергии. Проверяем, что окна не превышают
- * предел и что коммит-окна начинаются и заканчиваются кадром тишины: тогда
- * ни одно слово не разрезано между сегментами и дублей не будет.
+ * Паузы между словами 300 мс короче порога [DictationSegmentPolicy.trailingSilenceMs]
+ * (1,2 с), поэтому сегмент закрывает только предел [StreamingDictationSession.maxSegmentBytes]
+ * (30 с), который режет по кадру минимальной энергии. Проверяем, что окна не
+ * превышают предел и что коммит-окна начинаются и заканчиваются кадром тишины:
+ * тогда ни одно слово не разрезано между сегментами и дублей не будет.
  */
 class StreamingDictationSegmentBoundaryTest {
 
-    private val words = (0 until 66).map { "слово$it" }
+    /** 79 слов × (500 + 300) мс ≈ 63 с: на пределе 30 с это два коммита. */
+    private val words = (0 until 79).map { "слово$it" }
 
     private fun tokens(text: String): List<String> = text.split(" ").filter { it.isNotBlank() }
 
     @Test
     fun decodeWindowsAreBoundedAndCommitWindowsCutAtSilence() {
-        val speaker = SyntheticSpeaker(words, speechMs = 500, gapMs = 120)
+        val speaker = SyntheticSpeaker(words, speechMs = 500, gapMs = 300)
         val decoder = SyntheticWindowDecoder(speaker)
         val windows = mutableListOf<Pair<DictationWindowKind, ByteArray>>()
         val session = StreamingDictationSession(decodeWindow = decoder)
@@ -53,7 +54,7 @@ class StreamingDictationSegmentBoundaryTest {
         }
 
         val commits = windows.filter { it.first == DictationWindowKind.Segment }
-        assertTrue(commits.size >= 3, "предел 12 с при 40 с речи даёт несколько коммитов: ${commits.size}")
+        assertTrue(commits.size >= 2, "предел 30 с при 63 с речи даёт несколько коммитов: ${commits.size}")
         // Первое окно сессии начинается с начала записи, а не с реза.
         for ((_, bytes) in commits.drop(1)) {
             assertTrue(isSilentFrame(bytes, 0), "коммит-окно начинается в кадре тишины")

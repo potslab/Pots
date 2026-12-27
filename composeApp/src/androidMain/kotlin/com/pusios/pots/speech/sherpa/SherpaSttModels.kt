@@ -8,6 +8,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.pusios.pots.data.AppSettings
+import com.pusios.pots.speech.SherpaSttConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -59,12 +60,6 @@ internal object SherpaSttModels {
     private const val MARKER_FILE = ".verified"
 
     private const val SAMPLE_RATE_HZ = 16_000
-
-    /** GigaAM v4 (NeMo transducer) expects 64-bin mel features, not the CTC 80. */
-    private const val FEATURE_DIM = 64
-
-    /** Two threads: four measured slower than two on the same ARM core cluster. */
-    private const val THREADS = 2
 
     /** GigaAM v4 transducer export (RU/EN, with punctuation) from the sherpa-onnx project. */
     private val GIGAAM_V4 = "https://huggingface.co/csukuangfj/" +
@@ -252,21 +247,12 @@ internal object SherpaSttModels {
             return null
         }
         val d = dir(ctx, spec.id)
-        val config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE_HZ, featureDim = FEATURE_DIM),
-            modelConfig = OfflineModelConfig(
-                transducer = OfflineTransducerModelConfig(
-                    encoder = File(d, ENCODER_FILE).absolutePath,
-                    decoder = File(d, DECODER_FILE).absolutePath,
-                    joiner = File(d, JOINER_FILE).absolutePath,
-                ),
-                tokens = File(d, TOKENS_FILE).absolutePath,
-                numThreads = THREADS,
-                modelType = "nemo_transducer",
-                debug = false,
-            ),
-            decodingMethod = "modified_beam_search",
-            maxActivePaths = 2,
+        val config = recognizerConfig(
+            spec = SherpaSttConfig.GigaAmV4,
+            encoder = File(d, ENCODER_FILE).absolutePath,
+            decoder = File(d, DECODER_FILE).absolutePath,
+            joiner = File(d, JOINER_FILE).absolutePath,
+            tokens = File(d, TOKENS_FILE).absolutePath,
         )
         // assetManager must stay null: the model lives in filesDir, not in
         // assets. With a non-null one, sherpa-onnx sends every path through
@@ -290,16 +276,23 @@ internal object SherpaSttModels {
      *
      * Blocking: the model is offline and returns the whole phrase at once, so
      * callers run this on the recognition thread, never on the main one.
+     *
+     * Serialised on the shared recognizer: a session that was cancelled while a
+     * decode was in flight and a newly started session must never drive the same
+     * recognizer/ORT session concurrently. The new session keeps capturing while
+     * it waits here (its audio is queued), so the lock costs latency, not words.
      */
     fun transcribe(recognizer: OfflineRecognizer, samples: FloatArray): String {
         if (samples.isEmpty()) return ""
-        val stream = recognizer.createStream()
-        try {
-            stream.acceptWaveform(samples, SAMPLE_RATE_HZ)
-            recognizer.decode(stream)
-            return recognizer.getResult(stream).text.trim()
-        } finally {
-            stream.release()
+        synchronized(recognizer) {
+            val stream = recognizer.createStream()
+            try {
+                stream.acceptWaveform(samples, SAMPLE_RATE_HZ)
+                recognizer.decode(stream)
+                return recognizer.getResult(stream).text.trim()
+            } finally {
+                stream.release()
+            }
         }
     }
 
@@ -401,3 +394,36 @@ internal object SherpaSttModels {
     /** A dropped connection is retried from the byte it stopped at. */
     private const val MAX_ATTEMPTS = 3
 }
+
+/**
+ * Sherpa recognizer config from the pure-Kotlin [SherpaSttConfig] spec and the
+ * four files on disk. Kept as a plain function so [SherpaSttConfig] defaults are
+ * the single source of truth for the A/B-chosen decoding parameters.
+ */
+internal fun recognizerConfig(
+    spec: SherpaSttConfig,
+    encoder: String,
+    decoder: String,
+    joiner: String,
+    tokens: String,
+): OfflineRecognizerConfig = OfflineRecognizerConfig(
+    featConfig = FeatureConfig(
+        sampleRate = spec.sampleRateHz,
+        featureDim = spec.featureDim,
+        dither = spec.dither,
+    ),
+    modelConfig = OfflineModelConfig(
+        transducer = OfflineTransducerModelConfig(
+            encoder = encoder,
+            decoder = decoder,
+            joiner = joiner,
+        ),
+        tokens = tokens,
+        numThreads = spec.numThreads,
+        modelType = spec.modelType,
+        debug = false,
+    ),
+    decodingMethod = spec.decodingMethod,
+    maxActivePaths = spec.maxActivePaths,
+    blankPenalty = spec.blankPenalty,
+)
