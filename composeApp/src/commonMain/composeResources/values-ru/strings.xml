@@ -1598,4 +1598,14 @@
     <string name="device_control_os_empty">Нет такой системы</string>
     <string name="device_control_os_empty_hint">Выберите Windows, Linux или Android.</string>
     <string name="device_control_clear_search">Очистить</string>
+    <string name="device_agent_settings_title">Агент устройства</string>
+    <string name="device_agent_settings_body">Удалённое управление этим устройством из другого приложения Pots. Агент работает, только пока вы его включили; для управления вводом и захвата экрана нужно ваше согласие на этом устройстве.</string>
+    <string name="device_agent_settings_agent_running">Служба агента: работает на порту %1$d</string>
+    <string name="device_agent_settings_agent_stopped">Служба агента: не запущена</string>
+    <string name="device_agent_settings_accessibility_on">Управление вводом (Accessibility): включено и подключено</string>
+    <string name="device_agent_settings_accessibility_pending">Управление вводом (Accessibility): включено в настройках, но ещё не подключено</string>
+    <string name="device_agent_settings_accessibility_off">Управление вводом (Accessibility): не включено</string>
+    <string name="device_agent_settings_screen_on">Захват экрана (MediaProjection): согласие выдано</string>
+    <string name="device_agent_settings_screen_off">Захват экрана (MediaProjection): согласия нет</string>
+    <string name="device_agent_settings_open">Открыть настройки агента</string>
 </resources>

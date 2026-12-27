@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The AccessibilityService behind the device agent's input_control tool.
+
+     - canPerformGestures: dispatchGesture for taps and swipes.
+     - canRetrieveWindowContent: only to find the focused input field for ACTION_SET_TEXT and the
+       IME enter action. The service requests no accessibility events and never reports window
+       content to the controller.
+
+     The owner enables the service in Android Settings → Accessibility; the agent does not. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/device_agent_accessibility_description"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true" />

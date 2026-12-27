@@ -76,6 +76,12 @@
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
+        <!-- The device agent's app_list/app_launch see the launcher apps: Android 11+ only
+             exposes packages that match an intent declared here (no broad package query). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -215,6 +221,41 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- The device agent's screen capture: a mediaProjection foreground service that the owner
+             starts by answering the system consent dialog in the agent setup screen. It ends when
+             the owner stops it, the system revokes the projection, or the process goes away. -->
+        <service
+            android:name="com.pusios.pots.devicecontrol.DeviceAgentScreenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <!-- MediaProjection consent is an intent with a result: only an activity can raise it. -->
+        <activity
+            android:name="com.pusios.pots.devicecontrol.DeviceAgentScreenConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/PotsikTextInputTheme" />
+        <!-- The owner's screen on the agent device: agent status, and the two consents only the
+             owner can give (Accessibility service, MediaProjection). Opened from the agent
+             notification. -->
+        <activity
+            android:name="com.pusios.pots.devicecontrol.DeviceAgentSetupActivity"
+            android:exported="false"
+            android:label="@string/device_agent_setup_title" />
+        <!-- Input control for the device agent: enabled only by the owner in Android Settings →
+             Accessibility. The system binds it with BIND_ACCESSIBILITY_SERVICE; the agent never
+             switches it on. Gestures (canPerformGestures) plus the focused field for text input. -->
+        <service
+            android:name="com.pusios.pots.devicecontrol.PotsAccessibilityService"
+            android:exported="true"
+            android:label="@string/device_agent_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
         <!-- The sandbox's own keep-alive: its own service so that stopping the
              sandbox does not stop the task daemon, and the other way round. -->
         <service

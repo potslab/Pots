@@ -306,10 +306,16 @@ object AndroidDeviceAgent {
     /** The storage and OS hooks the Android tool set runs against. */
     fun access(context: Context): AndroidAgentAccess {
         val shared = sharedDir(context).apply { mkdirs() }
+        val application = context.applicationContext ?: context
+        AndroidAppFocus.ensureRegistered(application)
         return AndroidAgentAccess(
             fileRoots = listOf(shared),
             execute = AndroidRoot.runner(),
             processes = { androidProcesses(context) },
+            screenCapture = AndroidDeviceScreenCapture,
+            input = AndroidAccessibilityInput,
+            apps = AndroidPackageApps(application),
+            clipboard = AndroidSystemClipboard(application),
         )
     }
 

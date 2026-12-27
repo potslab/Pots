@@ -1597,4 +1597,14 @@
     <string name="device_control_os_empty">No such system</string>
     <string name="device_control_os_empty_hint">Pick Windows, Linux or Android.</string>
     <string name="device_control_clear_search">Clear</string>
+    <string name="device_agent_settings_title">Device agent</string>
+    <string name="device_agent_settings_body">Remote control of this device from your other Pots installation. The agent runs only while you switch it on; input control and screen capture need your consent on this device.</string>
+    <string name="device_agent_settings_agent_running">Agent service: serving on port %1$d</string>
+    <string name="device_agent_settings_agent_stopped">Agent service: not running</string>
+    <string name="device_agent_settings_accessibility_on">Input control (Accessibility): enabled and connected</string>
+    <string name="device_agent_settings_accessibility_pending">Input control (Accessibility): enabled in settings, not connected yet</string>
+    <string name="device_agent_settings_accessibility_off">Input control (Accessibility): not enabled</string>
+    <string name="device_agent_settings_screen_on">Screen capture (MediaProjection): consent active</string>
+    <string name="device_agent_settings_screen_off">Screen capture (MediaProjection): no consent</string>
+    <string name="device_agent_settings_open">Open agent settings</string>
 </resources>

@@ -291,11 +291,25 @@ class DeviceAgentService : Service() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // The consents the agent needs (Accessibility service, MediaProjection) can only be
+        // given by the owner on the device: the notification opens the agent setup screen.
+        val setupIntent = PendingIntent.getActivity(
+            this,
+            1,
+            deviceAgentSetupIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val setupAction = Notification.Action.Builder(
+            android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_manage),
+            getString(R.string.device_agent_open_setup),
+            setupIntent,
+        ).build()
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.device_agent_notification_text))
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentIntent(pendingIntent)
+            .addAction(setupAction)
             .setOngoing(true)
             .build()
     }
