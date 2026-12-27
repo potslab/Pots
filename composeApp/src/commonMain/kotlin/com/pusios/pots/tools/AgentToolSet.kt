@@ -105,6 +105,26 @@ fun buildAgentToolSet(
             ),
         )
     }
+    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_MUSIC, defaultEnabled = true)) {
+        add(
+            MediaTools.generateMusicTool(
+                appSettings = appSettings,
+                apiKey = mediaApiKey,
+                instanceId = mediaInstanceId,
+                provider = mediaProvider,
+            ),
+        )
+    }
+    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_SPEECH, defaultEnabled = true)) {
+        add(
+            MediaTools.generateSpeechTool(
+                appSettings = appSettings,
+                apiKey = mediaApiKey,
+                instanceId = mediaInstanceId,
+                provider = mediaProvider,
+            ),
+        )
+    }
 
     // Password vault tools. One master toggle, on by default — the owner can turn the
     // whole set off from the Tools tab; the spend-tools additionally ask the owner on

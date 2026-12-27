@@ -1193,10 +1193,14 @@
     <string name="tool_media_generate_image_description">Создать или отредактировать изображение выбранным медиа-провайдером</string>
     <string name="tool_media_generate_video_name">Генерация видео</string>
     <string name="tool_media_generate_video_description">Создать видео выбранным медиа-провайдером</string>
+    <string name="tool_media_generate_music_name">Генерация музыки</string>
+    <string name="tool_media_generate_music_description">Создать музыку, песню или звуковой эффект выбранным медиа-провайдером (музыкальная модель из настроек, минимальная цена по умолчанию)</string>
+    <string name="tool_media_generate_speech_name">Озвучка текста</string>
+    <string name="tool_media_generate_speech_description">Синтезировать речь (TTS) из текста выбранным медиа-провайдером (TTS-модель из настроек, минимальная цена по умолчанию)</string>
     <string name="tool_media_list_models_name">Список медиа-моделей</string>
-    <string name="tool_media_list_models_description">Список моделей изображений и видео с ценами выбранного медиа-провайдера</string>
+    <string name="tool_media_list_models_description">Список моделей изображений, видео, аудио, музыки и TTS с ценами выбранного медиа-провайдера</string>
     <string name="tool_media_enhance_prompt_name">Улучшение промпта</string>
-    <string name="tool_media_enhance_prompt_description">Переписать промпт в детальный промпт для генерации</string>
+    <string name="tool_media_enhance_prompt_description">Шаблон промпта под тип контента (изображение, видео, музыка или TTS) для переписывания агентом</string>
     <string name="tool_vector_search_name">Векторный поиск по хранилищу</string>
     <string name="tool_vector_search_description">Семантический поиск по проиндексированным фото и документам</string>
     <string name="tool_ssh_configure_host_name">Настройка SSH-хоста</string>

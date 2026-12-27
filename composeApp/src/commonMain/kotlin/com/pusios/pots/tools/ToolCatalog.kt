@@ -21,7 +21,7 @@ internal enum class ToolCategory(val id: String, val summary: String) {
     MEMORY("memory", "remember, recall and reinforce what you learned"),
     WEB("web", "search the web, fetch pages, open links, locate the user"),
     FILES("files", "notes, downloads and files on the device"),
-    MEDIA("media", "generate images and videos, find and import photos"),
+    MEDIA("media", "generate images, videos, music and speech, find and import photos"),
     EMAIL("email", "read, search, compose and send mail"),
     SMS("sms", "read and send text messages"),
     NOTIFICATIONS("notifications", "read and post device notifications"),
@@ -40,6 +40,8 @@ private val TASK_NAMES = setOf("schedule_task", "list_tasks", "cancel_task")
 private val MEDIA_NAMES = setOf(
     "generate_image",
     "generate_video",
+    "generate_music",
+    "generate_speech",
     "list_media_models",
     "enhance_prompt",
     "search_photos",

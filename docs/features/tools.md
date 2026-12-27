@@ -1,6 +1,6 @@
 # Tools
 
-**Last verified:** 2026-12-19
+**Last verified:** 2026-12-27
 
 Pots's tools feature allows the AI to execute external functions during conversations — web search, notifications, calendar events, shell commands, memory operations, and more. Tools are defined with a schema, executed with safety guards, and managed through per-tool toggles in settings.
 
@@ -38,10 +38,12 @@ An argument explicitly sent as JSON `null` is treated as not provided, so the to
 | `open_url` | Open a URL, link, or local file on the device | Enabled |
 | `potsik` | Control Потсик, the character on the chat screen: list his animations, play one, move him, resize him. Off by default. See [potsiki.md](potsiki.md) | Disabled |
 | `fetch_url` | Fetch an http(s) URL and return the response body to the agent (GET, POST, HEAD). Blocks loopback, private, link-local and CGNAT addresses (including IPv4-mapped IPv6 and numeric shorthands like `2130706433`), checked again on every redirect hop (GET/HEAD follow up to 5 redirects; POST never redirects). Hostnames that only resolve to private addresses are not detected. Reads at most 512 KB of the body, which is then subject to the global 20K tool-result truncation. Used for reading pages and acting on links from emails (e.g. RFC 8058 one-click unsubscribe). | Enabled |
-| `generate_image` | Start an async image generation with the configured media provider (PlusVibeAPI first). Returns `jobId` for polling. Uses the image model chosen in Settings → Services → Media. Pass `reference_image` (`"attachment"` for the photo the user attached in this chat, a public `https://` URL, or an app-storage path) to edit an existing image; a reference-capable model is picked automatically. See [media-studio.md](media-studio.md) | Enabled |
-| `generate_video` | Start an async video generation with the configured media provider. Returns `jobId` for polling. Uses the video model chosen in Settings → Services → Media | Enabled |
-| `list_media_models` | List image/video models with prices (`fromRub`, per-variant `priceRub`) from the public provider catalog | Enabled |
-| `enhance_prompt` | Expand a short prompt into a detailed generation prompt | Enabled |
+| `generate_image` | Start an async image generation with the configured media provider (PlusVibeAPI first). Returns `jobId`, `status`, `model`, `costRub`, `resultUrls` and markdown. Uses the image model chosen in Settings → Services → Media; quality/price default to the cheapest catalog options unless the user explicitly asked for more (unknown/unsupported opts are rejected before submit). Pass `reference_image` (`"attachment"` for the photo the user attached in this chat, a public `https://` URL, or an app-storage path) to edit an existing image; a reference-capable model is picked automatically. See [media-studio.md](media-studio.md) | Enabled |
+| `generate_video` | Start an async video generation with the configured media provider. Returns `jobId`, `status`, `model`, `costRub`, `resultUrls` and markdown. Uses the video model chosen in Settings → Services → Media; quality/resolution/duration default to the cheapest catalog options unless the user explicitly asked for more | Enabled |
+| `generate_music` | Generate music, a song or a sound effect with the configured media provider. Uses the music model from Settings → Services → Media (falls back to the legacy shared audio selection and the catalog default). Returns `jobId`, `status`, `model`, `costRub`, `resultUrls` and markdown. Minimal tier/version/duration by default; `style`/`lyrics`/`instrumental`/`title`/`version` are sent only when the model supports them and the user explicitly asked | Enabled |
+| `generate_speech` | Synthesize speech (TTS) from `text` (or `prompt`) with the configured media provider. Uses the TTS model from Settings → Services → Media (falls back to the legacy selection and the catalog default). Returns `jobId`, `status`, `model`, `costRub`, `resultUrls` and markdown. Minimal engine/quality by default; `voice`/`quality`/`engine` only when explicitly requested and supported | Enabled |
+| `list_media_models` | List image, video, audio, music and TTS models with prices (`fromRub`, per-variant `priceRub`), parameter keys and task hints from the public provider catalog; filter by `kind` (`image`/`video`/`audio`/`music`/`tts`/`sfx`) and `query` | Enabled |
+| `enhance_prompt` | Build a deterministic, offline prompt template for `target=image\|video\|music\|tts` (the final rewrite is done by the agent/chat model). Adds no invented quality/price words | Enabled |
 
 #### open_url platform behavior
 
