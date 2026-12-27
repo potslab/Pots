@@ -340,7 +340,7 @@ private class VideoFields(
     }
 }
 
-private fun stripOpts(raw: String): String = raw.removePrefix("opts.").trim()
+internal fun stripOpts(raw: String): String = raw.removePrefix("opts.").trim()
 
 private val FIELD_FAMILIES: List<Set<String>> = listOf(
     setOf("image_url", "image_file_id", "image_base64"),
@@ -355,7 +355,7 @@ private val FIELD_FAMILIES: List<Set<String>> = listOf(
 )
 
 /** Every wire name that carries the same logical input as [field]. */
-private fun fieldFamily(field: String): Set<String> {
+internal fun fieldFamily(field: String): Set<String> {
     val family = FIELD_FAMILIES.firstOrNull { field in it } ?: return setOf(field)
     return family + field
 }

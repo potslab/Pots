@@ -131,6 +131,58 @@ class MediaMinimalDefaultsTest {
     }
 
     @Test
+    fun unavailableOptionIsSkippedAndSentinelDurationIsNotMinimal() {
+        val m = model(
+            kind = MediaKind.Video,
+            params = listOf(
+                select("video_input", "without-video", "without-video", "with-video"),
+                MediaParamDef(
+                    key = "duration",
+                    label = "duration",
+                    type = "select",
+                    defaultValue = "5",
+                    options = listOf(
+                        MediaCapValue("-1", "-1", availableWhen = mapOf("video_input" to setOf("with-video"))),
+                        MediaCapValue("5", "5", availableWhen = mapOf("video_input" to setOf("with-video"))),
+                        MediaCapValue("10", "10", availableWhen = mapOf("video_input" to setOf("with-video"))),
+                    ),
+                ),
+            ),
+        )
+        val plan = MediaMinimalDefaults.resolve(m)
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("without-video", plan.opts["video_input"])
+        assertFalse("duration" in plan.opts, plan.opts.toString())
+
+        val withVideo = MediaMinimalDefaults.resolve(m, inputs = MediaMinimalDefaults.RequestInputs(hasVideo = true))
+        assertTrue(withVideo.isValid, withVideo.errors.toString())
+        assertEquals("with-video", withVideo.opts["video_input"])
+        assertEquals("5", withVideo.opts["duration"])
+    }
+
+    @Test
+    fun routePredicateRejectsImageRouteWithoutImageInput() {
+        val m = model(
+            params = listOf(select("mode", "text-to-image", "text-to-image", "image-to-image")),
+            tiers = listOf(MediaTierPrice("edit", 1.0, mapOf("mode" to setOf("image-to-image")))),
+        )
+        val plan = MediaMinimalDefaults.resolve(m)
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("text-to-image", plan.opts["mode"])
+        assertFalse(MediaMinimalDefaults.routeCompatible(m, mapOf("mode" to "image-to-image")))
+        assertTrue(
+            MediaMinimalDefaults.routeCompatible(
+                m,
+                mapOf("mode" to "image-to-image"),
+                MediaMinimalDefaults.RequestInputs(hasImage = true),
+            ),
+        )
+        val explicit = MediaMinimalDefaults.resolve(m, mapOf("mode" to "image-to-image"))
+        assertFalse(explicit.isValid)
+        assertTrue(explicit.errors.single().contains("image input"), explicit.errors.toString())
+    }
+
+    @Test
     fun modelWithoutPriceAxesGetsNoInventedOptions() {
         val m = model(params = listOf(MediaParamDef("style", "Стиль", type = "text"), MediaParamDef("bpm", "BPM", type = "number")))
         val plan = MediaMinimalDefaults.resolve(m)

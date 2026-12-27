@@ -33,7 +33,12 @@ class MediaMinimalDefaultsFixtureTest {
 
     private fun model(id: String): MediaModel = catalog.first { it.id == id }
 
-    private fun resolve(id: String, requested: Map<String, String> = emptyMap(), skipAxes: Set<String> = emptySet()): MediaMinimalDefaults.Plan = MediaMinimalDefaults.resolve(model(id), requested, skipAxes)
+    private fun resolve(
+        id: String,
+        requested: Map<String, String> = emptyMap(),
+        skipAxes: Set<String> = emptySet(),
+        inputs: MediaMinimalDefaults.RequestInputs = MediaMinimalDefaults.RequestInputs(),
+    ): MediaMinimalDefaults.Plan = MediaMinimalDefaults.resolve(model(id), requested, skipAxes, inputs)
 
     // --- image ---
 
@@ -210,32 +215,170 @@ class MediaMinimalDefaultsFixtureTest {
         assertTrue(plan.errors.single().contains("quality"), plan.errors.toString())
     }
 
+    // --- route compatibility: no input → text route, input → input route ---
+
     @Test
-    fun everyTieredModelResolvesToItsCheapestTierOrLeavesOptionsValid() {
-        // Guard across the whole fixture: no model ever resolves an unknown or
-        // unsupported option, and a tiered model with no explicit opts never
-        // resolves more expensive than its cheapest tier.
-        var checkedTiers = 0
+    fun qwenImageModelsWithoutReferencePickTextRoute() {
+        for (id in listOf("qwen-image-2-1", "qwen3-image")) {
+            val plan = resolve(id)
+            assertTrue(plan.isValid, "$id: ${plan.errors}")
+            assertTrue(plan.opts["mode"] != "image-to-image", "$id: ${plan.opts}")
+            assertEquals("1K", plan.opts["resolution"], "$id: ${plan.opts}")
+            assertTrue(MediaMinimalDefaults.routeCompatible(model(id), plan.opts), "$id: ${plan.opts}")
+        }
+        val qwen = resolve("qwen-image-2-1")
+        assertEquals("text-to-image", qwen.opts["mode"])
+        assertEquals(2.93, model("qwen-image-2-1").tierPrice(qwen.opts))
+    }
+
+    @Test
+    fun qwenImageModelsWithReferencePickEditRoute() {
+        val withInputs = MediaMinimalDefaults.RequestInputs(hasImage = true)
+        val plan = resolve("qwen-image-2-1", inputs = withInputs)
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("image-to-image", plan.opts["mode"])
+        assertEquals(2.51, model("qwen-image-2-1").tierPrice(plan.opts))
+        val qwen3 = resolve("qwen3-image", inputs = withInputs)
+        assertEquals("image-to-image", qwen3.opts["mode"])
+        // generate_image leaves mode to the provider when a reference rides the job.
+        val skipped = resolve("qwen-image-2-1", skipAxes = setOf("mode"), inputs = withInputs)
+        assertTrue(skipped.isValid, skipped.errors.toString())
+        assertFalse("mode" in skipped.opts, skipped.opts.toString())
+        assertEquals("1K", skipped.opts["resolution"])
+    }
+
+    @Test
+    fun viduQ3WithoutReferencePicksTextRoute() {
+        val plan = resolve("vidu-q3")
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("text-to-video", plan.opts["input"])
+        assertEquals(20.11, model("vidu-q3").tierPrice(plan.opts))
+        assertTrue(MediaMinimalDefaults.routeCompatible(model("vidu-q3"), plan.opts))
+    }
+
+    @Test
+    fun viduQ3WithImageUrlPicksImageRoute() {
+        val plan = resolve("vidu-q3", mapOf("image_url" to "https://example.com/frame.png"))
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("image-to-video", plan.opts["input"])
+        assertEquals(16.2, model("vidu-q3").tierPrice(plan.opts))
+    }
+
+    @Test
+    fun seedance25WithoutReferenceNeverPicksWithVideoOrSentinelDuration() {
+        val plan = resolve("seedance-2.5")
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("without-video", plan.opts["video_input"])
+        assertEquals("480p", plan.opts["resolution"])
+        assertEquals("4", plan.opts["duration"])
+        assertFalse("-1" in plan.opts.values, plan.opts.toString())
+        assertFalse("with-video" in plan.opts.values, plan.opts.toString())
+        assertEquals(15.84, model("seedance-2.5").tierPrice(plan.opts))
+        assertTrue(MediaMinimalDefaults.routeCompatible(model("seedance-2.5"), plan.opts))
+    }
+
+    @Test
+    fun seedance25WithVideoInputPicksWithVideoWithoutSentinelDuration() {
+        val plan = MediaMinimalDefaults.resolve(
+            model("seedance-2.5"),
+            inputs = MediaMinimalDefaults.RequestInputs(hasVideo = true),
+        )
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("with-video", plan.opts["video_input"])
+        assertEquals("480p", plan.opts["resolution"])
+        assertEquals("4", plan.opts["duration"])
+        assertFalse("-1" in plan.opts.values, plan.opts.toString())
+        assertEquals(9.62, model("seedance-2.5").tierPrice(plan.opts))
+    }
+
+    @Test
+    fun seedance26WithoutReferenceNeverPicksWithVideoOrSentinelDuration() {
+        val plan = resolve("seedance-2.6")
+        assertTrue(plan.isValid, plan.errors.toString())
+        assertEquals("without-video", plan.opts["video_input"])
+        assertEquals("4", plan.opts["duration"])
+        assertEquals("720p", plan.opts["resolution"])
+        assertFalse("-1" in plan.opts.values, plan.opts.toString())
+        assertFalse("with-video" in plan.opts.values, plan.opts.toString())
+        assertEquals(180.0, model("seedance-2.6").tierPrice(plan.opts))
+        assertTrue(MediaMinimalDefaults.routeCompatible(model("seedance-2.6"), plan.opts))
+    }
+
+    @Test
+    fun explicitInputOnlyRouteWithoutInputIsRejectedBeforeSubmit() {
+        val vidu = resolve("vidu-q3", mapOf("input" to "image-to-video"))
+        assertFalse(vidu.isValid)
+        assertTrue(vidu.opts.isEmpty())
+        assertTrue(vidu.errors.single().contains("image input"), vidu.errors.toString())
+
+        val qwen = resolve("qwen-image-2-1", mapOf("mode" to "image-to-image"))
+        assertFalse(qwen.isValid)
+        assertTrue(qwen.errors.single().contains("image input"), qwen.errors.toString())
+    }
+
+    @Test
+    fun unavailableOptionValueIsRejectedBeforeSubmit() {
+        // `duration=-1` is only available with a video reference; default axes cannot carry it.
+        val plan = resolve("seedance-2.5", mapOf("duration" to "-1"))
+        assertFalse(plan.isValid)
+        assertTrue(plan.opts.isEmpty())
+        assertTrue(plan.errors.single().contains("duration") || plan.errors.single().contains("video_input"), plan.errors.toString())
+
+        // With the required input and axis the same explicit value is accepted.
+        val explicitOk = resolve(
+            "seedance-2.5",
+            mapOf("video_input" to "with-video", "duration" to "-1", "video_url" to "https://example.com/clip.mp4"),
+        )
+        assertTrue(explicitOk.isValid, explicitOk.errors.toString())
+        assertEquals("-1", explicitOk.opts["duration"])
+        assertEquals("with-video", explicitOk.opts["video_input"])
+    }
+
+    @Test
+    fun everyModelResolvesRouteCompatibleOptsForEachInputAvailability() {
+        // Guard across the whole fixture: whatever the inputs, the resolved opts
+        // only use options that are available under the selected axes and only a
+        // route those inputs can satisfy; a model whose every route needs an
+        // input refuses with a clear error instead of picking an unreachable route.
+        val scenarios = listOf(
+            "no-input" to MediaMinimalDefaults.RequestInputs(),
+            "image" to MediaMinimalDefaults.RequestInputs(hasImage = true),
+            "video" to MediaMinimalDefaults.RequestInputs(hasVideo = true),
+            "image+video" to MediaMinimalDefaults.RequestInputs(hasImage = true, hasVideo = true),
+        )
+        var resolvedCount = 0
+        var inputGatedCount = 0
         for (m in catalog) {
-            val plan = MediaMinimalDefaults.resolve(m)
-            assertTrue(plan.isValid, "${m.id}: ${plan.errors}")
-            for ((key, value) in plan.opts) {
-                val def = m.params.firstOrNull { it.key == key }
-                assertNotNull(def, "${m.id}: unknown resolved key $key")
-                if (def.options.isNotEmpty()) {
-                    assertTrue(def.options.any { it.value == value }, "${m.id}: $key=$value not in options")
+            for ((label, inputs) in scenarios) {
+                val plan = MediaMinimalDefaults.resolve(m, inputs = inputs)
+                if (!plan.isValid) {
+                    assertTrue(m.operations.isNotEmpty(), "${m.id} [$label]: ${plan.errors}")
+                    inputGatedCount++
+                    continue
                 }
-            }
-            if (m.tiers.isNotEmpty()) {
-                val minTier = m.tiers.mapNotNull { it.priceRub }.minOrNull() ?: continue
-                val matching = m.tiers.filter { tier ->
-                    tier.whenConditions.all { (key, values) -> plan.opts[key] in values }
+                for ((key, value) in plan.opts) {
+                    val def = m.params.firstOrNull { it.key == key }
+                    assertNotNull(def, "${m.id} [$label]: unknown resolved key $key")
+                    if (def.options.isNotEmpty()) {
+                        val option = def.options.firstOrNull { it.value == value }
+                        assertNotNull(option, "${m.id} [$label]: $key=$value not in options")
+                        for ((axis, allowed) in option.availableWhen) {
+                            val effective = plan.opts[axis] ?: m.params.firstOrNull { it.key == axis }?.defaultValue
+                            assertTrue(
+                                effective != null && effective in allowed,
+                                "${m.id} [$label]: $key=$value unavailable (needs $axis in $allowed, got $effective)",
+                            )
+                        }
+                    }
                 }
-                val resolvedPrice = matching.mapNotNull { it.priceRub }.minOrNull() ?: continue
-                assertTrue(resolvedPrice <= minTier + 1e-9, "${m.id}: resolved $resolvedPrice > cheapest tier $minTier (${plan.opts})")
-                checkedTiers++
+                assertTrue(
+                    MediaMinimalDefaults.routeCompatible(m, plan.opts, inputs),
+                    "${m.id} [$label]: route not compatible with inputs (${plan.opts})",
+                )
+                resolvedCount++
             }
         }
-        assertTrue(checkedTiers >= 20, "expected tiered models checked, got $checkedTiers")
+        assertTrue(resolvedCount >= 700, "expected most models to resolve, got $resolvedCount")
+        assertTrue(inputGatedCount > 0, "expected some input-gated models to refuse without input")
     }
 }

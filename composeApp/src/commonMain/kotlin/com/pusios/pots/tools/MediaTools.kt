@@ -334,7 +334,12 @@ object MediaTools {
             }
             val explicit = explicitOpts(args, IMAGE_OPTION_ARGS)
             // With a reference the provider injects the model's own edit route into `mode`.
-            val plan = MediaMinimalDefaults.resolve(chosen, explicit, skipAxes = if (reference != null) setOf("mode") else emptySet())
+            val plan = MediaMinimalDefaults.resolve(
+                chosen,
+                explicit,
+                skipAxes = if (reference != null) setOf("mode") else emptySet(),
+                inputs = MediaMinimalDefaults.RequestInputs(hasImage = reference != null),
+            )
             if (!plan.isValid) return errorResult(plan.errors.joinToString("; "))
             MediaLog.i("generate_image: model=$model ref=${reference != null} opts=${plan.opts.keys} promptLen=${prompt.length}")
             val state = pollUntilDone(

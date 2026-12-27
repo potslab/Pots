@@ -681,10 +681,12 @@ class PlusVibeMediaProvider(
 
     private fun collectParams(obj: JsonObject): List<MediaParamDef> {
         val merged = linkedMapOf<String, MediaParamDef>()
-        // The compact `params` array wins the merge, so option prices parsed
-        // from the richer `axes` array are re-attached afterwards (quality
-        // selector default and flat-price detection need them, spec §19.1).
+        // The compact `params` array wins the merge, so option prices and
+        // availability parsed from the richer `axes` array are re-attached
+        // afterwards (quality selector default and flat-price detection need
+        // them, spec §19.1; route availability comes from both shapes).
         val axisOptionPrices = linkedMapOf<String, Map<String, Double>>()
+        val axisOptionAvailability = linkedMapOf<String, Map<String, Map<String, Set<String>>>>()
         fun add(
             key: String,
             label: String,
@@ -712,10 +714,18 @@ class PlusVibeMediaProvider(
                 val options = (o["options"] as? JsonArray)?.mapNotNull { opt ->
                     (opt as? JsonObject)?.let {
                         val v = it["value"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                        MediaCapValue(v, it["label"]?.jsonPrimitive?.contentOrNull ?: v, it["priceRub"]?.jsonPrimitive?.doubleOrNull)
+                        MediaCapValue(
+                            value = v,
+                            label = it["label"]?.jsonPrimitive?.contentOrNull ?: v,
+                            priceRub = it["priceRub"]?.jsonPrimitive?.doubleOrNull,
+                            availableWhen = availableWhen(it),
+                        )
                     }
                 }.orEmpty()
                 axisOptionPrices[key] = options.mapNotNull { option -> option.priceRub?.let { option.value to it } }.toMap()
+                axisOptionAvailability[key] = options
+                    .mapNotNull { option -> option.availableWhen.takeIf { it.isNotEmpty() }?.let { option.value to it } }
+                    .toMap()
                 add(
                     key,
                     label,
@@ -737,7 +747,13 @@ class PlusVibeMediaProvider(
                 val defaultValue = o["default"]?.jsonPrimitive?.contentOrNull
                 val rawOptions = (o["options"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
                 val labels = (o["optionLabels"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-                val options = rawOptions.mapIndexed { idx, v -> MediaCapValue(v, labels.getOrElse(idx) { v }) }
+                // `optionAvailability` is index-aligned with `options`; a null entry
+                // (or a drifted non-object) means «always available».
+                val availability = (o["optionAvailability"] as? JsonArray).orEmpty()
+                val options = rawOptions.mapIndexed { idx, v ->
+                    val whenMap = (availability.getOrNull(idx) as? JsonObject)?.let(::availableWhen).orEmpty()
+                    MediaCapValue(v, labels.getOrElse(idx) { v }, availableWhen = whenMap)
+                }
                 add(
                     key,
                     label,
@@ -752,10 +768,26 @@ class PlusVibeMediaProvider(
         }
         fromParams(obj["params"] as? JsonArray)
         fromAxes(obj["axes"] as? JsonArray)
-        if (axisOptionPrices.isEmpty()) return merged.values.toList()
+        if (axisOptionPrices.isEmpty() && axisOptionAvailability.isEmpty()) return merged.values.toList()
         return merged.values.map { def ->
             val prices = axisOptionPrices[def.key].orEmpty()
-            if (prices.isEmpty()) def else def.copy(options = def.options.map { it.copy(priceRub = prices[it.value]) })
+            val axisAvailability = axisOptionAvailability[def.key].orEmpty()
+            if (prices.isEmpty() && axisAvailability.isEmpty()) {
+                def
+            } else {
+                def.copy(
+                    options = def.options.map { option ->
+                        option.copy(
+                            priceRub = prices[option.value] ?: option.priceRub,
+                            availableWhen = if (option.availableWhen.isEmpty()) {
+                                axisAvailability[option.value].orEmpty()
+                            } else {
+                                option.availableWhen
+                            },
+                        )
+                    },
+                )
+            }
         }
     }
 

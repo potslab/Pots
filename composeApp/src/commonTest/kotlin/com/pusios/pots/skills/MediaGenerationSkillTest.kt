@@ -41,7 +41,7 @@ class MediaGenerationSkillTest {
             "лучш",
             "reference_image",
             "attachment",
-            "168",
+            "5 дней",
             "costRub",
             "markdown",
             "Не запускай платные",
@@ -49,6 +49,8 @@ class MediaGenerationSkillTest {
         for (term in required) {
             assertTrue(skill.body.contains(term), "media-generation skill must mention '$term'")
         }
+        // The skill must agree with RESULTS_EXPIRE_HINT / MediaErrors: 5 days, not 168 h.
+        assertTrue(!skill.body.contains("168"), "media-generation skill must not claim 168 h")
     }
 
     @Test

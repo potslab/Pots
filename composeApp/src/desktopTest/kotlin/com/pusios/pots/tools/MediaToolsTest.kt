@@ -383,6 +383,46 @@ class MediaToolsTest {
         assertEquals("lite", explicit["tier"])
     }
 
+    @Test
+    fun generateVideoViduPicksTextRouteWithoutImageAndImageRouteWithIt() = runTest {
+        val app = settings()
+        app.setInstanceMediaVideoModelId("inst", "vidu-q3")
+        val provider = RecordingProvider(catalog, resultUrls = listOf("https://cdn.example/video.mp4"))
+        val tool = MediaTools.generateVideoTool(app, { "k" }, { "inst" }, provider)
+
+        val text = tool.call(mapOf("prompt" to "закат"))
+        assertEquals(true, text["success"], text.toString())
+        val textReq = provider.submitted[0]
+        assertEquals("text-to-video", textReq.opts["input"])
+        assertEquals("540p", textReq.opts["resolution"])
+        assertEquals("5", textReq.opts["duration"])
+        assertEquals(42.5, text["costRub"])
+        val bodyOpts = providerWithCatalog.buildGenerateBody(textReq)["opts"]!!.jsonObject
+        assertEquals("text-to-video", bodyOpts["input"]!!.jsonPrimitive.contentOrNull)
+        assertEquals("540p", bodyOpts["resolution"]!!.jsonPrimitive.contentOrNull)
+
+        val withImage = tool.call(mapOf("prompt" to "закат", "image_url" to "https://example.com/frame.png"))
+        assertEquals(true, withImage["success"], withImage.toString())
+        val imageReq = provider.submitted[1]
+        assertEquals("image-to-video", imageReq.opts["input"])
+        assertEquals("https://example.com/frame.png", imageReq.opts["image_url"])
+        assertEquals("540p", imageReq.opts["resolution"])
+    }
+
+    @Test
+    fun generateImageInputGatedModelWithoutReferenceFailsBeforeSubmit() = runTest {
+        val app = settings()
+        app.setInstanceMediaImageModelId("inst", "recraft")
+        val provider = RecordingProvider(catalog)
+        val tool = MediaTools.generateImageTool(app, { "k" }, { "inst" }, provider)
+
+        val result = tool.call(mapOf("prompt" to "кот"))
+
+        assertEquals(false, result["success"])
+        assertTrue((result["error"] as String).contains("image input"), result["error"].toString())
+        assertTrue(provider.submitted.isEmpty())
+    }
+
     // --- list_media_models / enhance_prompt ---
 
     @Test
