@@ -49,6 +49,8 @@ sourceSets {
                 // Controller-side and app-only files compiled by :composeApp instead.
                 "DeviceControlBridge.kt",
                 "DeviceControlTools.kt",
+                "DeviceControlManager.kt",
+                "DeviceControlSettingsState.kt",
                 "DeviceToolPolicy.kt",
                 "DesktopDeviceControlManager.kt",
                 "DeviceDiscovery.kt",
