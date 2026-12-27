@@ -141,8 +141,18 @@ internal object FileReputationLimits {
     /** Large upload via `upload_url` cap (VirusTotal documented 650 MB). */
     const val MAX_UPLOAD_BYTES: Long = 650L * 1024 * 1024
 
-    /** Local hashing reads the file into memory; bigger files must be hashed in the sandbox. */
+    /**
+     * Local hashing reads the file into memory, so both the hash lookup and an upload from `path`
+     * refuse files bigger than this before reading a single byte; bigger files must be hashed in
+     * the sandbox and passed as `file_hash`.
+     */
     const val MAX_HASH_BYTES: Long = 64L * 1024 * 1024
+
+    /** `GET /api/v3/analyses/{id}` attempts while an analysis is still queued. */
+    const val POLL_ATTEMPTS: Int = 3
+
+    /** Pause between analysis polls; a real VirusTotal analysis is not done in milliseconds. */
+    const val POLL_DELAY_MS: Long = 2_000L
 
     const val DEFAULT_BASE_URL: String = "https://www.virustotal.com"
     const val PRIVACY_WARNING: String =
@@ -199,31 +209,50 @@ sealed interface VtResult {
 }
 
 /**
- * VirusTotal API v3 client behind a small provider-shaped surface: the tool talks to [VtClient]
- * only through [fileReport], [urlReport], [scanUrl], [domainReport], [ipReport], [uploadForAnalysis]
- * and [analysis], so a second reputation provider can implement the same calls later. The API key
- * comes from a lambda (Settings → Tools, encrypted storage) and is only ever placed in the
- * `x-apikey` header — never returned in an error, never logged.
+ * Reputation provider surface used by [FileReputationTool]: one report lookup per indicator kind
+ * plus the submit → analysis-poll flow for URLs and unknown files. [VtClient] is the first
+ * (VirusTotal v3) implementation; another provider only has to implement these calls.
+ */
+internal interface ReputationClient {
+    suspend fun fileReport(hash: String): VtResult
+
+    suspend fun urlReport(urlId: String): VtResult
+
+    suspend fun domainReport(domain: String): VtResult
+
+    suspend fun ipReport(ip: String): VtResult
+
+    suspend fun scanUrl(url: String): VtResult
+
+    suspend fun uploadForAnalysis(bytes: ByteArray, filename: String): VtResult
+
+    suspend fun analysis(id: String): VtResult
+}
+
+/**
+ * VirusTotal API v3 implementation of [ReputationClient]. The API key comes from a lambda
+ * (Settings → Tools, encrypted storage) and is only ever placed in the `x-apikey` header — never
+ * returned in an error, never logged.
  */
 internal class VtClient(
     private val client: HttpClient,
     private val apiKey: () -> String,
     private val baseUrl: String = FileReputationLimits.DEFAULT_BASE_URL,
-    private val pollAttempts: Int = 3,
-    private val pollDelayMs: Long = 0L,
+    private val pollAttempts: Int = FileReputationLimits.POLL_ATTEMPTS,
+    private val pollDelayMs: Long = FileReputationLimits.POLL_DELAY_MS,
     private val directUploadLimit: Long = FileReputationLimits.DIRECT_UPLOAD_BYTES,
-) {
+) : ReputationClient {
 
-    suspend fun fileReport(hash: String): VtResult = getReport("/api/v3/files/$hash", linkFor = "https://www.virustotal.com/gui/file/$hash")
+    override suspend fun fileReport(hash: String): VtResult = getReport("/api/v3/files/$hash", linkFor = "https://www.virustotal.com/gui/file/$hash")
 
-    suspend fun urlReport(urlId: String): VtResult = getReport("/api/v3/urls/$urlId", linkFor = "https://www.virustotal.com/gui/url/$urlId")
+    override suspend fun urlReport(urlId: String): VtResult = getReport("/api/v3/urls/$urlId", linkFor = "https://www.virustotal.com/gui/url/$urlId")
 
-    suspend fun domainReport(domain: String): VtResult = getReport("/api/v3/domains/$domain", linkFor = "https://www.virustotal.com/gui/domain/$domain")
+    override suspend fun domainReport(domain: String): VtResult = getReport("/api/v3/domains/$domain", linkFor = "https://www.virustotal.com/gui/domain/$domain")
 
-    suspend fun ipReport(ip: String): VtResult = getReport("/api/v3/ip_addresses/$ip", linkFor = "https://www.virustotal.com/gui/ip-address/$ip")
+    override suspend fun ipReport(ip: String): VtResult = getReport("/api/v3/ip_addresses/$ip", linkFor = "https://www.virustotal.com/gui/ip-address/$ip")
 
     /** `POST /api/v3/urls`: submits the URL for analysis and returns the analysis id. */
-    suspend fun scanUrl(url: String): VtResult {
+    override suspend fun scanUrl(url: String): VtResult {
         val key = apiKey().trim()
         if (key.isEmpty()) return missingKey()
         return try {
@@ -246,7 +275,7 @@ internal class VtClient(
      * Uploads [bytes] for analysis. Files up to 32 MB go straight to `POST /api/v3/files`; bigger
      * ones ask for a one-time `upload_url` first (up to 650 MB). Returns the analysis id.
      */
-    suspend fun uploadForAnalysis(bytes: ByteArray, filename: String): VtResult {
+    override suspend fun uploadForAnalysis(bytes: ByteArray, filename: String): VtResult {
         val key = apiKey().trim()
         if (key.isEmpty()) return missingKey()
         return try {
@@ -294,7 +323,7 @@ internal class VtClient(
     }
 
     /** `GET /api/v3/analyses/{id}`, polled a few times while the analysis is still queued. */
-    suspend fun analysis(id: String): VtResult {
+    override suspend fun analysis(id: String): VtResult {
         val key = apiKey().trim()
         if (key.isEmpty()) return missingKey()
         var last: VtResult = VtResult.Error("analysis_failed", "VirusTotal analysis $id did not complete.")
@@ -445,11 +474,12 @@ internal class FileReputationTool(
     private val apiKey: () -> String,
     private val client: HttpClient,
     private val baseUrl: String = FileReputationLimits.DEFAULT_BASE_URL,
-    private val pollAttempts: Int = 3,
-    private val pollDelayMs: Long = 0L,
+    private val pollAttempts: Int = FileReputationLimits.POLL_ATTEMPTS,
+    private val pollDelayMs: Long = FileReputationLimits.POLL_DELAY_MS,
     private val readFileSize: (String) -> Long? = ::localFilePathSize,
     private val readFileBytes: (String, Long) -> ByteArray? = ::readLocalFilePath,
     private val directUploadLimit: Long = FileReputationLimits.DIRECT_UPLOAD_BYTES,
+    private val vt: ReputationClient = VtClient(client, apiKey, baseUrl, pollAttempts, pollDelayMs, directUploadLimit),
 ) : Tool {
 
     override val timeout = 90.seconds
@@ -502,8 +532,6 @@ internal class FileReputationTool(
         ),
     )
 
-    private val vt = VtClient(client, apiKey, baseUrl, pollAttempts, pollDelayMs, directUploadLimit)
-
     override suspend fun execute(args: Map<String, Any>): Any {
         val hashArg = args["file_hash"]?.toString()?.trim()?.lowercase().orEmpty()
         val pathArg = args["path"]?.toString()?.trim().orEmpty()
@@ -544,14 +572,15 @@ internal class FileReputationTool(
             if (size > FileReputationLimits.MAX_UPLOAD_BYTES) {
                 return fail("file_too_large", "File is $size bytes; VirusTotal accepts at most ${FileReputationLimits.MAX_UPLOAD_BYTES} bytes.")
             }
-            if (upload && size > FileReputationLimits.MAX_HASH_BYTES) {
+            if (size > FileReputationLimits.MAX_HASH_BYTES) {
                 return fail(
                     "file_too_large_to_hash",
-                    "The tool reads up to ${FileReputationLimits.MAX_HASH_BYTES} bytes to hash locally. " +
-                        "Run `sha256sum <file>` in the sandbox and pass the hash as file_hash.",
+                    "Local files are read into memory to compute SHA-256 and are limited to " +
+                        "${FileReputationLimits.MAX_HASH_BYTES} bytes ($size bytes given). " +
+                        "Run `sha256sum <file>` in the sandbox and pass the result as file_hash.",
                 )
             }
-            val bytes = readFileBytes(pathArg, if (upload) FileReputationLimits.MAX_UPLOAD_BYTES else FileReputationLimits.MAX_HASH_BYTES)
+            val bytes = readFileBytes(pathArg, FileReputationLimits.MAX_HASH_BYTES)
                 ?: return fail("file_unreadable", "Cannot read '$pathArg' (too large or permission denied).")
             val localHash = Sha256.hex(bytes)
             if (!keyPresent) {

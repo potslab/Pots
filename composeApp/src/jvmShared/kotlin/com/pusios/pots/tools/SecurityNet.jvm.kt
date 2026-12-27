@@ -125,7 +125,8 @@ actual fun localFilePathSize(path: String): Long? = try {
 
 actual fun readLocalFilePath(path: String, maxBytes: Long): ByteArray? = try {
     val file = File(path)
-    if (!file.isFile) {
+    // Check the length before readBytes(): a 65 MB file must be refused without allocation.
+    if (!file.isFile || file.length() > maxBytes) {
         null
     } else {
         val bytes = file.readBytes()

@@ -274,6 +274,149 @@ class FileReputationTest {
         assertEquals(apiKey, recorder.requests[2].third)
     }
 
+    @Test
+    fun `production poll delay waits between queued analyses and completes with stats`() = runTest {
+        // Uses FileReputationTool.create (the exact path buildAgentToolSet takes) so the
+        // production pollDelayMs is under test, not the zero-delay test default.
+        val recorder = Recorder()
+        val url = "https://evil.example/payload"
+        val urlId = urlIdFor(url)
+        var polls = 0
+        val tool = FileReputationTool.create(
+            apiKey = { apiKey },
+            client = client(recorder) { request ->
+                when {
+                    request.method == HttpMethod.Post && request.url.encodedPath == "/api/v3/urls" ->
+                        json("""{"data":{"id":"analysis-q"}}""")
+
+                    request.url.encodedPath == "/api/v3/analyses/analysis-q" -> {
+                        polls++
+                        if (polls == 1) {
+                            json(analysisJson("analysis-q", status = "queued", malicious = 0))
+                        } else {
+                            json(analysisJson("analysis-q", status = "completed", malicious = 4))
+                        }
+                    }
+
+                    request.url.encodedPath == "/api/v3/urls/$urlId" -> respond("", HttpStatusCode.NotFound)
+
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            },
+            baseUrl = TEST_BASE,
+        )
+
+        val started = testScheduler.currentTime
+        val result = tool.execute(mapOf("url" to url)) as Map<*, *>
+        val elapsed = testScheduler.currentTime - started
+
+        assertEquals(true, result["success"])
+        assertEquals(2, polls, "a queued analysis must be polled again after the delay")
+        assertTrue(
+            elapsed >= FileReputationLimits.POLL_DELAY_MS,
+            "production polling must wait between attempts, elapsed=${elapsed}ms",
+        )
+        assertEquals("malicious", result["verdict"])
+        assertEquals(4, (result["stats"] as Map<*, *>)["malicious"])
+    }
+
+    @Test
+    fun `queued upload analysis becomes completed with stats and verdict after polling`() = runTest {
+        val recorder = Recorder()
+        var polls = 0
+        val tool = FileReputationTool.forTests(
+            apiKey = { apiKey },
+            client = client(recorder) { request ->
+                when {
+                    request.method == HttpMethod.Get && request.url.encodedPath == "/api/v3/files/$hash" ->
+                        respond("", HttpStatusCode.NotFound)
+
+                    request.method == HttpMethod.Post && request.url.encodedPath == "/api/v3/files" ->
+                        json("""{"data":{"id":"analysis-q"}}""")
+
+                    request.url.encodedPath == "/api/v3/analyses/analysis-q" -> {
+                        polls++
+                        if (polls == 1) {
+                            json(analysisJson("analysis-q", status = "queued", malicious = 0))
+                        } else {
+                            json(analysisJson("analysis-q", status = "completed", malicious = 5))
+                        }
+                    }
+
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            },
+            pollAttempts = 3,
+            pollDelayMs = 2_000L,
+            readFileSize = { 5L },
+            readFileBytes = { _, _ -> helloBytes },
+        )
+
+        val started = testScheduler.currentTime
+        val result = tool.execute(
+            mapOf("path" to "/tmp/sample.bin", "upload" to true, "confirm_upload" to true),
+        ) as Map<*, *>
+
+        assertEquals(2, polls)
+        assertTrue(testScheduler.currentTime - started >= 2_000L)
+        assertEquals(true, result["success"])
+        assertEquals(true, result["uploaded"])
+        assertEquals("completed", result["analysis_status"])
+        assertEquals("malicious", result["verdict"])
+        assertEquals(5, (result["stats"] as Map<*, *>)["malicious"])
+    }
+
+    @Test
+    fun `local files above the hash limit are rejected before reading regardless of upload`() = runTest {
+        var readBytes = false
+        val tool = FileReputationTool.forTests(
+            apiKey = { apiKey },
+            client = client { respond("", HttpStatusCode.InternalServerError) },
+            readFileSize = { FileReputationLimits.MAX_HASH_BYTES + 1 },
+            readFileBytes = { _, _ ->
+                readBytes = true
+                helloBytes
+            },
+        )
+
+        val lookup = tool.execute(mapOf("path" to "/tmp/big.bin")) as Map<*, *>
+        assertEquals(false, lookup["success"])
+        assertEquals("file_too_large_to_hash", lookup["error"])
+        assertFalse(readBytes, "bytes must not be read above the hash limit")
+
+        val upload = tool.execute(
+            mapOf("path" to "/tmp/big.bin", "upload" to true, "confirm_upload" to true),
+        ) as Map<*, *>
+        assertEquals("file_too_large_to_hash", upload["error"])
+        assertFalse(readBytes, "bytes must not be read above the hash limit")
+    }
+
+    @Test
+    fun `local file exactly at the hash limit is still hashed and looked up`() = runTest {
+        var seenMax = -1L
+        val tool = FileReputationTool.forTests(
+            apiKey = { apiKey },
+            client = client { request ->
+                if (request.url.encodedPath.startsWith("/api/v3/files/")) {
+                    json(fileReportJson)
+                } else {
+                    respond("", HttpStatusCode.NotFound)
+                }
+            },
+            readFileSize = { FileReputationLimits.MAX_HASH_BYTES },
+            readFileBytes = { _, max ->
+                seenMax = max
+                helloBytes
+            },
+        )
+
+        val result = tool.execute(mapOf("path" to "/tmp/edge.bin")) as Map<*, *>
+
+        assertEquals(true, result["success"])
+        assertEquals(FileReputationLimits.MAX_HASH_BYTES, seenMax)
+        assertEquals(hash, result["sha256"])
+    }
+
     // --- url / domain / ip ----------------------------------------------------------------
 
     @Test
