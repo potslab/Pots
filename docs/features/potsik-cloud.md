@@ -26,7 +26,7 @@ spent once it is recognised.
 
 ## The window
 
-The capsule is its own overlay window, exactly the capsule's size (176×64 dp
+The capsule is its own overlay window, exactly the capsule's size (232×64 dp
 plus a 12×8 dp tail), never a bigger window with empty areas: the platform
 delivers every tap inside a window's rect to its owner, transparent pixels
 included, so a roomier window would eat taps meant for the app underneath. The

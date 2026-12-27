@@ -120,9 +120,12 @@ class TaskScheduler(
 
     /**
      * Whether the app is currently in the foreground (the user can see the in-app banner).
-     * On Android this mirrors `ProcessLifecycleOwner` — set true on the first Activity
-     * start, false when all activities stop. Other platforms leave it at the default
-     * false since their actuals for [sendHeartbeatNotification] are no-ops anyway.
+     * On Android `PotsApplication` sets it from `ActivityLifecycleCallbacks`: true when
+     * the first of the app's own activities starts, false when the last one stops. The
+     * overlay's transparent helper activities (screen-capture consent frame, text input
+     * field) live in the same process but are not the app being open, so they are not
+     * counted. Other platforms leave it at the default false since their actuals for
+     * [sendHeartbeatNotification] are no-ops anyway.
      *
      * When a heartbeat produces a non-OK report and this is `false`, the scheduler
      * escalates to a push notification instead of relying on the (invisible) banner.
