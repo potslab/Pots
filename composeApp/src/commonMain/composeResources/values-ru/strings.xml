@@ -715,6 +715,16 @@
     <string name="media_section_images">Изображения</string>
     <string name="media_section_video">Видео</string>
     <string name="media_section_audio">Аудио</string>
+    <string name="media_voice_input">Голосовой ввод</string>
+    <string name="media_voice_input_stop">Остановить голосовой ввод</string>
+    <string name="media_voice_input_cancel">Отменить голосовой ввод</string>
+    <string name="media_voice_input_error">Ошибка голосового ввода</string>
+    <string name="media_voice_error_permission">Нет доступа к микрофону — разрешите запись звука в настройках</string>
+    <string name="media_voice_error_unavailable">Распознавание речи недоступно: движок или модель не установлены</string>
+    <string name="media_voice_error_service">Сервис распознавания речи недоступен</string>
+    <string name="media_voice_error_nomatch">Речь не распознана — попробуйте ещё раз</string>
+    <string name="media_voice_error_timeout">Распознавание речи не отвечает</string>
+    <string name="media_voice_error_failed">Не удалось распознать речь</string>
     <string name="tool_check_sms_name">Проверить SMS</string>
     <string name="tool_check_sms_description">Показать недавние непрочитанные SMS-сообщения</string>
     <string name="tool_read_sms_name">Прочитать SMS</string>

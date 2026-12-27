@@ -64,6 +64,10 @@ internal fun MediaDock(
     onExpand: (() -> Unit)? = null,
     createEnabled: Boolean = true,
     overLimitNote: String? = null,
+    /** Voice input state; null hides the mic button (platform without a recognizer). */
+    micState: MediaDictationUiState? = null,
+    onMicClick: () -> Unit = {},
+    onMicCancel: () -> Unit = {},
 ) {
     Surface(
         modifier = modifier,
@@ -104,6 +108,14 @@ internal fun MediaDock(
                         }
                     }
                     Spacer(Modifier.width(6.dp))
+                }
+                if (micState != null) {
+                    MediaMicButton(state = micState, onClick = onMicClick, onCancel = onMicCancel)
+                    Spacer(Modifier.width(6.dp))
+                    if (micState.isListening) {
+                        MediaMicCancelButton(onCancel = onMicCancel)
+                        Spacer(Modifier.width(6.dp))
+                    }
                 }
                 Surface(
                     onClick = onEnhancePrompt,
@@ -154,6 +166,14 @@ internal fun MediaDock(
                         }
                     }
                 }
+            }
+            micState?.error?.let { error ->
+                Text(
+                    text = mediaDictationErrorMessage(error),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                )
             }
         }
     }

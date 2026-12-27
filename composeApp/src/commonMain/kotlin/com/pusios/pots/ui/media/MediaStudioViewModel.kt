@@ -39,6 +39,7 @@ import com.pusios.pots.media.MediaReference
 import com.pusios.pots.media.MediaVoice
 import com.pusios.pots.media.PlusVibeMediaProvider
 import com.pusios.pots.media.PromptEnhancer
+import com.pusios.pots.media.PromptEnhancerModel
 import com.pusios.pots.media.PromptTarget
 import com.pusios.pots.media.SequenceClip
 import com.pusios.pots.media.SequenceTransition
@@ -376,18 +377,33 @@ class MediaStudioViewModel(
         generate(prompt, opts, MediaKind.Audio)
     }
 
-    /** Rewrites [prompt] with the active chat model and hands the result back. Ignored while one is running. */
-    fun enhancePrompt(prompt: String, onResult: (String) -> Unit) {
+    /**
+     * Rewrites [prompt] with the active chat model for the current mode/flow,
+     * cleans the answer and writes it into that mode's draft (and [onResult]).
+     * Ignored while the prompt is empty or another enhancement is running.
+     * The target and the model's prompt limit are captured at click time, so a
+     * mode switch during the call never writes into the wrong draft.
+     */
+    fun enhancePrompt(prompt: String, onResult: (String) -> Unit = {}) {
         if (prompt.isBlank() || _isEnhancing.value) return
+        val mode = _mode.value
+        val flow = _audioFlow.value
+        val target = currentPromptTarget()
+        val limit = currentPromptModel()?.promptLimit
         _isEnhancing.value = true
         viewModelScope.launch {
             try {
-                runCatching { enhancer(PromptEnhancer.buildPrompt(prompt, currentPromptTarget())) }
-                    .onSuccess { result ->
-                        PromptEnhancer.clean(result).takeIf { it.isNotBlank() }?.let(onResult)
-                            ?: showError("Не удалось улучшить промпт", IllegalStateException("empty answer"))
+                runCatching {
+                    enhancer(PromptEnhancer.buildPrompt(prompt, target, PromptEnhancerModel(promptLimit = limit)))
+                }.onSuccess { raw ->
+                    val cleaned = PromptEnhancer.clean(raw, limit ?: PromptEnhancer.DEFAULT_MAX_CHARS)
+                    if (cleaned.isBlank()) {
+                        showError("Не удалось улучшить промпт", IllegalStateException("empty answer"))
+                    } else {
+                        setDraft(mode, flow, cleaned)
+                        onResult(cleaned)
                     }
-                    .onFailure { showError("Не удалось улучшить промпт", it) }
+                }.onFailure { showError("Не удалось улучшить промпт", it) }
             } finally {
                 _isEnhancing.value = false
             }
@@ -399,6 +415,23 @@ class MediaStudioViewModel(
         MediaMode.Image -> PromptTarget.Image
         MediaMode.Video -> PromptTarget.Video
         MediaMode.Audio -> if (_audioFlow.value == AudioFlow.Tts) PromptTarget.Tts else PromptTarget.Music
+    }
+
+    /** The model selected for the current mode/flow, without an auto-pick side effect. */
+    private fun currentPromptModel(): MediaModel? {
+        val mode = _mode.value
+        val flow = _audioFlow.value
+        val candidates = when (mode) {
+            MediaMode.Image -> _models.value.filter { it.kind == MediaKind.Image }
+            MediaMode.Video -> _models.value.filter { it.kind == MediaKind.Video }
+            MediaMode.Audio -> audioFlowModelsWithLocal(_models.value, flow, hasSunoHistory())
+        }
+        val savedId = when (mode) {
+            MediaMode.Image -> _selectedImageModelId.value
+            MediaMode.Video -> _selectedVideoModelId.value
+            MediaMode.Audio -> if (flow == AudioFlow.Tts) _selectedTtsModelId.value else _selectedMusicModelId.value
+        }
+        return candidates.firstOrNull { it.id == savedId } ?: candidates.firstOrNull()
     }
 
     private fun generate(prompt: String, opts: Map<String, String>, kind: MediaKind) {
