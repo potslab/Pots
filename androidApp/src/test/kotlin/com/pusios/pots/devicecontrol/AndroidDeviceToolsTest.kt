@@ -21,6 +21,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AndroidDeviceToolsTest {
+    private companion object {
+        /** Same directory name the Android controller bridge uses for its identity. */
+        const val CONTROLLER_DATA_DIRECTORY = "device-control"
+    }
+
     private val root: File = Files.createTempDirectory("pots-android-tools").toFile()
     private val facts =
         AndroidDeviceFacts(
@@ -67,7 +72,10 @@ class AndroidDeviceToolsTest {
         assertFalse(detail["input_control"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(detail["accessibility"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(detail["media_projection"]!!.jsonPrimitive.content.toBoolean())
-        assertTrue(detail["files"]!!.jsonPrimitive.content.contains("Scoped Storage"))
+        val filesDetail = detail["files"]!!.jsonPrimitive.content
+        assertTrue(filesDetail.contains("device-agent/shared"), "files scope must name the sandbox: $filesDetail")
+        assertTrue(filesDetail.contains("Scoped Storage"), filesDetail)
+        assertEquals("app", info["user"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -92,6 +100,7 @@ class AndroidDeviceToolsTest {
         val tools = registry(access, rooted)
         val info = call(tools, "device_info")
         assertEquals("root", info["privilege"]!!.jsonPrimitive.content)
+        assertEquals("root", info["user"]!!.jsonPrimitive.content, "root privilege must be reported as user=root")
         assertTrue(info["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content }.contains("exec"))
         val result = call(tools, "exec", buildJsonObject { put("command", JsonPrimitive("id")) })
         assertEquals(0, result["exit_code"]!!.jsonPrimitive.content.toInt())
@@ -152,6 +161,89 @@ class AndroidDeviceToolsTest {
             )
         assertEquals("hell", truncated["content"]!!.jsonPrimitive.content)
         assertTrue(truncated["truncated"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `relative paths resolve inside the sandbox root`() {
+        val notes = File(root, "notes").apply { mkdirs() }
+        File(notes, "todo.txt").writeText("buy milk")
+        val tools = registry(AndroidAgentAccess(fileRoots = listOf(root)))
+        val read = call(tools, "files_read", buildJsonObject { put("path", JsonPrimitive("notes/todo.txt")) })
+        assertEquals("buy milk", read["content"]!!.jsonPrimitive.content)
+        val listed = call(tools, "files_list", buildJsonObject { put("path", JsonPrimitive("notes")) })
+        val names = listed["entries"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
+        assertEquals(listOf("todo.txt"), names)
+        assertEquals(root.canonicalFile, AndroidDeviceTools.resolveWithinRoots(listOf(root), "."))
+    }
+
+    @Test
+    fun `the shared file sandbox never exposes the controller or agent identity files`() {
+        val files = File(root, "files").apply { mkdirs() }
+        val shared = File(File(files, AndroidDeviceAgent.DATA_DIRECTORY), AndroidDeviceAgent.SHARED_DIRECTORY).apply { mkdirs() }
+        File(shared, "notes.txt").writeText("shared note")
+        val controllerDir = File(files, CONTROLLER_DATA_DIRECTORY).apply { mkdirs() }
+        val controllerIdentity = File(controllerDir, "controller-identity.json").apply { writeText("{\"private_key\":\"CONTROLLER-SECRET\"}") }
+        val agentIdentity = File(File(files, AndroidDeviceAgent.DATA_DIRECTORY), AndroidDeviceAgent.AGENT_IDENTITY_FILE).apply {
+            writeText("{\"private_key\":\"sealed:v1:AGENT-SECRET\"}")
+        }
+        val tools = registry(AndroidAgentAccess(fileRoots = listOf(shared)))
+
+        for (secret in listOf(controllerIdentity, agentIdentity)) {
+            val read =
+                assertFailsWith<IllegalArgumentException> {
+                    call(tools, "files_read", buildJsonObject { put("path", JsonPrimitive(secret.absolutePath)) })
+                }
+            assertTrue(read.message!!.contains("Scoped Storage"), read.message)
+            assertFalse(read.message!!.contains("SECRET"), "the refusal must not echo file contents: ${read.message}")
+            val listed =
+                assertFailsWith<IllegalArgumentException> {
+                    call(tools, "files_list", buildJsonObject { put("path", JsonPrimitive(requireNotNull(secret.parentFile).absolutePath)) })
+                }
+            assertTrue(listed.message!!.contains("Scoped Storage"), listed.message)
+        }
+        // Relative paths resolve against the sandbox root, so `..` cannot climb out of it either.
+        assertFailsWith<IllegalArgumentException> {
+            call(tools, "files_read", buildJsonObject { put("path", JsonPrimitive("../${AndroidDeviceAgent.AGENT_IDENTITY_FILE}")) })
+        }
+        assertFailsWith<IllegalArgumentException> {
+            call(tools, "files_list", buildJsonObject { put("path", JsonPrimitive("../..")) })
+        }
+        // What is inside the sandbox is still readable.
+        val allowed = call(tools, "files_read", buildJsonObject { put("path", JsonPrimitive("notes.txt")) })
+        assertEquals("shared note", allowed["content"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `files_read walks the stream in bounded chunks and reports truncation`() {
+        val big = File(root, "big").apply { mkdirs() }
+        val text = buildString { repeat(9_000) { append('a' + it % 26) } }
+        File(big, "big.txt").writeText(text)
+        val tools = registry(AndroidAgentAccess(fileRoots = listOf(root)))
+
+        // 9 000 bytes is larger than the 8 KiB read buffer: the loop has to walk it in two reads.
+        val whole =
+            call(
+                tools,
+                "files_read",
+                buildJsonObject {
+                    put("path", JsonPrimitive("big/big.txt"))
+                    put("max_bytes", JsonPrimitive(9_000))
+                },
+            )
+        assertEquals(text, whole["content"]!!.jsonPrimitive.content)
+        assertFalse(whole["truncated"]!!.jsonPrimitive.content.toBoolean())
+
+        val capped =
+            call(
+                tools,
+                "files_read",
+                buildJsonObject {
+                    put("path", JsonPrimitive("big/big.txt"))
+                    put("max_bytes", JsonPrimitive(65_536))
+                },
+            )
+        assertEquals(text, capped["content"]!!.jsonPrimitive.content)
+        assertFalse(capped["truncated"]!!.jsonPrimitive.content.toBoolean())
     }
 
     @Test

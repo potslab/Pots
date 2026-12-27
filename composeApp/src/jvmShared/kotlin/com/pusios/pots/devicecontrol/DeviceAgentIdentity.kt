@@ -94,10 +94,17 @@ object DeviceAgentProvisioning {
     /**
      * Enrols the agent once, then keeps its identity across restarts.
      *
-     * First run: the provisioning block is verified in full (signature, controller anchor, TTL) and
-     * a fresh device key is generated and stored together with the accepted block. Later runs:
-     * the stored identity is reloaded — same `did`, same key, same pinned `fp` — and only the
-     * anchor (signature/key/certificate) is re-checked, not the 30-minute enrolment TTL.
+     * Any incoming block other than the already-accepted one is verified in full (signature,
+     * controller anchor, TTL), even when an identity is already stored: an expired or forged link
+     * must fail loudly instead of reporting success and silently keeping the old controller.
+     *
+     * - First run: a fresh device key is generated and stored with the accepted block.
+     * - Same controller again (re-opened link, restart with the stored block): the stored identity
+     *   is kept — same `did`, same key, same pinned `fp` — and only the anchor is re-checked, not
+     *   the 30-minute enrolment TTL (re-checking it used to stop a healthy agent 30 minutes after
+     *   install and lose its pin on every restart).
+     * - Another controller (lost phone, Pots reinstalled): the device re-enrols with a new identity
+     *   bound to the new provisioning block, replacing the old one, as the identity spec requires.
      */
     fun enroll(
         store: AgentIdentityStore,
@@ -109,24 +116,35 @@ object DeviceAgentProvisioning {
         identityFactory: () -> AgentIdentity = AgentIdentity::generate,
     ): Provisioned {
         val stored = store.load()
-        if (stored != null) {
-            DeviceProvisioningVerifier.verifyAnchor(stored.provisioning)
-            val announcement =
-                DeviceAnnouncement(
-                    cid = stored.provisioning.controllerId,
-                    did = stored.identity.deviceId,
-                    fp = stored.identity.fingerprint,
-                    os = stored.os,
-                    name = stored.name,
-                    privilege = stored.privilege,
-                    agent = DEVICE_AGENT_VERSION,
-                    proto = DeviceControlProtocol.VERSION,
-                )
-            return Provisioned(stored.identity, announcement, stored.provisioning)
+        // Reloading the very block that was already accepted (agent restart): the enrolment TTL
+        // does not apply again, the anchor still has to hold.
+        if (stored != null && stored.provisioning == provisioning) return reload(stored)
+        // Anything else is a new block — first enrolment, a re-opened link, or a link from another
+        // controller — and is verified in full (signature, controller anchor, TTL) before it may
+        // change anything on the device.
+        DeviceProvisioningVerifier.verify(provisioning, nowSeconds)
+        if (stored != null && stored.provisioning.controllerId == provisioning.controllerId) {
+            return reload(stored)
         }
         val fresh = provision(provisioning, os, name, privilege, nowSeconds, identityFactory())
         store.save(fresh.identity, fresh.announcement, fresh.provisioning)
         return fresh
+    }
+
+    private fun reload(stored: EnrolledAgent): Provisioned {
+        DeviceProvisioningVerifier.verifyAnchor(stored.provisioning)
+        val announcement =
+            DeviceAnnouncement(
+                cid = stored.provisioning.controllerId,
+                did = stored.identity.deviceId,
+                fp = stored.identity.fingerprint,
+                os = stored.os,
+                name = stored.name,
+                privilege = stored.privilege,
+                agent = DEVICE_AGENT_VERSION,
+                proto = DeviceControlProtocol.VERSION,
+            )
+        return Provisioned(stored.identity, announcement, stored.provisioning)
     }
 }
 

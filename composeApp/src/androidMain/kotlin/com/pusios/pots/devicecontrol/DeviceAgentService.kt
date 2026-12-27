@@ -27,6 +27,7 @@ import java.net.NetworkInterface
 class DeviceAgentService : Service() {
 
     private val lock = Any()
+    private var destroyed = false
     private var server: DeviceAgentSocketServer? = null
     private var responder: DeviceMdnsResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -65,14 +66,19 @@ class DeviceAgentService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        val lockToRelease: WifiManager.MulticastLock?
         synchronized(lock) {
+            // The start thread may still be binding the socket or registering the responder:
+            // `destroyed` makes it close whatever it creates after this point.
+            destroyed = true
             responder?.stop()
             responder = null
             server?.stop()
             server = null
+            lockToRelease = multicastLock
+            multicastLock = null
         }
-        multicastLock?.let { lock -> runCatching { lock.release() } }
-        multicastLock = null
+        lockToRelease?.let { lock -> runCatching { lock.release() } }
         AndroidDeviceAgent.markRunning(null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -112,7 +118,21 @@ class DeviceAgentService : Service() {
                     fallback.start()
                     fallback
                 }
-            synchronized(lock) { server = started }
+            val stale =
+                synchronized(lock) {
+                    if (destroyed) {
+                        true
+                    } else {
+                        server = started
+                        false
+                    }
+                }
+            if (stale) {
+                // The service was destroyed while the socket was being bound: close it instead of
+                // leaving a bound port and an mDNS responder running without a notification.
+                started.stop()
+                return
+            }
             AndroidDeviceAgent.markRunning(started.boundPort)
             AndroidDeviceAgent.recordError(this, null)
             startMdns(enrolled, started.boundPort)
@@ -127,6 +147,7 @@ class DeviceAgentService : Service() {
         enrolled: EnrolledAgent,
         boundPort: Int,
     ) {
+        if (synchronized(lock) { destroyed }) return
         val ipv4 = lanIpv4() ?: return
         acquireMulticastLock()
         val created =
@@ -138,21 +159,41 @@ class DeviceAgentService : Service() {
             )
         try {
             created.start()
-            synchronized(lock) { responder = created }
         } catch (_: Exception) {
             // No multicast on this network: the controller's address scan still finds us.
+            return
         }
+        val stale =
+            synchronized(lock) {
+                if (destroyed) {
+                    true
+                } else {
+                    responder = created
+                    false
+                }
+            }
+        if (stale) created.stop()
     }
 
     private fun acquireMulticastLock() {
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
-        multicastLock =
+        val acquired =
             runCatching {
                 wifi.createMulticastLock(MULTICAST_LOCK_TAG).apply {
                     setReferenceCounted(false)
                     acquire()
                 }
-            }.getOrNull()
+            }.getOrNull() ?: return
+        val stale =
+            synchronized(lock) {
+                if (destroyed) {
+                    true
+                } else {
+                    multicastLock = acquired
+                    false
+                }
+            }
+        if (stale) runCatching { acquired.release() }
     }
 
     private fun lanIpv4(): Inet4Address? = try {

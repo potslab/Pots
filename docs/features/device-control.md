@@ -21,7 +21,7 @@ Implemented and covered by `:composeApp:desktopTest`:
 | MCP `2026-07-28` client (`McpClient`) | dual-era: stateless requests + legacy `initialize` fallback; `-32602` on 400 is a legacy signal |
 | Controller identity (P-256 key, controller CA cert, `controller_id`) | done, file store with `0600` permissions |
 | Provisioning block (signed, TTL, nonce) + manifest (signed, SHA-256 of artifact) | done, verification rejects tampering and expiry |
-| Agent enrolment (`DeviceAgentProvisioning.enroll` + `AgentIdentityStore`) | done: TTL gates the first acceptance only; restarts keep `did`/`fp` and re-check the anchor |
+| Agent enrolment (`DeviceAgentProvisioning.enroll` + `AgentIdentityStore`) | done: the incoming block is always verified in full (signature, anchor, TTL); a repeat from the same controller keeps `did`/`fp`, a valid block from a new controller re-enrols with a fresh identity, and an expired/forged block is rejected without touching the stored identity |
 | Pinned mTLS transport (TLS 1.3, client certificate, certificate pin) | done |
 | Device Agent MCP endpoint (dual-era, headers, `resultType`, `Origin`, audit) | done; legacy clients sending `MCP-Protocol-Version` are routed by the header's value; a legacy session expires 30 min after `initialize` (absolute TTL, not idle-refreshed) |
 | Desktop agent server (mTLS HttpsServer around the endpoint) | done, LAN-only bind/client guard (`DeviceLanGuard`) |
@@ -160,9 +160,9 @@ what Android actually allows and honest about it:
 
 | Tool | Android behavior |
 |---|---|
-| `device_info` | `os: "android"`, release, `sdk_int`, manufacturer/model, arch, host name, `privilege` (`user` unless `su` exists), `capabilities`, and `capabilities_detail` (files scope, processes scope, `screen_capture`/`input_control`/`accessibility`/`media_projection` all `false`) |
+| `device_info` | `os: "android"`, release, `sdk_int`, manufacturer/model, arch, host name, `privilege` (`user` unless `su` exists; `user` reports `root` only when `su` does), `capabilities`, and `capabilities_detail` (files sandbox, processes scope, `screen_capture`/`input_control`/`accessibility`/`media_projection` all `false`) |
 | `network_info` | hostname + `NetworkInterface` list, same shape as desktop |
-| `files_list` / `files_read` | **Scoped Storage**: only the app's own directories (`filesDir` and `getExternalFilesDir(null)`); canonical-path check refuses `..` traversal, symlink escapes and sibling prefixes with an explicit «Scoped Storage» error |
+| `files_list` / `files_read` | **Scoped Storage**: only the agent's dedicated sandbox `files/device-agent/shared/`; relative paths resolve against that sandbox. Everything else under the app's files directory — `files/device-control/controller-identity.json` (this Pots installation's private key), `files/device-agent/agent-identity.json`, `files/adb/`, `files/vault/` — is refused with the same «Scoped Storage» error; canonical-path check closes `..` traversal, symlink escapes and sibling prefixes |
 | `process_list` | own app process plus whatever `/proc` exposes to the app uid; result carries `restricted: true` and a `scope` note |
 | `exec` | **only when `su` is present** (`root`); otherwise `capabilities` omits `exec`, `capabilities_detail.exec = false` and a call fails with a clear error telling the owner the agent has no root and ADB is not reachable from inside the app. When root exists: bounded output (64 KiB), timeout 1–60 s, `timed_out`/`truncated` reported |
 
@@ -238,12 +238,18 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
   JSON (a file) or as a `potsdevice://provision?data=<base64url>` link (`DeviceProvisioningLink`;
   QR codes encode the same link). The link is routed by the `potsdevice` intent-filter on
   `MainActivity`, verified off the main thread and enrolled once (`DeviceAgentProvisioning.enroll`).
+  The incoming block is **always** verified in full (signature, controller anchor, TTL) before
+  anything else: re-opening the same controller's link keeps the stored identity, a valid block
+  from a **different** controller re-enrols the device with a fresh identity (lost phone or a
+  reinstalled Pots), and an expired or forged block is refused, leaves the stored identity alone
+  and lands in `AndroidDeviceAgent.lastError`.
 - **Identity storage**: `agent-identity.json` lives in the app-private `files/device-agent/`
   directory. The P-256 private key is sealed with an Android Keystore AES-GCM key
   (`AndroidKeystoreSecretBox`, alias `pots_device_agent_wrap`) before it is written; the sealed
   value carries `sealed:v1:`. Losing the file loses the device identity (re-provision from the
   phone). The device id and TLS fingerprint survive app restarts and the 30-minute provisioning
-  TTL (only the anchor is re-checked).
+  TTL (only the anchor is re-checked). The file tools never reach this file: their only root is
+  the separate `files/device-agent/shared/` sandbox.
 - **Foreground service**: `DeviceAgentService` (`foregroundServiceType="specialUse"`, permission
   `FOREGROUND_SERVICE`, permanent notification in the agent channel, RU/EN strings) starts only
   when an enrolled, enabled identity exists and the device is Android 10+ (TLS 1.3). It binds
@@ -273,8 +279,14 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
 3. On the controller phone run discovery: the device appears only for the Pots installation that
    issued the link (another Pots installation is refused at TLS). Read-only tools (`device_info`,
    `files_list`, `files_read`, `process_list`, `network_info`) are available directly; `exec`
-   requires the owner's confirmation and works only on a rooted device.
-4. To revoke the device, forget it on the controller and, on the device, turn the agent off /
+   requires the owner's confirmation and works only on a rooted device. The file tools see only
+   the agent's sandbox `files/device-agent/shared/` (relative paths resolve there); the app's own
+   keys and data are never readable.
+4. If the controller phone is lost or Pots is reinstalled, issue a new provisioning link from the
+   new installation and open it on the agent device: the agent verifies the new block and
+   re-enrols with a fresh identity; the old installation loses access (it no longer holds the
+   controller certificate the agent trusts, and the agent's pinned fingerprint changed).
+5. To revoke the device, forget it on the controller and, on the device, turn the agent off /
    forget it in Settings (or uninstall the app).
 
 ## Discovery
@@ -312,8 +324,11 @@ the address scan).
   that embeds the provisioning block into a real installer also does not exist yet.
 - **Android agent** accessibility / screen / input tools: `AccessibilityService` input injection,
   MediaProjection capture, `app_*`, clipboard and `system_power` are not implemented; the Android
-  agent advertises only `device_info`, `network_info`, `files_*` (Scoped Storage),
-  `process_list` (restricted) and root-only `exec`.
+  agent advertises only `device_info`, `network_info`, `files_*` (sandbox `files/device-agent/shared/`),
+  `process_list` (restricted) and root-only `exec`. The app already ships MediaProjection plumbing
+  for the Потсик screen mode (`PotsikScreenCaptureService`), so a future slice can reuse it behind
+  the owner's consent; the scope decision for 3.26 (read-only + root-only `exec`) is with
+  @pots/Archi (see Open questions).
 - **Android package sharing**: `DevicePackageServer` is desktop-only (JDK HTTP server); serving a
   provisioned APK from a phone and the QR/download UI are not wired.
 - **Android controller identity in Keystore**: the controller key is an app-private file on
@@ -336,8 +351,14 @@ the address scan).
 
 1. Code-signing certificates (Authenticode / Apple Developer) for 3.26 — default until answered:
    unsigned builds with a warning, SHA-256 manifest only.
-2. Android agent: APK + Accessibility + MediaProjection without root — default until answered:
-   yes, shell only when root/ADB is present, reflected in `device_info.capabilities`.
+2. Android agent: APK + Accessibility + MediaProjection without root — the owner's updated
+   requirement (relayed by Archi) is a self-contained APK without root or any external runtime on
+   stock Android/TV; the current 3.26 Android agent meets the self-contained part (everything
+   inside the APK, read-only tools plus `process_list` on stock Android, `exec` only when `su`
+   exists, no external service required) but does **not** claim screen capture / input injection.
+   Whether 3.26 ships that way (read-only + root-only `exec`) or waits for AccessibilityService /
+   MediaProjection is a @pots/Archi decision recorded before release; the agent never claims a
+   capability it does not have (`capabilities_detail` says `false`).
 3. Default confirmation policy — default until answered: destructive and shell calls need owner
    confirmation on the controller; "trusted device" full control is an opt-in switch, not the
    default.

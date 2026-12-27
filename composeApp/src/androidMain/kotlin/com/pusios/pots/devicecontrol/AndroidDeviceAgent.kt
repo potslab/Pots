@@ -157,6 +157,7 @@ object AndroidRoot {
  */
 object AndroidDeviceAgent {
     const val DATA_DIRECTORY = "device-agent"
+    const val SHARED_DIRECTORY = "shared"
     const val AGENT_IDENTITY_FILE = "agent-identity.json"
     const val AUDIT_FILE = "audit.jsonl"
 
@@ -168,6 +169,15 @@ object AndroidDeviceAgent {
     private val runtimePort = AtomicReference<Int?>(null)
 
     fun dataDir(context: Context): File = File(context.filesDir, DATA_DIRECTORY)
+
+    /**
+     * The only directory the agent's file tools may touch. Everything else under `filesDir` —
+     * the agent identity, the controller identity of this Pots installation
+     * (`files/device-control/controller-identity.json`), the ADB host key, the vault — stays out
+     * of reach: a controller that manages this device as an agent must never be able to read the
+     * keys of the Pots installation it is talking to.
+     */
+    fun sharedDir(context: Context): File = File(dataDir(context), SHARED_DIRECTORY)
 
     fun identityStore(
         context: Context,
@@ -280,24 +290,24 @@ object AndroidDeviceAgent {
     }
 
     /** Facts about this device for `device_info`; isolated for host tests. */
-    fun facts(): AndroidDeviceFacts = AndroidDeviceFacts(
-        osRelease = Build.VERSION.RELEASE.orEmpty(),
-        sdkInt = Build.VERSION.SDK_INT,
-        manufacturer = Build.MANUFACTURER.orEmpty(),
-        model = Build.MODEL.orEmpty(),
-        arch = System.getProperty("os.arch").orEmpty().ifEmpty { Build.SUPPORTED_ABIS.firstOrNull().orEmpty() },
-        hostname = AndroidDeviceTools.hostnameOf(defaultDeviceName()),
-        rootAvailable = AndroidRoot.isAvailable(),
-    )
+    fun facts(): AndroidDeviceFacts {
+        val rootAvailable = AndroidRoot.isAvailable()
+        return AndroidDeviceFacts(
+            osRelease = Build.VERSION.RELEASE.orEmpty(),
+            sdkInt = Build.VERSION.SDK_INT,
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            model = Build.MODEL.orEmpty(),
+            arch = System.getProperty("os.arch").orEmpty().ifEmpty { Build.SUPPORTED_ABIS.firstOrNull().orEmpty() },
+            hostname = AndroidDeviceTools.hostnameOf(defaultDeviceName()),
+            rootAvailable = rootAvailable,
+        )
+    }
 
     /** The storage and OS hooks the Android tool set runs against. */
     fun access(context: Context): AndroidAgentAccess {
-        val roots = buildList {
-            add(context.filesDir)
-            context.getExternalFilesDir(null)?.let { add(it) }
-        }
+        val shared = sharedDir(context).apply { mkdirs() }
         return AndroidAgentAccess(
-            fileRoots = roots,
+            fileRoots = listOf(shared),
             execute = AndroidRoot.runner(),
             processes = { androidProcesses(context) },
         )

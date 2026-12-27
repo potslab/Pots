@@ -62,12 +62,21 @@ class DeviceAgentManifestTest {
         assertTrue(block.contains("android:host=\"provision\""), block)
     }
 
+    private fun usesFeature(
+        xml: String,
+        name: String,
+    ): String {
+        val block = Regex("""<uses-feature[^>]*android:name="${Regex.escape(name)}"[^>]*/>""").find(xml)
+        return assertNotNull(block, "uses-feature $name must be declared").value
+    }
+
     @Test
     fun `the app launches on Android TV and does not require a touchscreen or leanback`() {
         val xml = manifest()
         assertTrue(xml.contains("android.intent.category.LEANBACK_LAUNCHER"), "TV home screen entry is missing")
-        assertTrue(xml.contains("android.software.leanback") && xml.contains("android:required=\"false\""), "leanback feature must be optional")
-        val touchscreen = xml.substring(xml.indexOf("android.hardware.touchscreen"), minOf(xml.length, xml.indexOf("android.hardware.touchscreen") + 200))
+        val leanback = usesFeature(xml, "android.software.leanback")
+        assertTrue(leanback.contains("android:required=\"false\""), "leanback feature must be optional: $leanback")
+        val touchscreen = usesFeature(xml, "android.hardware.touchscreen")
         assertTrue(touchscreen.contains("android:required=\"false\""), "TV boxes have no touchscreen: $touchscreen")
     }
 

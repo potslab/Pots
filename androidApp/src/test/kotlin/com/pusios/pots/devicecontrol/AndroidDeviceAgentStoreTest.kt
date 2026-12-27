@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -132,6 +133,121 @@ class AndroidDeviceAgentStoreTest {
         assertEquals(first.identity.deviceId, restarted.identity.deviceId)
         assertEquals(first.identity.fingerprint, restarted.identity.fingerprint)
         assertEquals(controller.controllerId, restarted.provisioning.controllerId)
+    }
+
+    private fun enrolFirst(store: AgentIdentityStore) = DeviceAgentProvisioning.enroll(
+        store = store,
+        provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = 60),
+        os = DeviceOs.Android,
+        name = "Pixel 9",
+        privilege = PrivilegeLevel.User,
+        nowSeconds = now,
+    )
+
+    @Test
+    fun `an expired provisioning from another controller leaves the enrolled identity untouched`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val first = enrolFirst(store)
+        val other = ControllerIdentity.create()
+        val expired = other.issueProvisioning(nowSeconds = now - 3_600, ttlSeconds = 60)
+        assertFailsWith<ProvisioningRejected> {
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = expired,
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now,
+            )
+        }
+        val reloaded = assertNotNull(store.load())
+        assertEquals(first.identity.deviceId, reloaded.identity.deviceId)
+        assertEquals(first.identity.fingerprint, reloaded.identity.fingerprint)
+        assertEquals(controller.controllerId, reloaded.provisioning.controllerId)
+    }
+
+    @Test
+    fun `an expired new provisioning from the same controller is refused and keeps the identity`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val first = enrolFirst(store)
+        val staleLink = controller.issueProvisioning(nowSeconds = now - 3_600, ttlSeconds = 60)
+        assertFailsWith<ProvisioningRejected> {
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = staleLink,
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now,
+            )
+        }
+        val reloaded = assertNotNull(store.load())
+        assertEquals(first.identity.deviceId, reloaded.identity.deviceId)
+        assertEquals(first.identity.fingerprint, reloaded.identity.fingerprint)
+        assertEquals(controller.controllerId, reloaded.provisioning.controllerId)
+    }
+
+    @Test
+    fun `a forged provisioning from another controller is refused and changes nothing`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val first = enrolFirst(store)
+        val other = ControllerIdentity.create()
+        val forged = other.issueProvisioning(nowSeconds = now, ttlSeconds = 60).copy(nonce = "other-nonce")
+        assertFailsWith<ProvisioningRejected> {
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = forged,
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now,
+            )
+        }
+        val reloaded = assertNotNull(store.load())
+        assertEquals(first.identity.deviceId, reloaded.identity.deviceId)
+        assertEquals(first.identity.fingerprint, reloaded.identity.fingerprint)
+        assertEquals(controller.controllerId, reloaded.provisioning.controllerId)
+    }
+
+    @Test
+    fun `a valid provisioning from a new controller re-enrols the device with a fresh identity`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val first = enrolFirst(store)
+        val other = ControllerIdentity.create()
+        val reenrolled =
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = other.issueProvisioning(nowSeconds = now + 10, ttlSeconds = 60),
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now + 10,
+            )
+        assertNotEquals(first.identity.deviceId, reenrolled.identity.deviceId)
+        assertNotEquals(first.identity.fingerprint, reenrolled.identity.fingerprint)
+        assertEquals(other.controllerId, reenrolled.provisioning.controllerId)
+        val reloaded = assertNotNull(store.load())
+        assertEquals(other.controllerId, reloaded.provisioning.controllerId)
+        assertEquals(reenrolled.identity.deviceId, reloaded.identity.deviceId)
+        assertEquals(reenrolled.identity.fingerprint, reloaded.identity.fingerprint)
+    }
+
+    @Test
+    fun `a repeated provisioning from the same controller keeps the identity`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val first = enrolFirst(store)
+        val again =
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = controller.issueProvisioning(nowSeconds = now + 10, ttlSeconds = 60),
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now + 10,
+            )
+        assertEquals(first.identity.deviceId, again.identity.deviceId)
+        assertEquals(first.identity.fingerprint, again.identity.fingerprint)
+        assertEquals(controller.controllerId, again.provisioning.controllerId)
     }
 
     @Test

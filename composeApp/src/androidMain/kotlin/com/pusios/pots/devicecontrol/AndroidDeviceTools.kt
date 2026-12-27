@@ -5,7 +5,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.NetworkInterface
 
@@ -17,9 +19,11 @@ data class AndroidDeviceFacts(
     val model: String,
     val arch: String,
     val hostname: String,
-    val user: String = "app",
     val rootAvailable: Boolean = false,
-)
+) {
+    /** The account the agent's tools really act as: `root` only when `su` exists. */
+    val user: String get() = if (rootAvailable) "root" else "app"
+}
 
 data class AndroidExecResult(
     val exitCode: Int,
@@ -37,11 +41,13 @@ data class AndroidProcessEntry(
 /**
  * What the Android agent may actually touch.
  *
- * Scoped Storage means the app only reaches its own directories; the process list is limited to
- * what `/proc` exposes to the app uid; `exec` exists only when `su` is present (root). Everything
- * else the spec lists for desktops (screen capture, input injection, services, power) is not
- * advertised because the OS hooks do not exist in this slice — the agent never claims a
- * capability it does not have.
+ * Scoped Storage means the app only reaches its own directories, and only the dedicated
+ * `files/device-agent/shared/` sandbox is handed to the file tools — the agent identity, the
+ * controller identity and the rest of the app's private data are never reachable. The process
+ * list is limited to what `/proc` exposes to the app uid; `exec` exists only when `su` is present
+ * (root). Everything else the spec lists for desktops (screen capture, input injection, services,
+ * power) is not advertised because the OS hooks do not exist in this slice — the agent never
+ * claims a capability it does not have.
  */
 class AndroidAgentAccess(
     val fileRoots: List<File>,
@@ -123,7 +129,14 @@ object AndroidDeviceTools {
                         "capabilities_detail",
                         buildJsonObject {
                             put("exec", JsonPrimitive(execAvailable))
-                            put("files", JsonPrimitive("app-private directories only (Scoped Storage)"))
+                            put(
+                                "files",
+                                JsonPrimitive(
+                                    "Scoped Storage: only the app's dedicated sandbox directory " +
+                                        "device-agent/shared; the controller identity, the agent identity " +
+                                        "and the rest of the app's private data are never reachable",
+                                ),
+                            )
                             put("processes", JsonPrimitive("own app process and processes readable under /proc"))
                             put("screen_capture", JsonPrimitive(false))
                             put("input_control", JsonPrimitive(false))
@@ -201,8 +214,9 @@ object AndroidDeviceTools {
     private fun filesListTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
         name = "files_list",
         description =
-        "List a directory inside the app's reachable storage (its private files directories; " +
-            "Scoped Storage keeps the rest of the phone out of reach). Up to $MAX_LIST_ENTRIES entries.",
+        "List a directory inside the agent's shared sandbox (files/device-agent/shared; relative " +
+            "paths resolve against that sandbox, Scoped Storage keeps the rest of the phone and " +
+            "the app's other private data out of reach). Up to $MAX_LIST_ENTRIES entries.",
         inputSchema =
         buildJsonObject {
             put("type", JsonPrimitive("object"))
@@ -248,8 +262,9 @@ object AndroidDeviceTools {
     private fun filesReadTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
         name = "files_read",
         description =
-        "Read a UTF-8 text file inside the app's reachable storage (private files directories); " +
-            "at most $MAX_READ_BYTES bytes. Paths outside those directories are refused.",
+        "Read a UTF-8 text file inside the agent's shared sandbox (files/device-agent/shared; " +
+            "relative paths resolve against that sandbox); at most $MAX_READ_BYTES bytes. Paths " +
+            "outside the sandbox are refused.",
         inputSchema =
         buildJsonObject {
             put("type", JsonPrimitive("object"))
@@ -281,7 +296,7 @@ object AndroidDeviceTools {
             val file = resolveWithinRoots(access.fileRoots, path)
             if (!file.isFile) throw IllegalArgumentException("$path is not a file")
             val limit = (args.longArg("max_bytes") ?: MAX_READ_BYTES.toLong()).coerceIn(1, MAX_READ_BYTES.toLong()).toInt()
-            val bytes = file.inputStream().use { it.readNBytes(limit) }
+            val bytes = file.inputStream().use { stream -> readBounded(stream, limit) }
             val truncated = file.length() > bytes.size
             buildJsonObject {
                 put("path", file.absolutePath)
@@ -358,9 +373,11 @@ object AndroidDeviceTools {
     )
 
     /**
-     * Resolves [requested] to a canonical file that lies inside one of [roots]. Canonical paths
-     * close the `..` traversal and symlink escape: a path that leaves the app's directories is
-     * refused with an explicit Scoped Storage message instead of an OS permission error.
+     * Resolves [requested] to a canonical file that lies inside one of [roots]. A relative path
+     * resolves against the first root, so a controller does not have to know the device's absolute
+     * sandbox path. Canonical paths close the `..` traversal and symlink escape: a path that
+     * leaves the sandbox is refused with an explicit Scoped Storage message instead of an OS
+     * permission error.
      */
     fun resolveWithinRoots(
         roots: List<File>,
@@ -373,7 +390,9 @@ object AndroidDeviceTools {
             roots.map { root ->
                 runCatching { root.canonicalFile }.getOrElse { _ -> root.absoluteFile }
             }
-        val target = runCatching { File(requested).canonicalFile }.getOrElse { _ -> File(requested).absoluteFile }
+        val candidate = File(requested)
+        val base = if (candidate.isAbsolute) candidate else File(canonicalRoots.first(), requested)
+        val target = runCatching { base.canonicalFile }.getOrElse { _ -> base.absoluteFile }
         val inside =
             canonicalRoots.any { root ->
                 target.path == root.path || target.path.startsWith(root.path + File.separator)
@@ -382,11 +401,34 @@ object AndroidDeviceTools {
             throw IllegalArgumentException(
                 "Scoped Storage: '$requested' is outside the directories this app can read " +
                     "(${canonicalRoots.joinToString { it.path }}). On Android the agent only accesses " +
-                    "app-private storage.",
+                    "app-private storage: its own sandbox directory (files/device-agent/shared).",
             )
         }
         return target
     }
+
+    /**
+     * Reads at most [limit] bytes in bounded chunks. `InputStream.readNBytes` is API 33+ while the
+     * agent runs from Android 10 (API 29), and a missing method there is a `NoSuchMethodError`
+     * (an `Error`, not an exception the JSON-RPC layer could turn into a tool error).
+     */
+    private fun readBounded(
+        input: InputStream,
+        limit: Int,
+    ): ByteArray {
+        val output = ByteArrayOutputStream(minOf(limit, READ_BUFFER_BYTES))
+        val buffer = ByteArray(READ_BUFFER_BYTES)
+        var remaining = limit
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            remaining -= read
+        }
+        return output.toByteArray()
+    }
+
+    private const val READ_BUFFER_BYTES = 8_192
 
     private fun JsonObject.stringArg(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 

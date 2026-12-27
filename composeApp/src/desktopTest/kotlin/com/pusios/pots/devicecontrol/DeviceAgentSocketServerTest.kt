@@ -150,15 +150,18 @@ class DeviceAgentSocketServerTest {
     }
 
     @Test
-    fun `a requests path other than mcp is 404 and the endpoint is never called`() {
+    fun `a request to a path other than mcp is 404 and the endpoint is never called`() {
         val port = startServer()
-        runBlocking {
-            val record = DeviceDiscovery(controller) { now }.probe("127.0.0.1", port)
-            assertNotNull(record)
+        val transport = PinnedMtlsTransport(controller, identity.fingerprint, timeoutMillis = 5_000)
+        try {
+            runBlocking {
+                val response = transport.post("https://127.0.0.1:$port/other", listOf("Content-Type" to "application/json"), "{}")
+                assertEquals(404, response.status, response.body)
+            }
+        } finally {
+            transport.close()
         }
-        // The connector always posts to /mcp; hitting another path over TLS needs the pinned
-        // transport, so probe the URL shape directly: the server advertises /mcp.
-        assertEquals("https://127.0.0.1:$port/mcp", server.url)
+        assertTrue(audit.entries().isEmpty(), "a request outside /mcp must never reach the MCP endpoint")
     }
 
     @Test
