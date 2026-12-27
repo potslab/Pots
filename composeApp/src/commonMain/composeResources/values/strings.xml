@@ -815,10 +815,14 @@
     <string name="tool_media_generate_image_description">Generate or edit an image with the configured media provider</string>
     <string name="tool_media_generate_video_name">Generate video</string>
     <string name="tool_media_generate_video_description">Generate a video with the configured media provider</string>
+    <string name="tool_media_generate_music_name">Generate music</string>
+    <string name="tool_media_generate_music_description">Generate music, a song or a sound effect with the configured media provider (music model from Settings, minimal price by default)</string>
+    <string name="tool_media_generate_speech_name">Generate speech</string>
+    <string name="tool_media_generate_speech_description">Synthesize speech (TTS) from text with the configured media provider (TTS model from Settings, minimal price by default)</string>
     <string name="tool_media_list_models_name">List media models</string>
-    <string name="tool_media_list_models_description">List image/video models with prices from the media provider</string>
+    <string name="tool_media_list_models_description">List image, video, audio, music and TTS models with prices from the media provider</string>
     <string name="tool_media_enhance_prompt_name">Enhance prompt</string>
-    <string name="tool_media_enhance_prompt_description">Rewrite a prompt into a detailed generation prompt</string>
+    <string name="tool_media_enhance_prompt_description">Build a target-specific prompt template (image, video, music or TTS) for the agent to rewrite</string>
     <string name="tool_vector_search_name">Vector Search Storage</string>
     <string name="tool_vector_search_description">Semantic search over indexed photos and documents</string>
     <string name="tool_ssh_configure_host_name">Configure SSH Host</string>

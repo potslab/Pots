@@ -1,12 +1,12 @@
 # Skills
 
-**Last verified:** 2026-10-27
+**Last verified:** 2026-12-27
 
 Pots supports installable **skills**: reusable instruction bundles, modeled on Anthropic's [SKILL.md](https://github.com/anthropics/skills) format (now an open standard at [agentskills.io](https://agentskills.io)). A skill packages a name, a description, a body of instructions, and optional bundled files.
 
 User-installed skills live **in the Linux sandbox**: each is a folder at `~/skills/<id>/` (its `SKILL.md` plus any files). There is no separate copy of those folders in app settings. Because of this, the Skills UI is **Android-only** (the only platform with a sandbox) and requires the sandbox to be installed first. The user browses a curated set of skill marketplaces (or installs from any GitHub repo) and triggers a skill in chat by starting a message with its slash command.
 
-In addition, Pots ships a small set of **built-in skills** (currently `create-skill`) loaded from app compose resources. Built-ins appear in the Skills list once the sandbox is installed, are labeled as built-in, and are not removable through the UI. If a user installs a sandbox skill with the same id, the sandbox copy takes precedence over the built-in. `create-skill` guides the model through writing a new `~/skills/<id>/SKILL.md` via the shell; after a turn that used it, the skill list is rescanned so the new skill shows up in the slash menu and Settings without a restart.
+In addition, Pots ships a small set of **built-in skills** (currently `create-skill`, `mini-app-authoring`, `obsidian-vault` and `media-generation`) loaded from app compose resources. Built-ins appear in the Skills list once the sandbox is installed, are labeled as built-in, and are not removable through the UI. If a user installs a sandbox skill with the same id, the sandbox copy takes precedence over the built-in. `create-skill` guides the model through writing a new `~/skills/<id>/SKILL.md` via the shell; after a turn that used it, the skill list is rescanned so the new skill shows up in the slash menu and Settings without a restart. `media-generation` is always enabled for agent profiles and teaches the agent when to use `generate_image`/`generate_video`/`generate_music`/`generate_speech`/`list_media_models`/`enhance_prompt`, that provider and model come from Settings, and that quality/price stay minimal unless the user explicitly asks for more.
 
 ## Concepts
 
@@ -79,3 +79,4 @@ While the user is typing the first token of a message and it starts with `/`, a 
 | `composeApp/src/commonMain/.../ui/settings/ToolsSettings.kt` | Places the Skills section in the Tools tab, shown only when the sandbox is available (Android) |
 | `composeApp/src/commonMain/.../ui/settings/SettingsScreen.kt` | Passes the Android/sandbox-installed state from the sandbox view model to the Tools tab |
 | `composeApp/src/commonMain/composeResources/files/skills/create-skill/SKILL.md` | Built-in `create-skill` skill |
+| `composeApp/src/commonMain/composeResources/files/skills/media-generation/SKILL.md` | Built-in `media-generation` skill (media tools, Settings model/provider, minimal price/quality rules) |

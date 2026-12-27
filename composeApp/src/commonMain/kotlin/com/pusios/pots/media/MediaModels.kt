@@ -26,6 +26,12 @@ data class MediaCapValue(
     val label: String = value,
     /** The catalog's option price in RUB («от» at the default axes); null when unpublished. */
     val priceRub: Double? = null,
+    /**
+     * Axes this option is only available under (`{"mode": {"image-to-image"}}`,
+     * from `params[].optionAvailability[]` / `axes[].options[].availableWhen`);
+     * empty when the option is always available.
+     */
+    val availableWhen: Map<String, Set<String>> = emptyMap(),
 )
 
 @Immutable

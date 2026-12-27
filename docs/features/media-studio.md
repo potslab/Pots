@@ -1,6 +1,6 @@
 # Media Studio
 
-**Last verified:** 2026-12-25
+**Last verified:** 2026-12-27
 
 Media Studio is the in-app creative surface for generating and editing images, video and audio with the currently active cloud media provider (PlusVibeAPI first). The main chat top bar switches to it: the media icon opens the studio, and while the studio is open the same slot shows a chat icon that returns to chat. The studio takes over the chat area. While it is open, the chat input is hidden: the studio has its own single prompt field in the dock. Speech output, if on, announces “генерация готова” in Russian when a job finishes.
 
@@ -250,11 +250,12 @@ The send goes to the **image** model, whatever mode the studio is in: the screen
 | `composeApp/src/commonMain/.../ui/media/MediaVideoEditorSheet.kt` | Full-screen video editor: filmstrip trim handles, speed slider with presets, audio track remove/replace (canvas element or file), progress, cancel and §8 error cards |
 | `composeApp/src/commonMain/.../media/MediaVoices.kt` | Voice cloning domain: levels, pre-upload sample validation, voices payload parsing, create body, §8 error mapping |
 | `composeApp/src/commonMain/.../media/MediaQualityParams.kt` | Axis→chip mechanism: quality selector visibility, the Low default, audio toggle axes, explicit opt defaults |
+| `composeApp/src/commonMain/.../media/MediaMinimalDefaults.kt` | Minimal-price opts for the agent media tools: validates explicit opts, picks the cheapest matching tier and the cheapest available cost/quality options on a route the request's inputs can satisfy (no reference → text route, reference → image/edit route, video input → video route), respects option availability (`availableWhen`/`optionAvailability`) and never picks sentinel values like `duration=-1`; `gpt-image-2-6` never gets `high` by default |
 | `composeApp/src/commonMain/.../media/MediaPriceTables.kt` | Price-table parsing and quality price rules (exact lines, flat/conservative notes, quote basis) |
 | `composeApp/src/commonMain/.../media/MediaSettings.kt` | Per-instance image/video/audio model selection, audio flow, per-flow models, prompt drafts and the per-model quality selection, media instance resolution |
 | `composeApp/src/commonMain/.../media/MediaLog.kt` | `PotsMedia` logger; platform actuals under `androidMain`, `desktopMain`, `iosMain`, `wasmJsMain` |
 | `composeApp/src/commonMain/.../media/PromptEnhancer.kt` | Prompt cleanup used by the `enhance_prompt` tool and the enhance button |
-| `composeApp/src/commonMain/.../tools/MediaTools.kt` | `generate_image` (with `reference_image`), `generate_video`, `list_media_models`, `enhance_prompt` agent tools |
+| `composeApp/src/commonMain/.../tools/MediaTools.kt` | `generate_image` (with `reference_image`), `generate_video`, `generate_music`, `generate_speech`, `list_media_models`, `enhance_prompt` agent tools |
 | `composeApp/src/commonMain/.../ui/media/MediaStudioScreenFull.kt` | Studio composer: canvas, dock, snackbars, sheets, lightbox |
 | `composeApp/src/commonMain/.../ui/media/MediaStudioTopBar.kt` | Studio top capsule (recenter, import, models, journal) and second row (three-mode switch, model, ratio/param chips) |
 | `composeApp/src/commonMain/.../ui/media/MediaCanvas.kt` | Dotted canvas, independent element gestures, two-row element toolbar, skeletons, empty state |

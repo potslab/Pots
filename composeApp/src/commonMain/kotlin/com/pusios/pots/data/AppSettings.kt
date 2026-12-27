@@ -449,7 +449,7 @@ class AppSettings(internal val settings: Settings) {
     fun isActiveProfileSkillEnabled(skillId: String): Boolean {
         // Built-in skills ship with the app and cannot be uninstalled; keep them available
         // to every agent profile so the model can always reach them.
-        if (skillId in setOf("create-skill", "obsidian-vault")) return true
+        if (skillId in setOf("create-skill", "obsidian-vault", "media-generation")) return true
         val profile = getActiveAgentProfile()
         return !profile.skillSelectionConfigured || skillId in profile.enabledSkillIds
     }
