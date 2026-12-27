@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.PowerManager
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -76,6 +77,9 @@ import com.pusios.pots.ui.potsik.PotsikScreenMode
 import com.pusios.pots.ui.potsik.PotsikScreenPhase
 import com.pusios.pots.ui.potsik.PotsikScreenStep
 import com.pusios.pots.ui.potsik.PotsikShot
+import com.pusios.pots.ui.potsik.PotsikShotAction
+import com.pusios.pots.ui.potsik.PotsikShotFlow
+import com.pusios.pots.ui.potsik.PotsikShotStep
 import com.pusios.pots.ui.potsik.PotsikShotUi
 import com.pusios.pots.ui.potsik.PotsikVoiceAction
 import com.pusios.pots.ui.potsik.PotsikVoiceFold
@@ -170,6 +174,14 @@ internal class PotsikCloudOverlay(
      * decided once, in a class a test can drive without a device.
      */
     private val question = PotsikCloudQuestion(asker) { shot -> potsikShotFile(context, shot) }
+
+    /**
+     * The screenshot bubble's decisions: the frame in hand sits in the bubble
+     * with four icon actions and nothing is sent until one of them is tapped.
+     * The machine lives in commonMain so the rules are tested without a device;
+     * this window only carries them out.
+     */
+    private val shotFlow = PotsikShotFlow()
 
     /** The double-tap window is the platform's, never a constant of ours. */
     val doubleTapTimeoutMs: Long = ViewConfiguration.getDoubleTapTimeout().toLong()
@@ -525,9 +537,10 @@ internal class PotsikCloudOverlay(
         // session that lands after this point has nobody to hand a frame to.
         PotsikScreenProjection.listener = null
         screenMode.exit()
-        // A frame nobody asked about yet goes with the window: the next cloud is
-        // a new moment of the screen.
+        // A frame nobody sent yet goes with the window: the next cloud is a new
+        // moment of the screen, and the bubble's state goes with the frame.
         question.dropShot()
+        shotFlow.dropped()
         // A fade that is still running ends here rather than on top of a
         // window that has already been taken down.
         view.animate().cancel()
@@ -624,13 +637,21 @@ internal class PotsikCloudOverlay(
         // him either, so it takes the same order — above, then below.
         state.phase == PotsikCloudPhase.PinRecording
 
+    /**
+     * True when the window takes the bubble's placement order — above him, and
+     * below him when the head is too close to the top edge. The screenshot
+     * bubble is tall enough that the menu's «beside him» branch would cover his
+     * head at the top edge, exactly like the voice bubble.
+     */
+    private fun usesBubblePlacement(state: PotsikCloudState): Boolean = isVoiceBubble(state) || state.phase == PotsikCloudPhase.ShotPreview
+
     private fun place(params: WindowManager.LayoutParams, pet: WindowManager.LayoutParams) {
         val metrics = context.resources.displayMetrics
         // The voice bubble is wider than the pill and never fits beside him, so
         // it has its own order — above, then below, then above clamped — and its
         // tail follows the side it ended up on. A failed session is the same
         // bubble, so it is placed the same way.
-        if (isVoiceBubble(state)) {
+        if (usesBubblePlacement(state)) {
             val bubble = potsikVoiceBubblePlacement(
                 petX = pet.x,
                 petY = pet.y,
@@ -682,7 +703,10 @@ internal class PotsikCloudOverlay(
         // voice loop rebuilds the state on every status change, and the note
         // above the capsule must not vanish because the loop moved from
         // Listening to Thinking.
-        val next = if (assistScreenText == null) requested else requested.copy(assistContext = true)
+        // The frame attached to the request is the question's own: the bubble's
+        // state machine and the question's hand agree on it by construction.
+        val next = (if (assistScreenText == null) requested else requested.copy(assistContext = true))
+            .copy(shotAttached = question.shot.value != null)
         val previous = cloudState.value
         cloudState.value = next
         if (previous.phase != next.phase) onPhase(next.phase)
@@ -767,11 +791,24 @@ internal class PotsikCloudOverlay(
                             // A stopped loop does not take the text field down
                             // with it: «вставить в поле» ends the session on
                             // purpose, and the field that opens right after is
-                            // where the recognised text was put.
-                            HandsFreeStatus.Idle -> if (state.phase == PotsikCloudPhase.TextInput) {
-                                state
-                            } else {
-                                PotsikCloudState(phase = PotsikCloudPhase.Menu)
+                            // where the recognised text was put. An error stays
+                            // up too: the loop stopping underneath the pill that
+                            // says why it stopped must not turn it into a menu.
+                            HandsFreeStatus.Idle -> when (state.phase) {
+                                PotsikCloudPhase.TextInput,
+                                PotsikCloudPhase.Error,
+                                -> state
+
+                                PotsikCloudPhase.Listening,
+                                PotsikCloudPhase.Thinking,
+                                PotsikCloudPhase.Speaking,
+                                -> if (shotFlow.state.value.hasShot) {
+                                    PotsikCloudState(phase = PotsikCloudPhase.ShotPreview)
+                                } else {
+                                    PotsikCloudState(phase = PotsikCloudPhase.Menu)
+                                }
+
+                                else -> state
                             }
 
                             HandsFreeStatus.Listening -> PotsikCloudState(
@@ -898,9 +935,13 @@ internal class PotsikCloudOverlay(
 
     fun onVoice() {
         if (!voiceAvailable) return
+        // The screenshot bubble's microphone is dictation, not the dialogue
+        // loop: the spoken words are a caption for the frame and go out only
+        // when the user sends them.
+        val captionForShot = state.phase == PotsikCloudPhase.ShotPreview
         // The same rule as «Экран»: a turn in progress is not cut short by a
         // second microphone opening on top of it.
-        if (!potsikCloudInputsEnabled(state.phase)) return
+        if (!captionForShot && !potsikCloudInputsEnabled(state.phase)) return
         if (!screenInteractive()) {
             setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenOff))
             return
@@ -909,7 +950,12 @@ internal class PotsikCloudOverlay(
             setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.PermissionDenied))
             return
         }
-        handsFree.start()
+        if (captionForShot) {
+            if (!shotFlow.startVoice()) return
+            handsFree.startManual()
+        } else {
+            handsFree.start()
+        }
     }
 
     /**
@@ -923,6 +969,9 @@ internal class PotsikCloudOverlay(
     fun onPin() {
         val controller = pin ?: return
         if (!voiceAvailable) return
+        // The session takes over the microphone and the window: not while a
+        // screenshot is waiting for its own four actions.
+        if (state.phase == PotsikCloudPhase.ShotPreview) return
         if (!potsikCloudInputsEnabled(state.phase)) return
         if (!screenInteractive()) {
             setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenOff))
@@ -984,6 +1033,12 @@ internal class PotsikCloudOverlay(
      */
     fun onText() {
         if (!potsikCloudInputsEnabled(state.phase)) return
+        // From the screenshot bubble the field opens with the frame already
+        // attached; what was typed before the capture is kept.
+        if (shotFlow.state.value.hasShot) {
+            shotFlow.editDraft(PotsikCloudDraft.text.value)
+            if (!shotFlow.openText()) return
+        }
         setState(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
     }
 
@@ -995,6 +1050,21 @@ internal class PotsikCloudOverlay(
         // off this thread): a second tap would ask the same thing again, and the
         // asker's `cancel()` cannot take back a request that has already left.
         if (sending) return
+        // With a screenshot in hand the field was opened from the shot bubble:
+        // the frame is attached and goes out with this question. The machine
+        // decides whether this step allows the send at all, and what is asked.
+        val flowState = shotFlow.state.value
+        val shot = if (flowState.hasShot) {
+            if (flowState.step != PotsikShotStep.Text) return
+            flowState.shot
+        } else {
+            null
+        }
+        val questionText = if (shot != null) {
+            (shotFlow.askText() as? PotsikShotAction.Ask)?.question ?: return
+        } else {
+            draft
+        }
         // The assist snapshot and the frame, if any, go out with this question —
         // and the field is marked with what was actually sent, so the answer to
         // it clears the field and nothing else does.
@@ -1010,20 +1080,29 @@ internal class PotsikCloudOverlay(
                 // window opens; a question asked before it lands would open a
                 // new dialogue instead of continuing this one.
                 awaitConversation()
-                when (val outcome = question.ask(draft, ::questionWithScreen)) {
+                val outcome = if (shot != null) {
+                    question.askAboutShot(shot, questionText, ::questionWithScreen)
+                } else {
+                    question.ask(draft, ::questionWithScreen)
+                }
+                when (outcome) {
                     is PotsikCloudQuestion.Outcome.Sent -> {
                         PotsikCloudDraft.markSent(outcome.question)
+                        if (shot != null) shotFlow.sent(shot)
                         releaseShot()
                     }
 
                     // The frame could not be attached: nothing was sent, the draft and
-                    // the picture stay where they are, and the pill says why.
-                    PotsikCloudQuestion.Outcome.ScreenFailed ->
+                    // the picture stay where they are, and the pill says why. The
+                    // bubble keeps the frame in hand, so the error does not eat it.
+                    PotsikCloudQuestion.Outcome.ScreenFailed -> {
+                        shotFlow.failed()
                         setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenCaptureFailed))
+                    }
 
-                    // Unreachable from [PotsikCloudQuestion.ask]: it is only
-                    // reported by the shot path, which names the frame it asked
-                    // about. Listed so the `when` stays exhaustive.
+                    // The frame is not in hand any more and this question is not
+                    // the reason: a newer capture owns the bubble now, or the
+                    // cloud was closed. Nothing was sent.
                     PotsikCloudQuestion.Outcome.FrameLost -> Unit
 
                     PotsikCloudQuestion.Outcome.Nothing -> Unit
@@ -1041,31 +1120,50 @@ internal class PotsikCloudOverlay(
      * A transcript, on its way to the chat: the same rules as the field — the
      * frame rides with the question, and a frame that cannot be attached stops
      * the turn instead of being dropped quietly.
+     *
+     * The screenshot bubble's microphone runs the controller in manual mode, so
+     * a transcript reaches here only when the user sends it ([PotsikVoiceAction.Send]);
+     * it is a caption for the frame and goes out with it.
      */
     private fun sendSpoken(spoken: String) {
         // Same rule as [onSendText]: one question of this window at a time.
         if (sending) return
+        val flowState = shotFlow.state.value
+        val shot = if (flowState.hasShot) flowState.shot else null
+        val questionText = if (shot != null) {
+            (shotFlow.askVoice(spoken) as? PotsikShotAction.Ask)?.question ?: return
+        } else {
+            spoken
+        }
         // Same reason as [onSendText]: the frame's write is off the main thread,
         // and the turn only leaves once the file is there.
         sending = true
         scope.launch {
             try {
                 awaitConversation()
-                when (question.ask(spoken, ::questionWithScreen)) {
-                    is PotsikCloudQuestion.Outcome.Sent -> releaseShot()
+                val outcome = if (shot != null) {
+                    question.askAboutShot(shot, questionText, ::questionWithScreen)
+                } else {
+                    question.ask(spoken, ::questionWithScreen)
+                }
+                when (outcome) {
+                    is PotsikCloudQuestion.Outcome.Sent -> {
+                        if (shot != null) shotFlow.sent(shot)
+                        releaseShot()
+                    }
 
                     PotsikCloudQuestion.Outcome.ScreenFailed -> {
                         // The loop is in Thinking for a question that was never sent:
                         // stop it and say why, rather than leaving the pill waiting.
                         handsFree.stop()
                         PotsikCloudVoice.setActive(false)
+                        shotFlow.failed()
                         setState(
                             PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ScreenCaptureFailed),
                         )
                     }
 
-                    // Unreachable from [PotsikCloudQuestion.ask], which never
-                    // names a frame; listed so the `when` stays exhaustive.
+                    // A newer capture or a closed cloud owns the frame now.
                     PotsikCloudQuestion.Outcome.FrameLost -> Unit
 
                     PotsikCloudQuestion.Outcome.Nothing -> Unit
@@ -1081,18 +1179,27 @@ internal class PotsikCloudOverlay(
         screenMode.clearShot()
     }
 
-    /** [×] on the field: back to the menu. The draft is kept for the next time. */
+    /**
+     * [×] on the field: back to the shot bubble while the frame is in hand, to
+     * the menu otherwise. The draft is kept for the next time.
+     */
     fun onCloseText() {
-        setState(PotsikCloudState())
+        if (shotFlow.state.value.hasShot) {
+            shotFlow.closeText()
+            setState(PotsikCloudState(phase = PotsikCloudPhase.ShotPreview))
+        } else {
+            setState(PotsikCloudState())
+        }
     }
 
     /**
-     * «Экран»: the frame, and the question it is taken for.
+     * «Экран»: a frame for the current conversation — and the bubble that asks
+     * what to do with it.
      *
-     * The owner's flow is one tap: the frame goes into the current
-     * conversation at once, with a caption that tells the agent it is looking
-     * at a screen ([potsikScreenshotCaption]) — the chat's send path drops a
-     * question with no text, so a captionless screenshot would be lost. The
+     * The owner's flow is two steps: the frame is taken, then the shot bubble
+     * opens over Потсик with the preview and four icon actions (cancel, add
+     * text, dictate, send). Nothing is sent by the capture itself; the request
+     * is the user's ([PotsikCloudPhase.ShotPreview], [PotsikShotFlow]). The
      * consent dialog still comes first when no session lives; the frame is
      * taken when the dialog answers, not before.
      */
@@ -1100,6 +1207,9 @@ internal class PotsikCloudOverlay(
         // A turn in progress is not interrupted by a capture nobody asked for:
         // the same rule the microphone follows.
         if (!potsikCloudInputsEnabled(state.phase)) return
+        // The shot bubble is waiting for its own four actions: a new capture
+        // would throw the frame in hand away without asking.
+        if (state.phase == PotsikCloudPhase.ShotPreview) return
         val repository = repository
         if (repository == null) {
             // There is no chat to answer into (the app has never been opened):
@@ -1114,6 +1224,13 @@ internal class PotsikCloudOverlay(
             setState(PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ShotNoVision))
             return
         }
+        // A retry after a failed ask may still have the old frame in hand: it
+        // is replaced by the new capture, and the mode's own copy goes with it.
+        if (shotFlow.state.value.hasShot) {
+            question.dropShot()
+            shotFlow.dropped()
+            screenMode.clearShot()
+        }
         PotsikScreenProjection.listener = screenListener
         // The phase goes up before the capture, not after it. The capture
         // suspends — the consent dialog's answer, then a frame off the mirror —
@@ -1126,9 +1243,14 @@ internal class PotsikCloudOverlay(
                 phase = if (screenMode.sessionActive) PotsikCloudPhase.Capturing else PotsikCloudPhase.AwaitingConsent,
             ),
         )
+        Log.i(TAG, "onScreen: sessionActive=${screenMode.sessionActive}")
         scope.launch {
             when (screenMode.tap()) {
-                PotsikScreenStep.AskConsent -> context.startActivity(potsikScreenConsentIntent(context))
+                PotsikScreenStep.AskConsent -> {
+                    Log.i(TAG, "onScreen: asking for consent")
+                    context.startActivity(potsikScreenConsentIntent(context))
+                }
+
                 PotsikScreenStep.Captured -> showScreen(announce = true)
             }
         }
@@ -1183,12 +1305,15 @@ internal class PotsikCloudOverlay(
                     )
                     return
                 }
-                // «Снял → сразу отправил»: no pill to tap, no field to fill.
-                // The haptic belongs to this moment — the frame is taken, the
-                // function worked — and not to the answer, which arrives on
-                // its own.
+                // «Снял → облачко»: the frame opens the shot bubble and nothing
+                // is sent by itself. The haptic belongs to this moment — the
+                // frame is taken, the function worked.
+                question.attach(shot)
+                shotFlow.editDraft(PotsikCloudDraft.text.value)
+                shotFlow.captured(shot)
                 if (announce) shell?.haptic(HapticFeedbackConstants.CONFIRM)
-                askAboutShot(shot)
+                Log.i(TAG, "showScreen: captured ${shot.width}x${shot.height}, bubble opened")
+                setState(PotsikCloudState(phase = PotsikCloudPhase.ShotPreview))
             }
 
             PotsikScreenPhase.AwaitingConsent -> setState(PotsikCloudState(phase = PotsikCloudPhase.AwaitingConsent))
@@ -1204,52 +1329,78 @@ internal class PotsikCloudOverlay(
     }
 
     /**
-     * The frame goes out as a question of its own, in the conversation the user
-     * is in.
+     * #4 of the shot bubble: send the frame with the default caption.
      *
-     * The caption is what makes the message a question at all (the chat's send
-     * path adds no message for a null question), and it is the same path the
-     * field and the microphone use: [PotsikCloudQuestion] writes the frame to
-     * the cache, spends it, and hands the pair to [PotsikCloudAsker], which
-     * lands the answer on this pill. The picture reaches the model through the
-     * chat's own attachment pipeline — PNG in, JPEG at most 1024 px on the long
-     * side after compression, one `image/jpeg` attachment in the history — so
-     * nothing here needs a second message format.
+     * The caption tells the agent it is looking at a screen ([potsikScreenshotCaption]);
+     * the chat's send path drops a question with no text, so a captionless
+     * screenshot would be lost. [PotsikCloudQuestion] writes the frame to the
+     * cache, spends it, and hands the pair to [PotsikCloudAsker], which lands
+     * the answer on this pill.
      */
-    private fun askAboutShot(shot: PotsikShot) {
-        question.attach(shot)
+    fun onSendShot() {
+        if (sending) return
+        val flowState = shotFlow.state.value
+        val shot = flowState.shot ?: return
+        if (flowState.step != PotsikShotStep.Preview) return
+        sending = true
         scope.launch {
-            awaitConversation()
-            val caption = potsikScreenshotCaption(repository?.chatHistory?.value.orEmpty())
-            when (question.askAboutShot(shot, caption, ::questionWithScreen)) {
-                is PotsikCloudQuestion.Outcome.Sent -> releaseShot()
+            try {
+                awaitConversation()
+                val caption = potsikScreenshotCaption(repository?.chatHistory?.value.orEmpty())
+                val action = shotFlow.askBare(caption)
+                if (action !is PotsikShotAction.Ask) return@launch
+                Log.i(TAG, "onSendShot: sending bare caption")
+                when (question.askAboutShot(shot, action.question, ::questionWithScreen)) {
+                    is PotsikCloudQuestion.Outcome.Sent -> {
+                        shotFlow.sent(shot)
+                        releaseShot()
+                    }
 
-                // The frame was taken but never became an attachment: the PNG
-                // could not be written. Nothing was sent bare, the frame is back
-                // in hand, and the pill says why.
-                PotsikCloudQuestion.Outcome.ScreenFailed -> setState(
-                    PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ShotNotSaved),
-                )
+                    // The frame could not be written: nothing was sent, the frame
+                    // stays in the bubble, and the error names the reason.
+                    PotsikCloudQuestion.Outcome.ScreenFailed -> {
+                        shotFlow.failed()
+                        setState(
+                            PotsikCloudState(phase = PotsikCloudPhase.Error, trouble = PotsikCloudTrouble.ShotNotSaved),
+                        )
+                    }
 
-                // The frame is not in hand any more, and this question is not
-                // the reason: the cloud was closed (its `dropShot` threw the
-                // frame away) or a newer capture took its place while the
-                // conversation was being restored. Nothing is sent — a caption
-                // about a picture nobody can see is the one message the spec
-                // forbids — and the pill is left alone, because in both cases
-                // something else already owns it: a closed window, or the newer
-                // capture's own «Снимаю экран…» and its own question.
-                PotsikCloudQuestion.Outcome.FrameLost -> Unit
+                    // A newer capture took its place while the conversation was
+                    // being restored: the new frame owns the bubble now.
+                    PotsikCloudQuestion.Outcome.FrameLost -> Unit
 
-                // Unreachable: the caption is a resource string, so it is never
-                // blank. Listed so the `when` stays exhaustive; a frame that
-                // nobody asked about does not stay attached to the next question.
-                PotsikCloudQuestion.Outcome.Nothing -> {
-                    releaseShot()
-                    setState(PotsikCloudState())
+                    PotsikCloudQuestion.Outcome.Nothing -> {
+                        shotFlow.failed()
+                        setState(PotsikCloudState())
+                    }
                 }
+            } finally {
+                sending = false
             }
         }
+    }
+
+    /**
+     * #1 of the shot bubble: cancel anything to do with this frame and send
+     * nothing. The mode's session stays alive (one consent per mode), and the
+     * bubble goes back to the menu.
+     *
+     * The draft is dropped on purpose — cancel clears the whole pending
+     * request — and the transcript is folded so [close] does not bring it
+     * back as a draft afterwards.
+     */
+    fun onCancelShot() {
+        handsFree.stop()
+        PotsikCloudVoice.setActive(false)
+        asker.reset()
+        voiceFold.folded(handsFree.transcript.value)
+        PotsikCloudDraft.forgetSent()
+        PotsikCloudDraft.clear()
+        question.dropShot()
+        shotFlow.cancel()
+        screenMode.clearShot()
+        Log.i(TAG, "onCancelShot: shot and draft dropped")
+        setState(PotsikCloudState())
     }
 
     /** A tap on the pill: the barge-in while he is talking, a fresh attempt otherwise. */
@@ -1270,7 +1421,14 @@ internal class PotsikCloudOverlay(
         PotsikCloudVoice.setActive(false)
         asker.reset()
         PotsikCloudDraft.forgetSent()
-        setState(PotsikCloudState())
+        // A frame still in hand returns to its bubble: the cancel ended the
+        // voice turn, not the screenshot request.
+        if (shotFlow.state.value.hasShot) {
+            shotFlow.stopVoice()
+            setState(PotsikCloudState(phase = PotsikCloudPhase.ShotPreview))
+        } else {
+            setState(PotsikCloudState())
+        }
     }
 
     /**
@@ -1293,25 +1451,38 @@ internal class PotsikCloudOverlay(
             PotsikVoiceOutcome.Restart -> handsFree.restartListening()
 
             is PotsikVoiceOutcome.KeepText -> {
-                outcome.text?.let(PotsikCloudDraft::set)
+                outcome.text?.let { text ->
+                    PotsikCloudDraft.set(text)
+                    shotFlow.editDraft(text)
+                }
                 // The phrase is in the draft now; close() must not fold it again.
                 voiceFold.folded(handsFree.transcript.value)
                 handsFree.finishListening()
                 // The field is where the text goes. The loop already let go of
                 // the microphone, so opening it cannot collide with a session.
-                // «Экран» sends the frame at once — there is no pending shot to
-                // keep attached, so the field opens plain.
+                // With a screenshot in hand the field opens with the frame
+                // attached, so the dictation became the caption for it.
+                shotFlow.voiceToText()
                 setState(PotsikCloudState(phase = PotsikCloudPhase.TextInput))
             }
 
             is PotsikVoiceOutcome.Cancel -> {
-                outcome.text?.let(PotsikCloudDraft::set)
+                outcome.text?.let { text ->
+                    PotsikCloudDraft.set(text)
+                    shotFlow.editDraft(text)
+                }
                 // Same as keep-text: the phrase is in the draft, not pending.
                 voiceFold.folded(handsFree.transcript.value)
                 onCancel()
             }
 
-            is PotsikVoiceOutcome.Send -> handsFree.sendNow(outcome.text)
+            is PotsikVoiceOutcome.Send -> {
+                // Dictation for a screenshot is one caption, not a dialogue:
+                // the loop must not reopen the microphone after the answer.
+                val captionForShot = shotFlow.state.value.hasShot
+                handsFree.sendNow(outcome.text)
+                if (captionForShot) handsFree.requestStopAfterCurrentReply()
+            }
 
             PotsikVoiceOutcome.Retry -> handsFree.resume()
         }
@@ -1375,6 +1546,17 @@ internal class PotsikCloudOverlay(
         CompositionLocalProvider(LocalAppLanguageCode provides languageCode) {
             MaterialTheme(colorScheme = if (dark) DarkColorScheme else LightColorScheme) {
                 val draft by PotsikCloudDraft.text.collectAsState()
+                // The screenshot request: the frame in hand, the step it is in,
+                // and the preview decoded for the bubble (once per frame).
+                val shotState by shotFlow.state.collectAsState()
+                val shotUi = remember(shotState.shot) {
+                    shotState.shot?.let { shot ->
+                        PotsikShotUi(
+                            preview = shot.preview(),
+                            label = potsikScreenshotSizeLabel(shot.width, shot.height),
+                        )
+                    }
+                }
                 // The live session: the same controller the chat drives, so the
                 // bubble's wave is the microphone's own level and not an
                 // animation that merely looks like one.
@@ -1395,14 +1577,20 @@ internal class PotsikCloudOverlay(
                     state = state,
                     voiceAvailable = voiceAvailable,
                     draft = draft,
+                    shot = shotUi,
                     recording = liveRecording,
                     tailAbove = tailAbove.value,
-                    onDraftChange = PotsikCloudDraft::set,
+                    onDraftChange = { text ->
+                        if (shotFlow.state.value.step != PotsikShotStep.None) shotFlow.editDraft(text)
+                        PotsikCloudDraft.set(text)
+                    },
                     onSendText = tapped(::onSendText),
                     onCloseText = tapped(::onCloseText),
                     onVoice = tapped(::onVoice),
                     onText = tapped(::onText),
                     onScreen = tapped(::onScreen),
+                    onShotCancel = tapped(::onCancelShot),
+                    onShotSend = tapped(::onSendShot),
                     onPillTap = tapped(::onPillTap),
                     onCancel = tapped(::onCancel),
                     onRetry = tapped(::onRetry),
@@ -1445,6 +1633,7 @@ internal class PotsikCloudOverlay(
     }
 
     private companion object {
+        const val TAG = "PotsikCloud"
         const val OPEN_MS = 120
         const val CLOUD_FADE_MS = 90L
         const val THINKING_CANCEL_MS = 3_000L

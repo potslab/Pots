@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import android.view.WindowManager
 import com.pusios.pots.shared.R
 import com.pusios.pots.ui.potsik.PotsikShot
@@ -95,6 +96,7 @@ class PotsikScreenCaptureService : Service() {
         @Suppress("DEPRECATION")
         val data: Intent? = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         if (!foreground || data == null || !startSession(resultCode, data)) {
+            Log.w(TAG, "capture service failed to start (foreground=$foreground, data=${data != null})")
             PotsikScreenProjection.onSessionFailed()
             stopSelf()
             return START_NOT_STICKY
@@ -143,7 +145,15 @@ class PotsikScreenCaptureService : Service() {
         // still catch the consent window — or whatever was behind it — instead
         // of the screen the user was on, so the first frame is asked for once a
         // couple of frames have been drawn.
-        handler.postDelayed({ if (ready) PotsikScreenProjection.onReady() }, CONSENT_SETTLE_MS)
+        handler.postDelayed(
+            {
+                if (ready) {
+                    Log.i(TAG, "virtual display ${width}x$height ready")
+                    PotsikScreenProjection.onReady()
+                }
+            },
+            CONSENT_SETTLE_MS,
+        )
         return true
     }
 
@@ -274,6 +284,7 @@ class PotsikScreenCaptureService : Service() {
     }
 
     companion object {
+        private const val TAG = "PotsikScreen"
         const val EXTRA_RESULT_CODE = "com.pusios.pots.screen.result_code"
         const val EXTRA_RESULT_DATA = "com.pusios.pots.screen.result_data"
 

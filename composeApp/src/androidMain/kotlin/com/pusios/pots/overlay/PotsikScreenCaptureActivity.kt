@@ -5,6 +5,7 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
@@ -26,8 +27,10 @@ class PotsikScreenCaptureActivity : ComponentActivity() {
     private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
+            Log.i(TAG, "consent granted (code=${result.resultCode}), starting capture service")
             PotsikScreenProjection.grant(this, result.resultCode, data)
         } else {
+            Log.i(TAG, "consent refused or empty (code=${result.resultCode})")
             PotsikScreenProjection.onDenied()
         }
         finish()
@@ -69,3 +72,5 @@ internal fun potsikScreenCaptureIntent(
 /** The API 34 config; the version was checked by [potsikScreenCaptureRequest]. */
 @RequiresApi(POTSIK_SCREEN_WHOLE_DISPLAY_SDK)
 private fun wholeDisplayIntent(manager: MediaProjectionManager): Intent = manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+
+private const val TAG = "PotsikScreen"

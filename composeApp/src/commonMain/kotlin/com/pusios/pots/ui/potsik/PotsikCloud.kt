@@ -93,6 +93,13 @@ enum class PotsikCloudPhase {
     Capturing,
 
     /**
+     * A screenshot is in hand and the bubble shows it: the preview above four
+     * icon actions — cancel, text, voice, send. Nothing has been sent yet; the
+     * request is the user's to make ([PotsikShotFlow]).
+     */
+    ShotPreview,
+
+    /**
      * A continuous session is listening: the microphone is open, the fragments
      * are being judged and stored, and the bubble shows the timer, the count and
      * the wave. The microphone belongs to the session, so every other entry of
@@ -198,6 +205,15 @@ data class PotsikCloudState(
      * nobody can see is a context nobody agreed to.
      */
     val assistContext: Boolean = false,
+    /**
+     * True while a screenshot is attached to the request and not yet sent: the
+     * field with the frame previews it, and the window grows to hold the
+     * preview. The frame itself is not in this state — it is a full-screen PNG
+     * of a few megabytes, and a data class holding its bytes compares badly;
+     * the overlay keeps it in [PotsikCloudQuestion] and passes the decoded
+     * preview to the capsule as a parameter, the way the live recording is.
+     */
+    val shotAttached: Boolean = false,
 )
 
 /** The voice button is dead without a recognizer — and says so, rather than failing at the tap. */
@@ -221,13 +237,15 @@ fun potsikCloudSendEnabled(text: String): Boolean = text.isNotBlank()
  * - [PotsikCloudPhase.AwaitingConsent] is the modal system dialog's moment —
  *   there is nothing to tap behind it — and [PotsikCloudPhase.Capturing] is a
  *   frame already on its way.
- * - [PotsikCloudPhase.Menu] and [PotsikCloudPhase.TextInput] are the two
- *   surfaces that exist to take input, and [PotsikCloudPhase.Error] stays open
- *   on purpose: its [Повторить] is a new turn of the same flow.
+ * - [PotsikCloudPhase.Menu], [PotsikCloudPhase.TextInput] and
+ *   [PotsikCloudPhase.ShotPreview] (its own four actions) are the surfaces that
+ *   exist to take input, and [PotsikCloudPhase.Error] stays open on purpose:
+ *   its [Повторить] is a new turn of the same flow.
  */
 fun potsikCloudInputsEnabled(phase: PotsikCloudPhase): Boolean = when (phase) {
     PotsikCloudPhase.Menu,
     PotsikCloudPhase.TextInput,
+    PotsikCloudPhase.ShotPreview,
     PotsikCloudPhase.Error,
     -> true
 
@@ -264,6 +282,9 @@ fun potsikPetLook(cloud: PotsikCloudPhase?): PotsikPetLook = when (cloud) {
 
     PotsikCloudPhase.Menu,
     PotsikCloudPhase.TextInput,
+    // The shot bubble is waiting for a tap of its own four actions: he breathes,
+    // and the frame being still on screen is not him doing anything.
+    PotsikCloudPhase.ShotPreview,
     // Waiting for the consent dialog is the same "nothing is happening yet" as
     // the menu: he breathes, and the pill is where the waiting is written.
     PotsikCloudPhase.AwaitingConsent,
@@ -517,6 +538,9 @@ private val ASSIST_NOTE_PHASES = setOf(
     // The capture happens with the note still up: the snapshot is owed to the
     // question the frame is about to ride with.
     PotsikCloudPhase.Capturing,
+    // The shot bubble is the moment before that question: the note is still
+    // owed, so it stays up over the preview too.
+    PotsikCloudPhase.ShotPreview,
     PotsikCloudPhase.Error,
 )
 
@@ -570,6 +594,12 @@ private fun baseCloudSize(
     PotsikCloudPhase.Capturing,
     -> PotsikCloudSize(POTSIK_CLOUD_PILL_WIDTH_DP, POTSIK_CLOUD_PILL_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
 
+    // The screenshot bubble: the preview above the four icon actions. Its width
+    // is the menu's (four 48 dp actions in a row), its height the preview plus
+    // that row — see [POTSIK_CLOUD_SHOT_HEIGHT_DP].
+    PotsikCloudPhase.ShotPreview ->
+        PotsikCloudSize(POTSIK_CLOUD_SHOT_WIDTH_DP, POTSIK_CLOUD_SHOT_HEIGHT_DP + POTSIK_CLOUD_TAIL_HEIGHT_DP)
+
     // The session bubble: the wave with the LED clock and the fragment count, two
     // lines of the live tail, and the two actions. The voice bubble's width, for
     // the same reason (four 48 dp actions never fit beside the wave).
@@ -585,8 +615,12 @@ private fun baseCloudSize(
 
     // The field of Flow 2: wider than the menu (a sentence has to be readable
     // while it is typed) and taller, because an OutlinedTextField needs 56 dp of
-    // its own inside the capsule's padding.
-    PotsikCloudPhase.TextInput -> PotsikCloudSize(POTSIK_CLOUD_INPUT_WIDTH_DP, POTSIK_CLOUD_INPUT_HEIGHT_DP)
+    // its own inside the capsule's padding. With a screenshot attached it grows
+    // by the preview row above the field.
+    PotsikCloudPhase.TextInput -> PotsikCloudSize(
+        POTSIK_CLOUD_INPUT_WIDTH_DP,
+        if (state.shotAttached) POTSIK_CLOUD_INPUT_SHOT_HEIGHT_DP else POTSIK_CLOUD_INPUT_HEIGHT_DP,
+    )
 }
 
 /**
@@ -598,6 +632,24 @@ const val POTSIK_CLOUD_INPUT_WIDTH_DP = 320f
 
 /** The text field's window: a 56 dp field in an 8 dp padding, plus the tail. */
 const val POTSIK_CLOUD_INPUT_HEIGHT_DP = 80f
+
+/**
+ * The field's window with a screenshot attached: the 40 dp preview row and its
+ * 8 dp gap above the field ([POTSIK_CLOUD_INPUT_SHOT_ROW_DP]), plus the tail.
+ */
+const val POTSIK_CLOUD_INPUT_SHOT_ROW_DP = 48f
+const val POTSIK_CLOUD_INPUT_SHOT_HEIGHT_DP = POTSIK_CLOUD_INPUT_HEIGHT_DP + POTSIK_CLOUD_INPUT_SHOT_ROW_DP
+
+/**
+ * The screenshot bubble: four 48 dp icon actions in a row — the menu's width —
+ * and above them the 80 dp preview, with 8 dp padding and a 4 dp gap between
+ * the rows: 8 + 80 + 4 + 48 + 8 = 148 dp.
+ */
+const val POTSIK_CLOUD_SHOT_WIDTH_DP = POTSIK_CLOUD_WIDTH_DP
+const val POTSIK_CLOUD_SHOT_HEIGHT_DP = 148f
+
+/** Height of the screenshot preview inside the bubble. */
+const val POTSIK_CLOUD_SHOT_PREVIEW_HEIGHT_DP = 80f
 
 /**
  * How much of the screen's height the keyboard is assumed to take.

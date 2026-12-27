@@ -113,9 +113,13 @@ import pots.composeapp.generated.resources.potsik_cloud_screenshot_caption
 import pots.composeapp.generated.resources.potsik_cloud_send
 import pots.composeapp.generated.resources.potsik_cloud_service_unavailable
 import pots.composeapp.generated.resources.potsik_cloud_settings
+import pots.composeapp.generated.resources.potsik_cloud_shot_add_text
+import pots.composeapp.generated.resources.potsik_cloud_shot_add_voice
+import pots.composeapp.generated.resources.potsik_cloud_shot_cancel
 import pots.composeapp.generated.resources.potsik_cloud_shot_capturing
 import pots.composeapp.generated.resources.potsik_cloud_shot_no_vision
 import pots.composeapp.generated.resources.potsik_cloud_shot_not_saved
+import pots.composeapp.generated.resources.potsik_cloud_shot_send
 import pots.composeapp.generated.resources.potsik_cloud_speak_aloud
 import pots.composeapp.generated.resources.potsik_cloud_stop
 import pots.composeapp.generated.resources.potsik_cloud_text
@@ -147,6 +151,12 @@ fun PotsikCloudCapsule(
     /** What is typed in [PotsikCloudPhase.TextInput]; the draft is process-wide. */
     draft: String,
     /**
+     * The screenshot in hand, decoded for the preview: the shot bubble draws it
+     * above its four actions, and the field with the frame attached shows it
+     * above the text. Null when there is no frame.
+     */
+    shot: PotsikShotUi? = null,
+    /**
      * The live session, when there is one: [PotsikCloudPhase.Listening] draws the
      * voice bubble from it — the real wave, the LED clock and the transcript.
      *
@@ -163,6 +173,10 @@ fun PotsikCloudCapsule(
     onVoice: () -> Unit,
     onText: () -> Unit,
     onScreen: () -> Unit,
+    /** #1 of the screenshot bubble: drop the frame and the draft, nothing is sent. */
+    onShotCancel: () -> Unit = {},
+    /** #4 of the screenshot bubble: send the frame with the default caption. */
+    onShotSend: () -> Unit = {},
     onPillTap: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
@@ -279,12 +293,34 @@ fun PotsikCloudCapsule(
 
                 PotsikCloudPhase.TextInput -> PotsikCloudTextInput(
                     draft = draft,
+                    shot = shot,
                     voiceAvailable = voiceAvailable,
                     onDraftChange = onDraftChange,
                     onSend = onSendText,
                     onClose = onCloseText,
                     onSpeak = onVoice,
                 )
+
+                // The screenshot bubble: the frame in hand and its four actions —
+                // cancel, add text, dictate, send — with no visible labels.
+                PotsikCloudPhase.ShotPreview -> if (shot != null) {
+                    PotsikCloudShotBubble(
+                        shot = shot,
+                        voiceAvailable = voiceAvailable,
+                        onCancel = onShotCancel,
+                        onText = onText,
+                        onVoice = onVoice,
+                        onSend = onShotSend,
+                    )
+                } else {
+                    PotsikCloudMenu(
+                        voiceAvailable = voiceAvailable,
+                        onVoice = onVoice,
+                        onText = onText,
+                        onScreen = onScreen,
+                        onPin = onPin,
+                    )
+                }
 
                 // The session's own plate while the microphone is open. Without
                 // the snapshot there is nothing to draw, so the pill takes over
@@ -457,9 +493,10 @@ private fun CloudActionButton(
  * the keyboard. The keyboard itself is drawn *above* any overlay, so the window
  * is also kept in the top half of the screen — see [potsikCloudInputTop].
  *
- * The frame of Flow 3 does not ride here: «Экран» sends the picture at once, so
- * there is no pending shot for the field to preview. The field still offers the
- * microphone, because «напечатать или сказать» is one step of one dialogue.
+ * The frame of Flow 3 rides here now: when the field was opened from the shot
+ * bubble, the frame is already attached and the preview row above the field
+ * says so. The field still offers the microphone, because «напечатать или
+ * сказать» is one step of one dialogue.
  *
  * The draft is not this composable's state: it lives in [PotsikCloudDraft] so
  * that closing the cloud, or the process being killed, does not throw away what
@@ -468,6 +505,7 @@ private fun CloudActionButton(
 @Composable
 private fun PotsikCloudTextInput(
     draft: String,
+    shot: PotsikShotUi?,
     voiceAvailable: Boolean,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -491,6 +529,27 @@ private fun PotsikCloudTextInput(
             .padding(POTSIK_CLOUD_GAP_DP.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (shot != null) {
+            // What will be sent with the question: the frame is attached to the
+            // request, and a picture nobody can see is a picture nobody agreed to.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PotsikCloudThumbnail(shot = shot, side = 40.dp)
+                Text(
+                    text = stringResource(Res.string.potsik_cloud_screenshot_caption, shot.label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -680,6 +739,111 @@ private fun PotsikCloudThumbnail(shot: PotsikShotUi?, side: Dp) {
                 .clip(shape)
                 .background(placeholder),
         )
+    }
+}
+
+/**
+ * The screenshot bubble: the frame's preview above four 48 dp icon actions.
+ *
+ * No visible labels: the four glyphs are the actions (cancel, text, voice,
+ * send), and each carries its `contentDescription` for TalkBack. The preview is
+ * the what — the user sees the frame the question is about before anything is
+ * sent; nothing is sent until one of the actions is tapped.
+ *
+ * The window is [POTSIK_CLOUD_SHOT_WIDTH_DP] × [POTSIK_CLOUD_SHOT_HEIGHT_DP]:
+ * the four 48 dp actions and their gaps are exactly the menu's width, so the
+ * bubble opens on the same footprint as the capsule it replaces.
+ */
+@Composable
+private fun PotsikCloudShotBubble(
+    shot: PotsikShotUi,
+    voiceAvailable: Boolean,
+    onCancel: () -> Unit,
+    onText: () -> Unit,
+    onVoice: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(POTSIK_CLOUD_GAP_DP.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(POTSIK_CLOUD_THUMBNAIL_RADIUS_DP.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (shot.preview != null) {
+                Image(
+                    bitmap = shot.preview,
+                    contentDescription = stringResource(Res.string.potsik_cloud_screenshot_caption, shot.label),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(POTSIK_CLOUD_GAP_DP.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CloudActionButton(
+                enabled = true,
+                outlined = true,
+                icon = { tint ->
+                    Icon(
+                        imageVector = vectorResource(Res.drawable.ic_close),
+                        contentDescription = stringResource(Res.string.potsik_cloud_shot_cancel),
+                        tint = tint,
+                    )
+                },
+                onClick = onCancel,
+            )
+            CloudActionButton(
+                enabled = true,
+                icon = { tint ->
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = stringResource(Res.string.potsik_cloud_shot_add_text),
+                        tint = tint,
+                    )
+                },
+                onClick = onText,
+            )
+            CloudActionButton(
+                enabled = voiceAvailable,
+                icon = { tint ->
+                    Icon(
+                        imageVector = vectorResource(Res.drawable.ic_handsfree),
+                        contentDescription = stringResource(
+                            if (voiceAvailable) {
+                                Res.string.potsik_cloud_shot_add_voice
+                            } else {
+                                Res.string.potsik_cloud_voice_unavailable
+                            },
+                        ),
+                        tint = tint,
+                    )
+                },
+                onClick = onVoice,
+            )
+            CloudActionButton(
+                enabled = true,
+                outlined = true,
+                icon = { tint ->
+                    Icon(
+                        imageVector = vectorResource(Res.drawable.ic_send),
+                        contentDescription = stringResource(Res.string.potsik_cloud_shot_send),
+                        tint = tint,
+                    )
+                },
+                onClick = onSend,
+            )
+        }
     }
 }
 

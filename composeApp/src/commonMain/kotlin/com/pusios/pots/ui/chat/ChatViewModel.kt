@@ -1097,8 +1097,10 @@ class ChatViewModel(
         // The scheduler lives longer than this ViewModel (it's a singleton driving the
         // Android foreground service). Reset the predicate so the daemon path keeps
         // running without a stale reference to a dead state flow. The foreground-visible
-        // signal (`appInForeground`) is tracked separately via `ProcessLifecycleOwner`
-        // on Android — ViewModel lifecycle is too narrow (survives backgrounding).
+        // signal (`appInForeground`) is tracked separately on Android: ActivityLifecycle
+        // Callbacks in `PotsApplication` count the app's own started activities, skipping
+        // the overlay's transparent helpers (consent frame, text field) — ViewModel
+        // lifecycle is too narrow (survives backgrounding).
         taskScheduler.isLoadingCheck = { false }
         super.onCleared()
     }

@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.asStateFlow
 /*
  * One question asked from the cloud, and the frame of the screen it may carry.
  *
- * The frame has one owner: «Экран» takes it and asks the caption about it at
- * once ([askAboutShot]), so a picture of the screen cannot be left behind in a
- * field the user has walked away from. The field and the voice loop ask through
- * the same [ask], which spends a frame only if one is still in hand.
+ * The frame has one owner: «Экран» puts it into the shot bubble ([PotsikShotFlow]),
+ * which is where the user decides what it is asked with — the default caption,
+ * typed text or a dictated one ([askAboutShot]). The field and the voice loop
+ * ask through the same [ask], which spends a frame only if one is still in hand.
  */
 
 /**

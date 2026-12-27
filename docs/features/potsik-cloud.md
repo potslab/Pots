@@ -26,7 +26,7 @@ spent once it is recognised.
 
 ## The window
 
-The capsule is its own overlay window, exactly the capsule's size (176×64 dp
+The capsule is its own overlay window, exactly the capsule's size (232×64 dp
 plus a 12×8 dp tail), never a bigger window with empty areas: the platform
 delivers every tap inside a window's rect to its owner, transparent pixels
 included, so a roomier window would eat taps meant for the app underneath. The
@@ -48,11 +48,20 @@ bubble.
 
 ## The menu
 
-Three 48 dp actions in the spec's 176×64 capsule: «Голос» and «Текст» are filled
-tonal (`primaryContainer`), «Экран» is **outlined** — the spec's secondary action
-for the one button that raises a system dialog, and last in the row so a stray
-tap near the edge does not start a screen capture
-(`pots-overlay-menu-ux.md` §7).
+Four 48 dp actions in a 232×64 capsule: «Голос» and «Текст» are filled tonal
+(`primaryContainer`), «Пин» and «Экран» are **outlined** — «Экран» is the
+spec's secondary action for the one button that raises a system dialog, and
+last in the row so a stray tap near the edge does not start a screen capture
+(`pots-overlay-menu-ux.md` §7); a fifth action in the middle was avoided, the
+order is Голос · Текст · Пин · Экран.
+
+The third button's own bubble is described on [the screen mode
+page](potsik-screenshot.md): after the consent dialog the frame lands in a shot
+bubble — preview above four 48 dp icon actions (cancel, add text, dictate,
+send) with no visible labels — and nothing is sent until one of them is tapped
+(`PotsikShotFlow`, `PotsikCloudPhase.ShotPreview`). Opening text from the bubble
+attaches the frame to the field (a 40 dp preview row above it, the window grows
+by 48 dp); the bubble's mic is manual dictation, not the voice dialogue loop.
 
 Without a recognizer the voice button is dead (grey glyph, no shape, alpha 0.38)
 and the menu carries the explanation **above** the capsule, growing the window
@@ -255,6 +264,7 @@ full activity by design.
 | `composeApp/src/commonMain/.../ui/potsik/PotsikCloud.kt` | The state, the placement arithmetic, the tap counter, the draft |
 | `composeApp/src/commonMain/.../ui/potsik/PotsikCloudCapsule.kt` | The capsule and the pill (Compose, no platform code) |
 | `composeApp/src/commonMain/.../ui/potsik/PotsikScreen.kt` | The screen mode of the third button — see [the screen mode](potsik-screenshot.md) |
+| `composeApp/src/commonMain/.../ui/potsik/PotsikShotFlow.kt` | The shot bubble's state machine (frame, the four actions, draft, errors) |
 | `composeApp/src/commonMain/.../ui/potsik/PotsikCloudAsker.kt` | One question into the current chat, one answer out of it |
 | `composeApp/src/androidMain/.../overlay/PotsikCloudOverlay.kt` | The window, the microphone, the lifetime |
 | `composeApp/src/androidMain/.../overlay/PotsikTextInputActivity.kt` | The question about a screenshot, as a translucent activity |

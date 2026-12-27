@@ -11,7 +11,9 @@ import pots.composeapp.generated.resources.potsik_cloud_shot_caption_first
 import pots.composeapp.generated.resources.potsik_cloud_shot_caption_next
 
 /*
- * Flow 3 — «Экран»: one tap, one frame of the screen, one question about it.
+ * Flow 3 — «Экран»: one tap, one frame of the screen, and a bubble that asks
+ * what to do with it (cancel, text, voice, send — see [PotsikShotFlow]). The
+ * frame is never sent by the capture itself.
  *
  * The platform half is a `MediaProjection` session ([PotsikScreenProjector]);
  * everything that decides *when* the session is asked for a frame lives here,
