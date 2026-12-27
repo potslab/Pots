@@ -31,6 +31,7 @@ internal enum class ToolCategory(val id: String, val summary: String) {
     MINI_APPS("mini-apps", "design and fill the user's mini-apps"),
     VAULT("vault", "password vault entries and secret placeholders"),
     ADB("adb", "Android devices over the local network"),
+    DEVICES("devices", "controlled PCs and phones on the local network"),
     NETWORK("network", "probe hosts and sites, scan the local network, check file/IoC reputation"),
     SYSTEM("system", "shell, sandbox and SSH access"),
     MCP("mcp", "MCP servers: list, add, authorize — and the tools they expose"),
@@ -79,6 +80,10 @@ internal fun categoryOf(tool: Tool): ToolCategory {
         name.startsWith("vault_") -> ToolCategory.VAULT
 
         name.startsWith("adb_") -> ToolCategory.ADB
+
+        // Device control: administration (`device_control_*`) and every remote device tool
+        // (`device_<name>_<tool>`).
+        name.startsWith("device_") -> ToolCategory.DEVICES
 
         // Administration (mcp_list_servers, mcp_authorize, …) and server tools both belong here:
         // the user thinks of them as one thing, and the index reads better that way.

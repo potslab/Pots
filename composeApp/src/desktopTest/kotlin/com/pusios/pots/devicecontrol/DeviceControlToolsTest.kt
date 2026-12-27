@@ -107,6 +107,16 @@ class DeviceControlToolsTest {
     }
 
     @Test
+    fun `device tools are grouped under the devices category`() {
+        val bridge = FakeBridge(DeviceControlEntry(record), tools)
+        val created = DeviceControlTools.create(bridge, allow)
+        assertTrue(
+            created.all { com.pusios.pots.tools.categoryOf(it) == com.pusios.pots.tools.ToolCategory.DEVICES },
+            created.map { it.schema.name to com.pusios.pots.tools.categoryOf(it) }.toString(),
+        )
+    }
+
+    @Test
     fun `a disabled device contributes no remote tools`() {
         val bridge = FakeBridge(DeviceControlEntry(record, enabled = false), tools)
         val names = DeviceControlTools.create(bridge, allow).map { it.schema.name }
