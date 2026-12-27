@@ -600,6 +600,18 @@ class FakeDataRepository : DataRepository {
         dynamicUiEnabled = enabled
     }
 
+    var cameraLocalAnalysis: Boolean = true
+    override fun isCameraLocalAnalysisEnabled(): Boolean = cameraLocalAnalysis
+    override fun setCameraLocalAnalysisEnabled(enabled: Boolean) {
+        cameraLocalAnalysis = enabled
+    }
+
+    var cameraDelivery: com.pusios.pots.camera.CameraDeliveryInfo = com.pusios.pots.camera.CameraDeliveryInfo(
+        route = com.pusios.pots.camera.CameraVisionRoute.DIRECT_IMAGE,
+        inCurrentTurn = true,
+    )
+    override fun cameraDeliveryInfo(): com.pusios.pots.camera.CameraDeliveryInfo = cameraDelivery
+
     private var themeMode: ThemeMode = ThemeMode.System
 
     override fun getThemeMode(): ThemeMode = themeMode

@@ -29,7 +29,15 @@ class CameraCaptureToolTest {
     private lateinit var controller: HandsFreeCameraController
     private lateinit var inbox: CameraFrameInbox
 
-    private fun TestScope.setUp(handsFreeActive: Boolean = true): Tool {
+    private fun TestScope.setUp(
+        handsFreeActive: Boolean = true,
+        delivery: () -> com.pusios.pots.camera.CameraDeliveryInfo = {
+            com.pusios.pots.camera.CameraDeliveryInfo(
+                route = com.pusios.pots.camera.CameraVisionRoute.DIRECT_IMAGE,
+                inCurrentTurn = true,
+            )
+        },
+    ): Tool {
         gateway = FakeCameraGateway()
         inbox = CameraFrameInbox()
         controller = HandsFreeCameraController(
@@ -38,7 +46,7 @@ class CameraCaptureToolTest {
         )
         controller.bindGateway(gateway)
         controller.setHandsFreeActive(handsFreeActive)
-        return CameraCaptureTool.create(controller, inbox)
+        return CameraCaptureTool.create(controller, inbox, delivery)
     }
 
     private suspend fun Tool.call(vararg args: Pair<String, Any>): Map<String, Any> {
@@ -90,6 +98,8 @@ class CameraCaptureToolTest {
         assertEquals("back", result["lens"])
         assertEquals(false, result["suspect"])
         assertEquals(true, result["image_attached"])
+        assertEquals("direct_image", result["delivery"])
+        assertEquals(true, result["visible_in_current_turn"])
         val quality = result["quality"] as Map<*, *>
         assertEquals("good", quality["verdict"])
         assertFalse(quality["duplicate"] as Boolean)
@@ -98,6 +108,75 @@ class CameraCaptureToolTest {
         assertEquals("frame-1", frame.id)
         assertTrue("прочитать этикетку" in (frame.reason ?: ""))
         assertTrue("наведи на штрих-код" in (frame.reason ?: ""))
+    }
+
+    @Test
+    fun `text only route does not claim the picture is attached`() = runTest(dispatcher) {
+        val tool = setUp(
+            delivery = {
+                com.pusios.pots.camera.CameraDeliveryInfo(
+                    route = com.pusios.pots.camera.CameraVisionRoute.TEXT_ONLY,
+                    inCurrentTurn = true,
+                )
+            },
+        )
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage()
+
+        val result = tool.call("reason" to "посмотреть")
+
+        assertEquals(true, result["success"])
+        assertEquals(false, result["image_attached"])
+        assertEquals("text_only", result["delivery"])
+        val note = result["note"] as String
+        assertTrue("not attached" in note, note)
+        assertTrue("text only" in note, note)
+    }
+
+    @Test
+    fun `local description route reports that the image itself is not attached`() = runTest(dispatcher) {
+        val tool = setUp(
+            delivery = {
+                com.pusios.pots.camera.CameraDeliveryInfo(
+                    route = com.pusios.pots.camera.CameraVisionRoute.LOCAL_DESCRIPTION,
+                    inCurrentTurn = true,
+                )
+            },
+        )
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage()
+
+        val result = tool.call("reason" to "посмотреть")
+
+        assertEquals(true, result["success"])
+        assertEquals(false, result["image_attached"])
+        assertEquals("local_description", result["delivery"])
+        val note = result["note"] as String
+        assertTrue("not attached" in note, note)
+        assertTrue("local vision description" in note, note)
+    }
+
+    @Test
+    fun `on-device route says the frame is visible on the next turn`() = runTest(dispatcher) {
+        val tool = setUp(
+            delivery = {
+                com.pusios.pots.camera.CameraDeliveryInfo(
+                    route = com.pusios.pots.camera.CameraVisionRoute.DIRECT_IMAGE,
+                    inCurrentTurn = false,
+                )
+            },
+        )
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage()
+
+        val result = tool.call("reason" to "посмотреть")
+
+        assertEquals(true, result["image_attached"])
+        assertEquals(false, result["visible_in_current_turn"])
+        assertTrue("next turn" in (result["note"] as String))
     }
 
     @Test

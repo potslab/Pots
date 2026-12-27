@@ -1,8 +1,10 @@
 package com.pusios.pots.tools
 
 import com.pusios.pots.camera.CameraCaptureResult
+import com.pusios.pots.camera.CameraDeliveryInfo
 import com.pusios.pots.camera.CameraError
 import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.CameraVisionRoute
 import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.network.tools.ParameterSchema
 import com.pusios.pots.network.tools.Tool
@@ -25,6 +27,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A successful frame is pushed into [CameraFrameInbox]; the repository then attaches it
  * to the model context (image for a vision model, local description for a text-only one).
+ *
+ * [delivery] answers how a frame taken right now reaches the active chat model. The tool
+ * result carries that real route ([image_attached] is true only for a vision model) — it
+ * must never promise the model a picture it will not receive.
  */
 object CameraCaptureTool {
 
@@ -43,10 +49,13 @@ object CameraCaptureTool {
     fun create(
         controller: HandsFreeCameraController,
         inbox: CameraFrameInbox,
+        delivery: () -> CameraDeliveryInfo,
     ): Tool = object : Tool {
         override val schema = ToolSchema(
             name = ID,
-            description = "Take a fresh frame from the live camera and deliver it to you as an observation. " +
+            description = "Take a fresh frame from the live camera and add it to the conversation context " +
+                "as a [camera observation] message (the image itself when the active model sees images; a " +
+                "local vision description or an honest text note otherwise — see image_attached in the result). " +
                 "Works only while the camera is switched on in active Hands-Free; otherwise returns " +
                 "camera_unavailable. Limits: at most 2 retakes per user request, at most 3 images per " +
                 "request context, a global cooldown and quota (6 frames per 10 minutes, pause >= 2.5 s); " +
@@ -61,7 +70,8 @@ object CameraCaptureTool {
                 ),
                 "note" to ParameterSchema(
                     type = "string",
-                    description = "Optional instruction for the user shown while the frame is taken (what to point the camera at).",
+                    description = "Optional detail stored with the frame (what the user should point the camera at). " +
+                        "The user is not shown it, so tell them the instruction in your reply as well.",
                     required = false,
                 ),
                 "wait_ms" to ParameterSchema(
@@ -90,6 +100,7 @@ object CameraCaptureTool {
                 is CameraCaptureResult.Attached -> {
                     val frame = result.frame
                     inbox.add(frame)
+                    val plan = delivery()
                     mapOf(
                         "success" to true,
                         "frame_id" to frame.id,
@@ -105,8 +116,10 @@ object CameraCaptureTool {
                             "duplicate" to frame.quality.duplicate,
                             "verdict" to frame.quality.verdict.name.lowercase(),
                         ),
-                        "image_attached" to true,
-                        "note" to "The frame is delivered to you as a [camera observation] message in the context.",
+                        "delivery" to plan.route.name.lowercase(),
+                        "image_attached" to (plan.route == CameraVisionRoute.DIRECT_IMAGE),
+                        "visible_in_current_turn" to plan.inCurrentTurn,
+                        "note" to deliveryNote(plan),
                     )
                 }
 
@@ -134,6 +147,23 @@ object CameraCaptureTool {
                 }
             }
         }
+    }
+
+    private fun deliveryNote(plan: CameraDeliveryInfo): String = when (plan.route) {
+        CameraVisionRoute.DIRECT_IMAGE -> if (plan.inCurrentTurn) {
+            "The frame is attached to a [camera observation] message in the context; you see the picture in your next round."
+        } else {
+            "The frame is attached to a [camera observation] message that joins the conversation after this turn; " +
+                "on the on-device chat you see the picture in your next turn."
+        }
+
+        CameraVisionRoute.LOCAL_DESCRIPTION ->
+            "The active chat model is text-only, so the picture itself is not attached. A [camera observation] " +
+                "message carries a local vision description of the frame (or states plainly that no description was available)."
+
+        CameraVisionRoute.TEXT_ONLY ->
+            "The active model cannot see images and no local vision model is loaded, so the picture itself is not " +
+                "attached. A [camera observation] message records the frame as text only."
     }
 
     private fun cameraUnavailable(): Map<String, Any> = failure(

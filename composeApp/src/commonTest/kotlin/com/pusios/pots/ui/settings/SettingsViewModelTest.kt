@@ -520,6 +520,23 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `onToggleCameraLocalAnalysis persists and reflects in state`() = runTest {
+        // The switch behind camera_local_analysis_enabled has to be reachable from Settings:
+        // the local vision describer used to be on with no way to turn it off.
+        val viewModel = SettingsViewModel(fakeRepository, fakeDaemonController, fakeNotificationPermissionController, noOpScheduler, testDispatcher)
+
+        viewModel.state.test {
+            val initialState = awaitItem()
+            assertTrue(initialState.isCameraLocalAnalysisEnabled)
+            viewModel.actions.onToggleCameraLocalAnalysis(false)
+            val updated = awaitItem()
+            assertFalse(updated.isCameraLocalAnalysisEnabled)
+            assertFalse(fakeRepository.isCameraLocalAnalysisEnabled())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `onToggleMemory persists and reflects in state`() = runTest {
         val viewModel = SettingsViewModel(fakeRepository, fakeDaemonController, fakeNotificationPermissionController, noOpScheduler, testDispatcher)
 

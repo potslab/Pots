@@ -103,17 +103,32 @@ data class LocalToolSelection(
         fun modelSupportsToolCalling(supportsFunctionCalling: Boolean?, modelId: String): Boolean = supportsFunctionCalling == true || modelId in TEMPLATE_LEVEL_TOOL_CALLING_MODEL_IDS
 
         /**
-         * Trims [names] to at most [MAX_TOOLS] entries, keeping the chat-priority tools first.
+         * Trims [names] to at most [MAX_TOOLS] entries, keeping [reserved] names first, then
+         * the chat-priority tools, then whatever is left in its original order.
          *
-         * Selection order is preserved inside each group, so a user who picked six MCP tools
-         * and then two built-ins keeps the built-ins. Names the priority list does not know
-         * are kept in their original order after the priority ones.
+         * [reserved] exists for tools that are turned on by a live feature rather than by the
+         * saved selection — `camera_capture` while the camera is on must survive the cap even
+         * though the default chat set already fills all [MAX_TOOLS] slots.
          */
-        fun capToolNames(names: List<String>): List<String> {
+        fun capToolNames(names: List<String>, reserved: Set<String> = emptySet()): List<String> {
             if (names.size <= MAX_TOOLS) return names
-            val priority = CHAT_PRIORITY_TOOL_IDS.mapNotNull { id -> names.firstOrNull { it == id } }
-            val rest = names.filterNot { it in CHAT_PRIORITY_TOOL_IDS }
-            return (priority + rest).take(MAX_TOOLS)
+            val keepFirst = reserved.mapNotNull { id -> names.firstOrNull { it == id } }
+            val priority = CHAT_PRIORITY_TOOL_IDS.filter { it !in reserved }.mapNotNull { id -> names.firstOrNull { it == id } }
+            val rest = names.filterNot { it in reserved || it in CHAT_PRIORITY_TOOL_IDS }
+            return (keepFirst + priority + rest).take(MAX_TOOLS)
+        }
+
+        /**
+         * The built-in tool ids the on-device model receives: the resolved selection plus
+         * [extraDefaultIds] — features that are available by default while they are active
+         * (the live camera's `camera_capture`) — capped to [MAX_TOOLS] with the extras kept.
+         * An explicit empty selection ("no tools") stays empty: the user's choice wins.
+         */
+        fun effectiveToolIds(selection: LocalToolSelection, extraDefaultIds: List<String> = emptyList()): List<String> {
+            val base = effective(selection).toolIds
+            if (selection.configured && selection.toolIds.isEmpty()) return base
+            val added = extraDefaultIds.filterNot { id -> base.any { it.equals(id, ignoreCase = true) } }
+            return capToolNames(base + added, reserved = extraDefaultIds.toSet())
         }
     }
 }

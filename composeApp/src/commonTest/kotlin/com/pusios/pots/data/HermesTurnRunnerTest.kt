@@ -136,6 +136,19 @@ class HermesTurnRunnerTest {
         assertNull(hermesTurnMessage(null, emptyList()))
     }
 
+    @Test
+    fun `regenerate skips a camera observation when finding the user question`() {
+        // Camera observations are stored as USER rows; a regenerate must resend the question
+        // the user actually asked, not the frame note appended after it.
+        val history = listOf(
+            History(role = History.Role.USER, content = "что на фото?"),
+            History(role = History.Role.ASSISTANT, content = "не вижу"),
+            History(role = History.Role.USER, content = "[camera observation] Live camera frame frame-1"),
+        )
+
+        assertEquals("что на фото?", hermesTurnMessage(null, history))
+    }
+
     /**
      * The companion dialogue submits its turn through this same runner, and the
      * cube voices the answer. The rows are stamped at creation, so the chat

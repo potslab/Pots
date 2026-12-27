@@ -232,6 +232,19 @@ interface DataRepository {
     fun isDynamicUiEnabled(): Boolean
     fun setDynamicUiEnabled(enabled: Boolean)
 
+    // Live camera (Hands-Free)
+
+    /** Whether a text-only cloud chat may describe a frame with the local vision model. */
+    fun isCameraLocalAnalysisEnabled(): Boolean
+    fun setCameraLocalAnalysisEnabled(enabled: Boolean)
+
+    /**
+     * How a frame captured by `camera_capture` right now reaches the active chat model: the
+     * real route (image / local description / text only) and whether the observation is
+     * visible in the current turn or only in the next one.
+     */
+    fun cameraDeliveryInfo(): com.pusios.pots.camera.CameraDeliveryInfo
+
     // Theme mode
     fun getThemeMode(): ThemeMode
     fun setThemeMode(mode: ThemeMode)

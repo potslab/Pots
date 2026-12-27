@@ -145,6 +145,7 @@ class SettingsViewModel(
             activeProfileSkillSelectionConfigured = dataRepository.getActiveAgentProfile().skillSelectionConfigured,
             agentTuning = dataRepository.getAgentTuning(),
             isDynamicUiEnabled = dataRepository.isDynamicUiEnabled(),
+            isCameraLocalAnalysisEnabled = dataRepository.isCameraLocalAnalysisEnabled(),
             themeMode = dataRepository.getThemeMode(),
             appLanguage = dataRepository.getAppLanguage(),
             animatedBackground = dataRepository.getAnimatedBackground(),
@@ -242,6 +243,7 @@ class SettingsViewModel(
         onSaveSoul = ::onSaveSoul,
         onChangeAgentTuning = ::onChangeAgentTuning,
         onToggleDynamicUi = ::onToggleDynamicUi,
+        onToggleCameraLocalAnalysis = ::onToggleCameraLocalAnalysis,
         onChangeThemeMode = ::onChangeThemeMode,
         onChangeAppLanguage = ::onChangeAppLanguage,
         onChangeAnimatedBackground = ::onChangeAnimatedBackground,
@@ -897,6 +899,11 @@ class SettingsViewModel(
     private fun onToggleDynamicUi(enabled: Boolean) {
         dataRepository.setDynamicUiEnabled(enabled)
         _state.update { it.copy(isDynamicUiEnabled = enabled) }
+    }
+
+    private fun onToggleCameraLocalAnalysis(enabled: Boolean) {
+        dataRepository.setCameraLocalAnalysisEnabled(enabled)
+        _state.update { it.copy(isCameraLocalAnalysisEnabled = enabled) }
     }
 
     private fun onChangeAnimatedBackground(kind: com.pusios.pots.ui.background.AnimatedBackground) {

@@ -116,6 +116,8 @@ data class SettingsUiState(
     val activeProfileSkillSelectionConfigured: Boolean = false,
     val agentTuning: AgentTuning = AgentTuning.Default,
     val isDynamicUiEnabled: Boolean = true,
+    /** Local vision description of live-camera frames in a text-only cloud chat (Settings → General). */
+    val isCameraLocalAnalysisEnabled: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.System,
     val appLanguage: com.pusios.pots.data.AppLanguage = com.pusios.pots.data.AppLanguage.System,
     val animatedBackground: com.pusios.pots.ui.background.AnimatedBackground = com.pusios.pots.ui.background.AnimatedBackground.NONE,

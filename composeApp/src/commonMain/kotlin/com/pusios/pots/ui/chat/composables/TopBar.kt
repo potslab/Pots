@@ -58,6 +58,7 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.agent_profiles_content_description
 import pots.composeapp.generated.resources.chat_history_content_description
 import pots.composeapp.generated.resources.hands_free_camera_content_description
+import pots.composeapp.generated.resources.hands_free_camera_switch_lens_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.ic_add
 import pots.composeapp.generated.resources.ic_camera
@@ -467,6 +468,7 @@ private fun CameraButton(
             .handCursor()
             .combinedClickable(
                 onClick = onToggle,
+                onLongClickLabel = stringResource(Res.string.hands_free_camera_switch_lens_content_description),
                 onLongClick = if (state.canSwitchLens) onSwitchLens else null,
             )
             .background(

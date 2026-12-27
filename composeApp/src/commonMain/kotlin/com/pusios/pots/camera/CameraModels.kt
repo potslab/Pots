@@ -73,6 +73,16 @@ class CameraFrame(
     val reason: String? = null,
 ) {
     val mimeType: String get() = "image/jpeg"
+
+    /**
+     * The same frame flagged suspect. Used when the send budget ran out mid-burst: the shot
+     * is delivered anyway, and the observation tells the model it may be a bad one.
+     */
+    fun asSuspect(): CameraFrame = if (suspect) {
+        this
+    } else {
+        CameraFrame(id, jpegBytes, width, height, lens, quality, suspect = true, reason = reason)
+    }
 }
 
 /** Why the live camera could not deliver a frame. Shown softly; the request still goes out. */

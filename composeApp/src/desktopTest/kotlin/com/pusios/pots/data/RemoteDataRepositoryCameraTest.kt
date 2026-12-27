@@ -1,0 +1,332 @@
+package com.pusios.pots.data
+
+import com.pusios.pots.camera.CameraDeliveryInfo
+import com.pusios.pots.camera.CameraFrame
+import com.pusios.pots.camera.CameraFrameInbox
+import com.pusios.pots.camera.CameraObservationBuilder
+import com.pusios.pots.camera.CameraVisionRoute
+import com.pusios.pots.camera.FakeCameraGateway
+import com.pusios.pots.camera.HandsFreeCameraController
+import com.pusios.pots.camera.testFrame
+import com.pusios.pots.email.EmailPoller
+import com.pusios.pots.inference.DownloadedModel
+import com.pusios.pots.inference.LocalModel
+import com.pusios.pots.inference.MODEL_CATALOG
+import com.pusios.pots.mcp.McpServerManager
+import com.pusios.pots.network.NoConfiguredServiceException
+import com.pusios.pots.network.Requests
+import com.pusios.pots.network.tools.Tool
+import com.pusios.pots.skills.SkillManager
+import com.pusios.pots.sms.SmsPoller
+import com.pusios.pots.sms.SmsReader
+import com.pusios.pots.sms.SmsSender
+import com.pusios.pots.testutil.FakeLocalInferenceEngine
+import com.pusios.pots.testutil.FakeSandboxController
+import com.pusios.pots.tools.AppPermission
+import com.pusios.pots.tools.CameraCaptureTool
+import com.pusios.pots.tools.NotificationListenerController
+import com.pusios.pots.tools.PermissionController
+import com.pusios.pots.ui.chat.History
+import com.russhwolf.settings.MapSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlin.io.encoding.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The real delivery path of a live-camera frame through [RemoteDataRepository]: which row
+ * gets the JPEG, when a local vision description substitutes it, when the observation
+ * honestly says the picture was not attached, and how the on-device route drains the tool
+ * inbox after the turn. No network, no real model weights — the cloud service has no API
+ * key, so the turn stops right after the context rows are built.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RemoteDataRepositoryCameraTest {
+
+    private val frame: CameraFrame = testFrame(id = "frame-7")
+
+    private class MemoryConversationPersistence : ConversationPersistence {
+        private var stored: List<Conversation> = emptyList()
+        override fun loadAll(): List<Conversation> = stored
+        override fun replaceAll(conversations: List<Conversation>) {
+            stored = conversations
+        }
+        override fun save(conversation: Conversation, snapshot: List<Conversation>) {
+            stored = snapshot
+        }
+        override fun delete(id: String, snapshot: List<Conversation>) {
+            stored = snapshot
+        }
+        override fun saveShellTranscript(conversation: Conversation, snapshot: List<Conversation>) {
+            stored = snapshot
+        }
+    }
+
+    private fun visionModel(id: String = "gemma-4-e4b-it") = LocalModel(
+        id = id,
+        displayName = "Gemma 4 E4B IT",
+        fileName = "$id.litertlm",
+        sizeBytes = 3_000_000_000L,
+        downloadUrl = "https://example.invalid/$id.litertlm",
+        gpuMemoryMb = 2048,
+        defaultContextTokens = 4096,
+        maxContextTokens = 8192,
+        kvPerTokenBytes = 1024,
+        supportsImages = true,
+    )
+
+    private fun textOnlyModel(id: String = "text-local") = LocalModel(
+        id = id,
+        displayName = "Text only",
+        fileName = "$id.litertlm",
+        sizeBytes = 100_000_000L,
+        downloadUrl = "https://example.invalid/$id.litertlm",
+        gpuMemoryMb = 512,
+        defaultContextTokens = 4096,
+        maxContextTokens = 8192,
+        kvPerTokenBytes = 512,
+        supportsImages = false,
+    )
+
+    private fun downloaded(model: LocalModel) = DownloadedModel(
+        id = model.id,
+        displayName = model.displayName,
+        filePath = "/models/${model.fileName}",
+        sizeBytes = model.sizeBytes,
+    )
+
+    private fun settings(): AppSettings = AppSettings(MapSettings()).apply {
+        setSoulText("Ты — Потс.")
+    }
+
+    private fun buildRepository(
+        appSettings: AppSettings,
+        engine: FakeLocalInferenceEngine? = null,
+        cameraController: HandsFreeCameraController? = null,
+        cameraFrameInbox: CameraFrameInbox? = null,
+        tools: () -> List<Tool> = { emptyList() },
+    ): RemoteDataRepository {
+        val memoryStore = MemoryStore(appSettings)
+        val taskStore = TaskStore(appSettings)
+        val emailStore = EmailStore(appSettings)
+        val smsStore = SmsStore(appSettings)
+        val smsReader = SmsReader()
+        return RemoteDataRepository(
+            requests = Requests(),
+            appSettings = appSettings,
+            conversationStorage = ConversationStorage(appSettings, MemoryConversationPersistence()),
+            toolExecutor = ToolExecutor { tools() },
+            memoryStore = memoryStore,
+            taskStore = taskStore,
+            heartbeatManager = HeartbeatManager(appSettings, memoryStore, taskStore),
+            emailStore = emailStore,
+            emailPoller = EmailPoller(emailStore),
+            smsStore = smsStore,
+            smsPoller = SmsPoller(smsStore, smsReader),
+            smsReader = smsReader,
+            smsPermissionController = PermissionController(AppPermission.READ_SMS),
+            smsSendPermissionController = PermissionController(AppPermission.SEND_SMS),
+            smsSender = SmsSender(),
+            smsDraftStore = SmsDraftStore(appSettings),
+            notificationStore = NotificationStore(appSettings),
+            notificationListenerController = NotificationListenerController(),
+            mcpServerManager = McpServerManager(appSettings),
+            skillManager = SkillManager(FakeSandboxController(), backgroundDispatcher = UnconfinedTestDispatcher()),
+            sandboxController = FakeSandboxController(),
+            localInferenceEngine = engine,
+            cameraController = cameraController,
+            cameraFrameInbox = cameraFrameInbox,
+            availableTools = tools,
+        )
+    }
+
+    /** A cloud instance without an API key: the turn stops at [NoConfiguredServiceException]. */
+    private fun AppSettings.configureCloudModel(modelId: String) {
+        setConfiguredServiceInstances(listOf(ServiceInstance(instanceId = "polza", serviceId = Service.Polza.id)))
+        setInstanceModelId("polza", modelId)
+    }
+
+    private fun AppSettings.configureLocalModel(modelId: String) {
+        setConfiguredServiceInstances(listOf(ServiceInstance(instanceId = "litert", serviceId = Service.LiteRT.id)))
+        setInstanceModelId("litert", modelId)
+    }
+
+    private suspend fun RemoteDataRepository.askExpectingNoService(question: String, frames: List<CameraFrame>) {
+        try {
+            ask(question = question, files = emptyList(), cameraFrames = frames)
+        } catch (_: NoConfiguredServiceException) {
+            // Expected: the context rows were written before the provider call.
+        }
+    }
+
+    private fun cameraController(): HandsFreeCameraController {
+        val controller = HandsFreeCameraController(
+            scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()),
+            nowMs = { 0L },
+        )
+        controller.bindGateway(FakeCameraGateway())
+        controller.setHandsFreeActive(true)
+        controller.toggle()
+        return controller
+    }
+
+    @Test
+    fun `cloud vision model gets the send-time frame attached to the user row`() = runTest {
+        val settings = settings().apply { configureCloudModel("gpt-4o") }
+        val repository = buildRepository(settings)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val rows = repository.chatHistory.value
+        val userRow = rows.single { it.role == History.Role.USER }
+        assertEquals("что на фото?", userRow.content)
+        val attachment = userRow.attachments.single()
+        assertEquals("image/jpeg", attachment.mimeType)
+        assertEquals(Base64.encode(frame.jpegBytes), attachment.data)
+        assertTrue(rows.none { it.content.startsWith(CameraObservationBuilder.HEADER) }, "no text observation for a vision model")
+    }
+
+    @Test
+    fun `cloud text-only model gets a local description from an already loaded vision model`() = runTest {
+        val vision = visionModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(vision),
+            downloaded = listOf(downloaded(vision)),
+        ).apply {
+            markReady(vision.id)
+            replyText = "На столе стоит чашка."
+        }
+        val settings = settings().apply { configureCloudModel("deepseek-chat") }
+        val repository = buildRepository(settings, engine = engine)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val rows = repository.chatHistory.value
+        val userRow = rows.single { it.role == History.Role.USER && it.content == "что на фото?" }
+        assertTrue(userRow.attachments.isEmpty(), "a text-only model must not receive the image")
+        val observation = rows.single { it.role == History.Role.USER && it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("Local vision description: На столе стоит чашка." in observation.content, observation.content)
+        assertTrue(observation.attachments.isEmpty())
+        assertTrue(engine.initialized.isEmpty(), "the reply path never loads a vision model")
+        assertEquals(1, engine.chatCalls.size)
+        assertEquals(1, engine.chatCalls.single().single().attachments?.size)
+    }
+
+    @Test
+    fun `cloud text-only model with an unloaded vision model gets the honest not-attached note`() = runTest {
+        val vision = visionModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(vision),
+            downloaded = listOf(downloaded(vision)),
+            currentModelId = vision.id,
+        )
+        val settings = settings().apply { configureCloudModel("deepseek-chat") }
+        val repository = buildRepository(settings, engine = engine)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
+        assertTrue("Local vision description" !in observation.content, "must not claim a description: ${observation.content}")
+        assertTrue(engine.initialized.isEmpty(), "a cold vision model is never loaded in the reply path")
+        assertTrue(engine.chatCalls.isEmpty())
+    }
+
+    @Test
+    fun `local analysis switch off skips the describer entirely`() = runTest {
+        val vision = visionModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(vision),
+            downloaded = listOf(downloaded(vision)),
+        ).apply { markReady(vision.id) }
+        val settings = settings().apply {
+            configureCloudModel("deepseek-chat")
+            setCameraLocalAnalysisEnabled(false)
+        }
+        val repository = buildRepository(settings, engine = engine)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
+        assertTrue(engine.chatCalls.isEmpty(), "the switch really disables the local description")
+    }
+
+    @Test
+    fun `on-device vision chat receives the send-time frame and drains the tool inbox after the turn`() = runTest {
+        val model = MODEL_CATALOG.first { it.id == "lfm3-omni-2b-int8" }
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(model),
+            downloaded = listOf(downloaded(model)),
+        ).apply {
+            markReady(model.id)
+            replyText = "Вижу стол."
+        }
+        val settings = settings().apply { configureLocalModel(model.id) }
+        val controller = cameraController()
+        val inbox = CameraFrameInbox()
+        var delivery: (() -> CameraDeliveryInfo)? = null
+        val cameraTool = CameraCaptureTool.create(controller, inbox, delivery = { delivery!!() })
+        val repository = buildRepository(
+            settings,
+            engine = engine,
+            cameraController = controller,
+            cameraFrameInbox = inbox,
+            tools = { listOf(cameraTool) },
+        )
+        delivery = { repository.cameraDeliveryInfo() }
+        inbox.add(frame)
+
+        repository.ask(question = "что на фото?", files = emptyList(), cameraFrames = listOf(frame))
+
+        // The send-time frame rode on the user message the engine received.
+        val sentUser = engine.chatCalls.single().first { it.role == "user" && it.content == "что на фото?" }
+        val sentAttachment = assertNotNull(sentUser.attachments?.single())
+        assertEquals("image/jpeg", sentAttachment.mimeType)
+
+        // camera_capture is offered to the on-device model out of the box while the camera is on.
+        val toolNames = engine.chatTools.single().map { it.name }
+        assertTrue("camera_capture" in toolNames, "local tools were $toolNames")
+
+        // The frame from the tool inbox became an observation row with the JPEG attached.
+        val observation = repository.chatHistory.value.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        val observationAttachment = observation.attachments.single()
+        assertEquals("image/jpeg", observationAttachment.mimeType)
+        assertEquals(Base64.encode(frame.jpegBytes), observationAttachment.data)
+
+        // Truthful delivery info for the tool result on this route: image, but next turn.
+        assertEquals(
+            CameraDeliveryInfo(route = CameraVisionRoute.DIRECT_IMAGE, inCurrentTurn = false),
+            repository.cameraDeliveryInfo(),
+        )
+    }
+
+    @Test
+    fun `on-device text model receives the frame as a text-only observation and no attachment`() = runTest {
+        val model = textOnlyModel()
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(model),
+            downloaded = listOf(downloaded(model)),
+        ).apply {
+            markReady(model.id)
+            replyText = "Кадр не вижу."
+        }
+        val settings = settings().apply { configureLocalModel(model.id) }
+        val repository = buildRepository(settings, engine = engine)
+
+        repository.ask(question = "что на фото?", files = emptyList(), cameraFrames = listOf(frame))
+
+        val sentUser = engine.chatCalls.single().first { it.role == "user" && it.content == "что на фото?" }
+        assertTrue(sentUser.attachments.isNullOrEmpty(), "a text-only local model must not be handed an image")
+        val observation = engine.chatCalls.single().single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
+        assertEquals(CameraVisionRoute.TEXT_ONLY, repository.cameraDeliveryInfo().route)
+        assertEquals(false, repository.cameraDeliveryInfo().inCurrentTurn)
+    }
+}

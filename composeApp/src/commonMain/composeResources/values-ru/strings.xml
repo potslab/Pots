@@ -339,6 +339,8 @@
     <string name="tool_ask_sandbox_agent_description">Передать задачу OpenCode, Pi или Hermes в песочнице Linux</string>
     <string name="settings_dynamic_ui">Динамический интерфейс</string>
     <string name="settings_dynamic_ui_description">Разрешить ИИ создавать интерактивные элементы интерфейса, такие как кнопки, формы и карточки в ответах. Изменение применяется к новым разговорам.</string>
+    <string name="settings_camera_local_analysis">Локальный разбор кадров камеры</string>
+    <string name="settings_camera_local_analysis_description">Когда активна облачная текстовая модель, описывать кадр камеры в Hands-Free локальной vision-моделью, если она уже загружена (ради этого она не загружается). Ответ при этом не задерживается.</string>
     <string name="settings_memories">Воспоминания</string>
     <string name="settings_memories_description">Воспоминания, сохранённые ИИ во время разговоров. Они включаются в каждое сообщение для обеспечения контекста.</string>
     <string name="settings_memories_delete">Удалить воспоминание</string>

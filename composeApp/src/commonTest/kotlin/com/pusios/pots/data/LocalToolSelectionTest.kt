@@ -112,4 +112,46 @@ class LocalToolSelectionTest {
             assertTrue(LocalToolSelection.modelSupportsToolCalling(null, id), "$id should be opted in")
         }
     }
+
+    @Test
+    fun `active camera tool joins the default local set and survives the cap`() {
+        // The default chat set already fills all eight slots; camera_capture must still be
+        // handed to the local model while the camera is on, displacing the lowest-priority tool.
+        val ids = LocalToolSelection.effectiveToolIds(
+            LocalToolSelection(),
+            extraDefaultIds = listOf("camera_capture"),
+        )
+
+        assertEquals(LocalToolSelection.MAX_TOOLS, ids.size)
+        assertTrue("camera_capture" in ids)
+        assertEquals("camera_capture", ids.first())
+        assertFalse("execute_shell_command" in ids, "the last chat-priority tool gives up its slot")
+    }
+
+    @Test
+    fun `active camera tool does not grow a configured selection past the cap`() {
+        val stored = LocalToolSelection(configured = true, toolIds = listOf("web_search", "open_url"))
+
+        val ids = LocalToolSelection.effectiveToolIds(stored, extraDefaultIds = listOf("camera_capture"))
+
+        assertEquals(listOf("web_search", "open_url", "camera_capture"), ids)
+    }
+
+    @Test
+    fun `explicit empty selection stays empty even with the camera on`() {
+        val stored = LocalToolSelection(configured = true, toolIds = emptyList())
+
+        val ids = LocalToolSelection.effectiveToolIds(stored, extraDefaultIds = listOf("camera_capture"))
+
+        assertTrue(ids.isEmpty(), "the owner's explicit no-tools choice wins over the camera default")
+    }
+
+    @Test
+    fun `camera tool is not added twice when the selection already names it`() {
+        val stored = LocalToolSelection(configured = true, toolIds = listOf("camera_capture", "web_search"))
+
+        val ids = LocalToolSelection.effectiveToolIds(stored, extraDefaultIds = listOf("camera_capture"))
+
+        assertEquals(listOf("camera_capture", "web_search"), ids)
+    }
 }

@@ -5,6 +5,7 @@ package com.pusios.pots.data
 import com.pusios.pots.SandboxController
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.camera.CameraDeliveryInfo
 import com.pusios.pots.camera.CameraFrame
 import com.pusios.pots.camera.CameraFrameInbox
 import com.pusios.pots.camera.CameraObservationBuilder
@@ -81,11 +82,13 @@ import com.pusios.pots.sms.SmsPoller
 import com.pusios.pots.sms.SmsReader
 import com.pusios.pots.sms.SmsSendResult
 import com.pusios.pots.sms.SmsSender
+import com.pusios.pots.tools.CameraCaptureTool
 import com.pusios.pots.tools.NotificationListenerController
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.tools.ToolActivation
 import com.pusios.pots.tools.ToolDelivery
 import com.pusios.pots.tools.ToolDeliveryMode
+import com.pusios.pots.tools.shouldOfferCameraTool
 import com.pusios.pots.ui.chat.History
 import com.pusios.pots.ui.chat.ToolCallInfo
 import com.pusios.pots.ui.chat.toGeminiMessageDto
@@ -139,8 +142,12 @@ import kotlin.uuid.Uuid
 
 private const val MIN_TOOL_DISPLAY_MS = 2000L
 
-/** How long the tool loop waits for a local vision description before falling back to a note. */
-private const val CAMERA_DESCRIPTION_WAIT_MS = 10_000L
+/**
+ * How long the tool loop waits for a local vision description before falling back to a note.
+ * The same ~1.2 s budget the send-time frame itself gets, so a description can never hold the
+ * reply longer than the camera already may.
+ */
+private const val CAMERA_DESCRIPTION_WAIT_MS = 1_200L
 private const val MAX_HEARTBEAT_MESSAGES = 50
 private const val ESTIMATED_CHARS_PER_TOKEN = 4
 private const val MAX_SUMMARY_TRANSCRIPT_CHARS = 120_000
@@ -235,6 +242,9 @@ class RemoteDataRepository(
     // and the inbox where `camera_capture` drops frames for the next model round.
     private val cameraController: HandsFreeCameraController? = null,
     private val cameraFrameInbox: CameraFrameInbox? = null,
+    // The platform's tool set. Injected so a repository-level test can exercise the camera
+    // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
+    private val availableTools: () -> List<Tool> = { getAvailableTools() },
 ) : DataRepository {
 
     /**
@@ -299,15 +309,22 @@ class RemoteDataRepository(
      * [LocalToolSelection.MAX_TOOLS] with the chat-priority tools kept first.
      */
     private fun getLocalSafeTools(): List<Tool> {
-        val available = getAvailableTools()
+        val available = availableTools()
         val mcpTools = available.filterIsInstance<McpTool>()
         val builtInTools = available.filterNot { it is McpTool }
-        val selection = LocalToolSelection.effective(appSettings.getLocalToolSelection())
+        // The live camera tool is offered out of the box while the camera is on (its own
+        // Settings switch is the opt-out): a local model on a 4K window must be able to ask
+        // for a retake without the user hand-editing the local tool selection first.
+        val cameraOffered = shouldOfferCameraTool(cameraController, appSettings)
+        val toolIds = LocalToolSelection.effectiveToolIds(
+            appSettings.getLocalToolSelection(),
+            extraDefaultIds = if (cameraOffered) listOf(CameraCaptureTool.ID) else emptyList(),
+        )
 
-        val selectedBuiltIn = if (selection.toolIds.isEmpty()) {
+        val selectedBuiltIn = if (toolIds.isEmpty()) {
             emptyList()
         } else {
-            builtInTools.filter { tool -> selection.toolIds.any { id -> id.equals(tool.schema.name, ignoreCase = true) } }
+            builtInTools.filter { tool -> toolIds.any { id -> id.equals(tool.schema.name, ignoreCase = true) } }
                 .ifEmpty {
                     // Guard against a stale/mismatched selection (every id unknown after a
                     // rename): keep the built-in defaults rather than silently handing the
@@ -316,12 +333,15 @@ class RemoteDataRepository(
                 }
         }
 
-        val selectedMcp = mcpTools.filter { it.serverId in selection.mcpServerIds }
+        val selectedMcp = mcpTools.filter { it.serverId in selectionServerIds() }
 
         val candidates = selectedBuiltIn + selectedMcp
-        val keptNames = LocalToolSelection.capToolNames(candidates.map { it.schema.name }).toSet()
+        val reserved = if (cameraOffered) setOf(CameraCaptureTool.ID) else emptySet()
+        val keptNames = LocalToolSelection.capToolNames(candidates.map { it.schema.name }, reserved = reserved).toSet()
         return candidates.filter { it.schema.name in keptNames }
     }
+
+    private fun selectionServerIds(): List<String> = LocalToolSelection.effective(appSettings.getLocalToolSelection()).mcpServerIds
 
     /**
      * Whether the on-device model may be handed tools at all.
@@ -941,7 +961,7 @@ class RemoteDataRepository(
      * `find_tools` / `describe_tool`, and a described tool is delivered in full from then on.
      */
     private suspend fun toolsForRequest(): List<Tool> {
-        val available = getAvailableTools()
+        val available = availableTools()
         if (available.isEmpty()) return available
         val conversationId = activeConversationId()
         val plan = ToolDelivery.plan(available, ToolActivation.activatedNames(conversationId))
@@ -1176,13 +1196,15 @@ class RemoteDataRepository(
             }
         }
 
-        if (cameraFrames.isNotEmpty() && !visionSupported) {
+        val cameraObservationTexts = if (cameraFrames.isNotEmpty() && !visionSupported) {
             appendCameraObservations(
                 history = chatHistory,
                 frames = cameraFrames,
                 activeChatIsLocal = currentService()?.isOnDevice == true,
                 visionSupported = false,
             )
+        } else {
+            emptyList()
         }
 
         compactHistoryIfNeeded()
@@ -1200,7 +1222,10 @@ class RemoteDataRepository(
             // local rows — arrives here with no question: resend the last user turn's text instead
             // of posting an empty message. Nothing to resend means nothing to send.
             val message = hermesTurnMessage(question, messages) ?: return
-            runHermesTurn(profile, message, attachments)
+            // The server-side session does not read our history rows, so the camera frame travels
+            // with the turn: as an image for a vision model (allAttachments carries the camera
+            // JPEGs) and as observation text for a text-only one.
+            runHermesTurn(profile, message, allAttachments, cameraObservationTexts)
             return
         }
 
@@ -1341,7 +1366,12 @@ class RemoteDataRepository(
      * hand the turn to [HermesTurnRunner], which owns the chat rows. The backend is the only object
      * that knows about HTTP.
      */
-    private suspend fun runHermesTurn(profile: AgentProfile, message: String, attachments: List<Attachment>) {
+    private suspend fun runHermesTurn(
+        profile: AgentProfile,
+        message: String,
+        attachments: List<Attachment>,
+        observationTexts: List<String> = emptyList(),
+    ) {
         // api_server takes text and image data URLs; a PDF or a text file would be a silent drop,
         // so the turn fails with a message the UI can phrase instead.
         if (attachments.any { !it.mimeType.startsWith("image/") }) throw BackendChatException(BackendError.UNSUPPORTED_ATTACHMENT)
@@ -1354,6 +1384,9 @@ class RemoteDataRepository(
             client = backendClient,
         )
         activeBackend = backend
+        // A text-only Hermes model cannot take the picture, but the camera observation text still
+        // describes the frame; without this fold the frame would silently vanish from the turn.
+        val turnMessage = if (observationTexts.isEmpty()) message else (listOf(message) + observationTexts).joinToString("\n\n")
         try {
             HermesTurnRunner(
                 backend = backend,
@@ -1361,7 +1394,7 @@ class RemoteDataRepository(
                 pendingApproval = pendingBackendApprovalState,
                 saveConversation = ::saveCurrentConversation,
                 spokenOnCompanion = companionSpeaks,
-            ).run(message, attachments.map { "data:${it.mimeType};base64,${it.data}" })
+            ).run(turnMessage, attachments.map { "data:${it.mimeType};base64,${it.data}" })
         } finally {
             // The approval answer reaches the run through this field, so it lives as long as the turn.
             activeBackend = null
@@ -1584,11 +1617,44 @@ class RemoteDataRepository(
     }
 
     /**
+     * How a live-camera frame reaches the active model right now. A cloud text-only model
+     * gets a local vision description only when a vision model is already loaded and READY
+     * and [AppSettings.isCameraLocalAnalysisEnabled] is on — never by loading a model inside
+     * the reply path.
+     */
+    private fun cameraRoute(activeChatIsLocal: Boolean, visionSupported: Boolean): CameraVisionRoute {
+        val localVisionReady = !activeChatIsLocal &&
+            localInferenceEngine != null &&
+            LocalLiteRTVisionDescriber.readyVisionModel(localInferenceEngine) != null
+        return CameraVisionRouter.decide(
+            activeChatIsLocal = activeChatIsLocal,
+            activeModelSupportsVision = visionSupported,
+            localVisionModelAvailable = localVisionReady,
+            localAnalysisEnabled = appSettings.isCameraLocalAnalysisEnabled(),
+        )
+    }
+
+    override fun cameraDeliveryInfo(): CameraDeliveryInfo {
+        val activeChatIsLocal = currentService()?.isOnDevice == true
+        val route = cameraRoute(activeChatIsLocal, activeChatVisionSupported())
+        // The cloud tool loop drains the inbox between rounds of the same turn; the on-device
+        // engine runs its tool loop inside one chat() call, so the frame lands after it and is
+        // seen on the next turn.
+        return CameraDeliveryInfo(route = route, inCurrentTurn = !activeChatIsLocal)
+    }
+
+    override fun isCameraLocalAnalysisEnabled(): Boolean = appSettings.isCameraLocalAnalysisEnabled()
+
+    override fun setCameraLocalAnalysisEnabled(enabled: Boolean) {
+        appSettings.setCameraLocalAnalysisEnabled(enabled)
+    }
+
+    /**
      * Moves frames from [cameraFrameInbox] into the conversation as `[camera observation]`
      * user rows. A vision model gets the JPEG attached; a cloud text-only model gets a
-     * local vision description when one is available and enabled (bounded by a short wait,
-     * never holding the reply hostage); otherwise the row states plainly that the picture
-     * was not attached.
+     * local vision description when a vision model is already loaded and READY and the
+     * analysis switch is on; otherwise the row states plainly that the picture was not
+     * attached.
      */
     private suspend fun deliverPendingCameraFrames(
         history: MutableStateFlow<List<History>>,
@@ -1601,26 +1667,25 @@ class RemoteDataRepository(
         appendCameraObservations(history, frames, activeChatIsLocal, visionSupported)
     }
 
+    /**
+     * Appends one observation row per frame and returns their texts (the Hermes backend folds
+     * them into its turn message because it does not read our history rows).
+     */
     private suspend fun appendCameraObservations(
         history: MutableStateFlow<List<History>>,
         frames: List<CameraFrame>,
         activeChatIsLocal: Boolean,
         visionSupported: Boolean,
-    ) {
-        if (frames.isEmpty()) return
-        val localVisionAvailable = !activeChatIsLocal &&
-            localInferenceEngine != null &&
-            LocalLiteRTVisionDescriber.pickVisionModel(localInferenceEngine) != null
-        val route = CameraVisionRouter.decide(
-            activeChatIsLocal = activeChatIsLocal,
-            activeModelSupportsVision = visionSupported,
-            localVisionModelAvailable = localVisionAvailable,
-            localAnalysisEnabled = appSettings.isCameraLocalAnalysisEnabled(),
-        )
+    ): List<String> {
+        if (frames.isEmpty()) return emptyList()
+        val route = cameraRoute(activeChatIsLocal, visionSupported)
         val observations = frames.map { frame ->
             val description = if (route == CameraVisionRoute.LOCAL_DESCRIPTION) {
+                // Shares the ~1.2 s send budget with the frame capture and only uses an
+                // already READY vision model (see LocalLiteRTVisionDescriber): a cold engine
+                // answers null immediately instead of loading a multi-GB model here.
                 withTimeoutOrNull(CAMERA_DESCRIPTION_WAIT_MS) {
-                    runCatching { cameraVisionDescriber?.describe(frame) }.getOrNull()
+                    cameraVisionDescriber?.describe(frame)
                 }
             } else {
                 null
@@ -1640,6 +1705,7 @@ class RemoteDataRepository(
                 )
             }
         }
+        return observations.map { it.text }
     }
 
     /**
@@ -2440,7 +2506,7 @@ class RemoteDataRepository(
         // actually carry, so mirror the exact tool set here: remote uses the full set
         // (when the model supports tools), local uses the user's selection (when the
         // model can declare tools at all).
-        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) getAvailableTools() else emptyList()
+        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools() else emptyList()
         val toolNames: Set<String> = when (variant) {
             SystemPromptVariant.CHAT_REMOTE -> remoteTools.mapTo(mutableSetOf()) { it.schema.name }
             SystemPromptVariant.CHAT_LOCAL -> if (localModelDeclaresTools(modelId)) getLocalSafeTools().mapTo(mutableSetOf()) { it.schema.name } else emptySet()

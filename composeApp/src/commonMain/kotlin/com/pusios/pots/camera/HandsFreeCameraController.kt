@@ -1,6 +1,7 @@
 package com.pusios.pots.camera
 
 import androidx.compose.runtime.Stable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -171,15 +172,17 @@ class HandsFreeCameraController(
      * Captures the initial frame for a user request. Never throws and never outlives
      * [requestTimeoutMs]: on failure the result carries the reason and the caller sends the
      * text without a photo.
+     *
+     * The whole capture — quota bookkeeping, burst and pick-best — runs under [captureMutex]:
+     * the camera has one shutter and the quota counters are not thread-safe, so parallel tool
+     * calls wait their turn instead of racing the send path.
      */
     suspend fun captureForRequest(): CameraCaptureResult {
-        val current = _state.value
-        if (!current.enabled) return CameraCaptureResult.CameraOff
-        val requestId = "request-${++requestCounter}"
-        captureMutex.withLock {
-            quota.beginRequest(requestId)
+        if (!_state.value.enabled) return CameraCaptureResult.CameraOff
+        return captureMutex.withLock {
+            quota.beginRequest("request-${++requestCounter}")
+            captureSerialized(CameraCaptureKind.INITIAL, agent = false, waitMs = 0L)
         }
-        return captureSerialized(CameraCaptureKind.INITIAL, agent = false, waitMs = 0L)
     }
 
     /**
@@ -194,13 +197,13 @@ class HandsFreeCameraController(
         if (!current.enabled || !handsFreeActive) {
             return CameraCaptureResult.Failed(CameraError.NotAvailable)
         }
-        captureMutex.withLock<Unit> {
+        val cappedWait = waitMs.coerceIn(0L, maxToolWaitMs)
+        return captureMutex.withLock {
             if (quota.activeRequestId == null) {
                 quota.beginRequest("agent-${++requestCounter}")
             }
+            captureSerialized(CameraCaptureKind.RETAKE, agent = true, waitMs = cappedWait, reason = reason)
         }
-        val cappedWait = waitMs.coerceIn(0L, maxToolWaitMs)
-        return captureSerialized(CameraCaptureKind.RETAKE, agent = true, waitMs = cappedWait, reason = reason)
     }
 
     private suspend fun captureSerialized(
@@ -209,15 +212,17 @@ class HandsFreeCameraController(
         waitMs: Long,
         reason: String? = null,
     ): CameraCaptureResult {
-        val current = _state.value
-        if (!current.enabled) return CameraCaptureResult.CameraOff
+        if (!_state.value.enabled) return CameraCaptureResult.CameraOff
         if (waitMs > 0L) delay(waitMs)
         _state.update { it.copy(capturing = true, agentCapturing = agent, error = null) }
         try {
+            // Every shot the burst got lands here before the next shutter, so a timeout that
+            // fires mid-burst still has the best frame already taken to fall back on.
+            val shots = mutableListOf<CapturedShot>()
             val timed = withTimeoutOrNull(requestTimeoutMs) {
-                captureBest(kind, current.lens, reason)
+                captureBest(kind, _state.value.lens, reason, shots)
             }
-            val result = timed ?: CameraCaptureResult.Failed(CameraError.Timeout)
+            val result = timed ?: timeoutResult(shots)
             if (result is CameraCaptureResult.Failed && result.limit == null && result.error != CameraError.NotAvailable) {
                 _state.update { it.copy(error = result.error) }
             }
@@ -227,21 +232,36 @@ class HandsFreeCameraController(
         }
     }
 
+    /**
+     * The send budget ran out mid-burst: deliver the best shot already taken, flagged suspect
+     * instead of dropping it, so the request still carries whatever the camera managed to see.
+     */
+    private fun timeoutResult(shots: List<CapturedShot>): CameraCaptureResult {
+        val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
+            ?: return CameraCaptureResult.Failed(CameraError.Timeout)
+        return deliver(winner.asSuspect(), lumaOf(winner.id, shots))
+    }
+
     /** Runs the quota check, the burst (up to `1 + maxRetries` shots) and the pick-best. */
     private suspend fun captureBest(
         kind: CameraCaptureKind,
         lens: CameraLens,
         reason: String?,
+        shots: MutableList<CapturedShot>,
     ): CameraCaptureResult {
         when (val check = quota.consume(kind, nowMs())) {
             is CameraQuotaCheck.Denied -> return CameraCaptureResult.Failed(CameraError.NotAvailable, check.error)
             CameraQuotaCheck.Allowed -> Unit
         }
         val attempts = 1 + qualityPolicy.maxRetries.coerceAtLeast(0)
-        var best: CameraFrame? = null
-        var bestLuma: LumaPlane? = null
         for (attempt in 0 until attempts) {
-            val image = runCatching { gateway.capture(lens) }.getOrNull() ?: continue
+            val image = try {
+                gateway.capture(lens)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: continue
             val metrics = CameraQualityAnalyzer.evaluate(image.luma, lastDeliveredLuma, qualityPolicy)
             val frame = CameraFrame(
                 id = "frame-${++frameCounter}",
@@ -253,16 +273,20 @@ class HandsFreeCameraController(
                 suspect = metrics.verdict != FrameQualityVerdict.GOOD,
                 reason = reason,
             )
-            if (best == null || frame.quality.score > best.quality.score) {
-                best = frame
-                bestLuma = image.luma
-            }
+            shots += CapturedShot(frame, image.luma)
             if (metrics.verdict == FrameQualityVerdict.GOOD) break
         }
-        val winner = best ?: return CameraCaptureResult.Failed(CameraError.CaptureFailed)
+        val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
+            ?: return CameraCaptureResult.Failed(CameraError.CaptureFailed)
+        return deliver(winner, lumaOf(winner.id, shots))
+    }
+
+    private fun lumaOf(frameId: String, shots: List<CapturedShot>): LumaPlane? = shots.firstOrNull { it.frame.id == frameId }?.luma
+
+    private fun deliver(winner: CameraFrame, luma: LumaPlane?): CameraCaptureResult {
         // Duplicate detection compares the next frame with the last one actually delivered,
         // so a static scene is flagged once instead of never.
-        lastDeliveredLuma = bestLuma
+        lastDeliveredLuma = luma
         _state.update {
             it.copy(
                 framesCaptured = it.framesCaptured + 1,
@@ -273,3 +297,6 @@ class HandsFreeCameraController(
         return CameraCaptureResult.Attached(winner)
     }
 }
+
+/** One shot of a burst: the frame handed to the model and the luma plane used by the next check. */
+private class CapturedShot(val frame: CameraFrame, val luma: LumaPlane)

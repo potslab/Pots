@@ -2,6 +2,8 @@ package com.pusios.pots.tools
 
 import com.pusios.pots.adb.AdbToolDependencies
 import com.pusios.pots.adb.AdbTools
+import com.pusios.pots.camera.CameraDeliveryInfo
+import com.pusios.pots.camera.CameraVisionRoute
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.Attachment
 import com.pusios.pots.data.EmailStore
@@ -47,6 +49,10 @@ fun buildAgentToolSet(
     // camera backend; with the camera switched off the tool answers camera_unavailable.
     cameraController: com.pusios.pots.camera.HandsFreeCameraController? = null,
     cameraFrameInbox: com.pusios.pots.camera.CameraFrameInbox? = null,
+    // How a frame taken right now reaches the active chat model, answered by the repository
+    // before the tool result is built. Conservative default: the text-only route, so the
+    // tool never claims a picture reached the model without the repository saying so.
+    cameraDelivery: (() -> com.pusios.pots.camera.CameraDeliveryInfo)? = null,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
     addAll(CommonTools.getCommonTools(appSettings))
@@ -160,7 +166,13 @@ fun buildAgentToolSet(
     // active Hands-Free, so the model never sees a tool it cannot use. A frame already in
     // flight when the camera goes off still returns a structured camera_unavailable.
     if (cameraController != null && cameraFrameInbox != null && shouldOfferCameraTool(cameraController, appSettings)) {
-        add(CameraCaptureTool.create(cameraController, cameraFrameInbox))
+        add(
+            CameraCaptureTool.create(
+                controller = cameraController,
+                inbox = cameraFrameInbox,
+                delivery = cameraDelivery ?: { CameraDeliveryInfo(CameraVisionRoute.TEXT_ONLY, inCurrentTurn = false) },
+            ),
+        )
     }
 
     platformExtras()

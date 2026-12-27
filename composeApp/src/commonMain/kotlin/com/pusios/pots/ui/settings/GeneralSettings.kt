@@ -44,6 +44,8 @@ import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.ic_arrow_drop_down
 import pots.composeapp.generated.resources.settings_animated_background
 import pots.composeapp.generated.resources.settings_animated_background_description
+import pots.composeapp.generated.resources.settings_camera_local_analysis
+import pots.composeapp.generated.resources.settings_camera_local_analysis_description
 import pots.composeapp.generated.resources.settings_daemon_mode
 import pots.composeapp.generated.resources.settings_daemon_mode_description
 import pots.composeapp.generated.resources.settings_dynamic_ui
@@ -104,6 +106,12 @@ internal fun GeneralContent(uiState: SettingsUiState, actions: SettingsActions) 
                 DynamicUiToggle(
                     isDynamicUiEnabled = uiState.isDynamicUiEnabled,
                     onToggleDynamicUi = actions.onToggleDynamicUi,
+                )
+            }
+            SettingsCard {
+                CameraLocalAnalysisToggle(
+                    isCameraLocalAnalysisEnabled = uiState.isCameraLocalAnalysisEnabled,
+                    onToggleCameraLocalAnalysis = actions.onToggleCameraLocalAnalysis,
                 )
             }
             SettingsCard {
@@ -195,6 +203,25 @@ private fun DynamicUiToggle(
             description = stringResource(Res.string.settings_dynamic_ui_description),
             checked = isDynamicUiEnabled,
             onCheckedChange = onToggleDynamicUi,
+        )
+    }
+}
+
+/**
+ * The switch behind `camera_local_analysis_enabled`: whether a text-only cloud chat may show
+ * a live-camera frame through a local vision model (only when that model is already loaded).
+ */
+@Composable
+private fun CameraLocalAnalysisToggle(
+    isCameraLocalAnalysisEnabled: Boolean,
+    onToggleCameraLocalAnalysis: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ToggleableHeadline(
+            title = stringResource(Res.string.settings_camera_local_analysis),
+            description = stringResource(Res.string.settings_camera_local_analysis_description),
+            checked = isCameraLocalAnalysisEnabled,
+            onCheckedChange = onToggleCameraLocalAnalysis,
         )
     }
 }

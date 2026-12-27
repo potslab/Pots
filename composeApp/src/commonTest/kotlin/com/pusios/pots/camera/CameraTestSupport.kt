@@ -54,6 +54,14 @@ class FakeCameraGateway(
     var stops = 0
     var captures = 0
     var captureDelayMs = 0L
+
+    /** Per-call delays (front to back); falls back to [captureDelayMs] when empty. */
+    val captureDelaysMs = ArrayDeque<Long>()
+
+    /** Highest number of [capture] calls that were inside the shutter at the same time. */
+    var maxConcurrentCaptures = 0
+    private var activeCaptures = 0
+
     var captureFails = false
     val queued = ArrayDeque<CapturedImage>()
 
@@ -72,9 +80,16 @@ class FakeCameraGateway(
 
     override suspend fun capture(lens: CameraLens): CapturedImage? {
         captures++
-        if (captureDelayMs > 0L) delay(captureDelayMs)
-        if (captureFails) return null
-        return queued.removeFirstOrNull() ?: sharpImage(tag = captures.toByte())
+        activeCaptures++
+        if (activeCaptures > maxConcurrentCaptures) maxConcurrentCaptures = activeCaptures
+        try {
+            val delayMs = captureDelaysMs.removeFirstOrNull() ?: captureDelayMs
+            if (delayMs > 0L) delay(delayMs)
+            if (captureFails) return null
+            return queued.removeFirstOrNull() ?: sharpImage(tag = captures.toByte())
+        } finally {
+            activeCaptures--
+        }
     }
 }
 

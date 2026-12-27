@@ -40,6 +40,13 @@ class FakeLocalInferenceEngine(
     var failInitialize: Boolean = false
     val initialized = mutableListOf<String>()
     val chatCalls = mutableListOf<List<InferenceMessage>>()
+    val chatTools = mutableListOf<List<LocalTool>>()
+
+    /** Puts the fake engine into the state a loaded model would have: READY on [modelId]. */
+    fun markReady(modelId: String? = currentModelId) {
+        currentModelId = modelId
+        _engineState.value = EngineState.READY
+    }
 
     override suspend fun initialize(model: DownloadedModel, contextTokens: Int) {
         if (failInitialize) error("cannot load model")
@@ -61,6 +68,7 @@ class FakeLocalInferenceEngine(
         tools: List<LocalTool>,
     ): LocalChatResult {
         chatCalls += messages
+        chatTools += tools
         if (failChat) error("runtime rejected the request")
         return LocalChatResult(text = replyText)
     }

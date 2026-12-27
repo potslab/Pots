@@ -60,9 +60,10 @@ fun CameraFrame.asAttachment(): Attachment = Attachment(
  *
  * - the active model itself is multimodal → attach the image directly (cloud vision and
  *   on-device LiteRT vision both accept `Attachment` content);
- * - the active chat is a cloud text-only model and a local vision model is downloaded and
- *   local analysis is enabled → describe the frame locally, serialized with any local
- *   engine use, and add the description to the observation;
+ * - the active chat is a cloud text-only model and a local vision model is loaded and READY
+ *   and local analysis is enabled → describe the frame locally, serialized with any local
+ *   engine use, and add the description to the observation; the reply path never loads a
+ *   vision model, so an unloaded one falls through to TEXT_ONLY;
  * - otherwise → text-only note, so the agent knows no picture reached it.
  *
  * The local analyzer never runs while the chat itself is on-device: it would have to
@@ -74,6 +75,20 @@ enum class CameraVisionRoute {
     LOCAL_DESCRIPTION,
     TEXT_ONLY,
 }
+
+/**
+ * How a frame captured right now reaches the active chat model, decided before the tool
+ * result is built so `camera_capture` reports the real route instead of a hopeful one.
+ */
+data class CameraDeliveryInfo(
+    val route: CameraVisionRoute,
+    /**
+     * True when the observation joins the context before the next model round of this turn
+     * (the cloud tool loop drains the inbox between rounds). On the on-device engine the tool
+     * loop lives inside one `chat()` call, so the frame is seen on the next turn instead.
+     */
+    val inCurrentTurn: Boolean = true,
+)
 
 object CameraVisionRouter {
     fun decide(

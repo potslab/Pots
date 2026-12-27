@@ -145,4 +145,6 @@ internal class HermesTurnRunner(
  * text is what the button means, and an empty `message` is not a turn the endpoint accepts. Null
  * when there is nothing to resend.
  */
-internal fun hermesTurnMessage(question: String?, history: List<History>): String? = question ?: history.lastOrNull { it.role == History.Role.USER }?.content?.takeIf { it.isNotBlank() }
+internal fun hermesTurnMessage(question: String?, history: List<History>): String? = question ?: history.lastOrNull {
+    it.role == History.Role.USER && !it.content.startsWith(com.pusios.pots.camera.CameraObservationBuilder.HEADER)
+}?.content?.takeIf { it.isNotBlank() }

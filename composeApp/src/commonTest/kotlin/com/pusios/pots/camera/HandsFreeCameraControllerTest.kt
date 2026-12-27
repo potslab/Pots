@@ -28,11 +28,13 @@ class HandsFreeCameraControllerTest {
         gateway: CameraGateway = FakeCameraGateway(),
         initialLens: CameraLens = CameraLens.Back,
         handsFreeActive: Boolean = true,
+        requestTimeoutMs: Long = HandsFreeCameraController.DEFAULT_REQUEST_TIMEOUT_MS,
     ): HandsFreeCameraController {
         val controller = HandsFreeCameraController(
             scope = CoroutineScope(SupervisorJob() + dispatcher),
             initialLens = initialLens,
             persistLens = { persistedLenses += it },
+            requestTimeoutMs = requestTimeoutMs,
             nowMs = { now },
         )
         controller.bindGateway(gateway)
@@ -241,6 +243,62 @@ class HandsFreeCameraControllerTest {
         assertEquals(CameraError.Timeout, (result as CameraCaptureResult.Failed).error)
         assertEquals(HandsFreeCameraController.DEFAULT_REQUEST_TIMEOUT_MS, testScheduler.currentTime - startedAt)
         assertFalse(controller.state.value.capturing)
+    }
+
+    @Test
+    fun `burst timeout delivers the best frame already shot as suspect`() = runTest(dispatcher) {
+        // First shot lands immediately (blurry, so the burst asks for a retry); the second
+        // shutter does not fit the 1.2 s budget. The first frame must not be thrown away.
+        val gateway = FakeCameraGateway()
+        gateway.captureDelaysMs += listOf(0L, 5_000L)
+        gateway.queued += blurryImage(tag = 1)
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        val startedAt = testScheduler.currentTime
+
+        val result = controller.captureForRequest()
+
+        val attached = assertIs<CameraCaptureResult.Attached>(result)
+        assertEquals(1.toByte(), attached.frame.jpegBytes.first())
+        assertTrue(attached.frame.suspect)
+        assertTrue(controller.state.value.lastFrameSuspect)
+        assertEquals(1, controller.state.value.framesCaptured)
+        assertEquals(HandsFreeCameraController.DEFAULT_REQUEST_TIMEOUT_MS, testScheduler.currentTime - startedAt)
+        assertNull(controller.state.value.error)
+        assertFalse(controller.state.value.capturing)
+    }
+
+    @Test
+    fun `parallel captures are serialized so the shutter is never opened twice`() = runTest(dispatcher) {
+        // A send-time capture takes 4 s; an agent retake arrives 3 s into it (past the 2.5 s
+        // cooldown). Without the mutex around the whole capture the retake would open a second
+        // shutter on top of the first one and race the quota counters.
+        val gateway = FakeCameraGateway().apply { captureDelayMs = 4_000L }
+        val controller = createController(gateway, requestTimeoutMs = 10_000L)
+        controller.toggle()
+        runCurrent()
+
+        val sendJob = backgroundScope.launch { controller.captureForRequest() }
+        runCurrent()
+        advanceTimeBy(3_000L)
+        runCurrent()
+        now = 3_000L
+        val retakeJob = backgroundScope.launch { controller.captureByAgent("ещё кадр") }
+        runCurrent()
+
+        assertEquals(1, gateway.maxConcurrentCaptures)
+        assertEquals(1, gateway.captures, "the retake waits for the in-flight send capture")
+
+        advanceTimeBy(6_000L)
+        runCurrent()
+        sendJob.join()
+        retakeJob.join()
+
+        assertEquals(1, gateway.maxConcurrentCaptures)
+        assertEquals(2, gateway.captures)
+        assertFalse(controller.state.value.capturing)
+        assertFalse(controller.state.value.agentCapturing)
     }
 
     @Test

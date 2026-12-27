@@ -1,7 +1,6 @@
 package com.pusios.pots.camera
 
 import com.pusios.pots.inference.DownloadedModel
-import com.pusios.pots.inference.EngineState
 import com.pusios.pots.inference.LocalModel
 import com.pusios.pots.testutil.FakeLocalInferenceEngine
 import kotlinx.coroutines.test.runTest
@@ -117,26 +116,25 @@ class CameraObservationTest {
     )
 
     @Test
-    fun `describer picks the downloaded vision model and returns its answer`() = runTest {
+    fun `describer describes with an already loaded READY vision model`() = runTest {
         val vision = visionModel()
         val engine = FakeLocalInferenceEngine(
             available = listOf(vision),
             downloaded = listOf(downloaded(vision)),
-        )
+        ).apply { markReady(vision.id) }
         val describer = LocalLiteRTVisionDescriber(engine)
 
         val description = describer.describe(testFrame())
 
         assertEquals(engine.replyText, description)
-        assertEquals(listOf(vision.id), engine.initialized)
-        assertEquals(EngineState.READY, engine.engineState.value)
+        assertTrue(engine.initialized.isEmpty(), "describe must never load a model in the reply path")
         val sent = engine.chatCalls.single().single()
         assertEquals(1, sent.attachments?.size)
         assertEquals("image/jpeg", sent.attachments?.single()?.mimeType)
     }
 
     @Test
-    fun `describer does not reload an already loaded vision model`() = runTest {
+    fun `describer never loads a downloaded vision model into the reply path`() = runTest {
         val vision = visionModel()
         val engine = FakeLocalInferenceEngine(
             available = listOf(vision),
@@ -145,20 +143,41 @@ class CameraObservationTest {
         )
         val describer = LocalLiteRTVisionDescriber(engine)
 
-        describer.describe(testFrame())
+        // Downloaded and selected, but the engine is not READY: describing now would mean a
+        // multi-GB model load inside the send path, so it degrades immediately.
+        assertNull(describer.describe(testFrame()))
+        assertTrue(engine.initialized.isEmpty())
+        assertTrue(engine.chatCalls.isEmpty())
+    }
 
-        // currentModelId already pointed at the vision model but the engine was not READY,
-        // so one initialize happens; a second describe must reuse the ready engine.
-        val initializes = engine.initialized.size
-        describer.describe(testFrame())
-        assertEquals(initializes, engine.initialized.size)
-        assertEquals(2, engine.chatCalls.size)
+    @Test
+    fun `describer degrades to null when the loaded model is text-only`() = runTest {
+        val text = LocalModel(
+            id = "text-only",
+            displayName = "Text",
+            fileName = "text.litertlm",
+            sizeBytes = 1L,
+            downloadUrl = "https://example.invalid/text.litertlm",
+            gpuMemoryMb = 1024,
+            defaultContextTokens = 4096,
+            maxContextTokens = 8192,
+            kvPerTokenBytes = 512,
+            supportsImages = false,
+        )
+        val engine = FakeLocalInferenceEngine(
+            available = listOf(text),
+            downloaded = listOf(downloaded(text)),
+        ).apply { markReady(text.id) }
+        val describer = LocalLiteRTVisionDescriber(engine)
+
+        assertNull(describer.describe(testFrame()))
+        assertTrue(engine.chatCalls.isEmpty())
     }
 
     @Test
     fun `describer degrades to null with no downloaded vision model`() = runTest {
         val vision = visionModel()
-        val engine = FakeLocalInferenceEngine(available = listOf(vision), downloaded = emptyList())
+        val engine = FakeLocalInferenceEngine(available = listOf(vision), downloaded = emptyList()).apply { markReady(vision.id) }
         val describer = LocalLiteRTVisionDescriber(engine)
 
         assertNull(describer.describe(testFrame()))
@@ -171,14 +190,17 @@ class CameraObservationTest {
         val engine = FakeLocalInferenceEngine(
             available = listOf(vision),
             downloaded = listOf(downloaded(vision)),
-        ).apply { failChat = true }
+        ).apply {
+            markReady(vision.id)
+            failChat = true
+        }
         val describer = LocalLiteRTVisionDescriber(engine)
 
         assertNull(describer.describe(testFrame()))
     }
 
     @Test
-    fun `pickVisionModel prefers the loaded vision model and skips text-only ones`() {
+    fun `ready vision model requires the READY engine and the loaded vision model`() {
         val text = LocalModel(
             id = "text-only",
             displayName = "Text",
@@ -196,12 +218,15 @@ class CameraObservationTest {
         val engine = FakeLocalInferenceEngine(
             available = listOf(text, visionA, visionB),
             downloaded = listOf(downloaded(text), downloaded(visionA), downloaded(visionB)),
-            currentModelId = visionB.id,
         )
 
-        assertEquals(visionB.id, LocalLiteRTVisionDescriber.pickVisionModel(engine)?.id)
+        // Not READY yet: nothing can describe a frame without loading a model.
+        assertNull(LocalLiteRTVisionDescriber.readyVisionModel(engine))
 
-        engine.currentModelId = text.id
-        assertEquals(visionA.id, LocalLiteRTVisionDescriber.pickVisionModel(engine)?.id)
+        engine.markReady(visionB.id)
+        assertEquals(visionB.id, LocalLiteRTVisionDescriber.readyVisionModel(engine)?.id)
+
+        engine.markReady(text.id)
+        assertNull(LocalLiteRTVisionDescriber.readyVisionModel(engine), "a text-only model cannot describe a frame")
     }
 }
