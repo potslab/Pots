@@ -349,10 +349,23 @@ class AndroidDeviceToolsTest {
     }
 
     @Test
-    fun `the registry exposes exactly the six documented tools with honest annotations`() {
+    fun `the registry exposes exactly the documented tools with honest annotations`() {
         val tools = registry(AndroidAgentAccess(fileRoots = listOf(root)))
         assertEquals(
-            listOf("device_info", "exec", "files_list", "files_read", "process_list", "network_info"),
+            listOf(
+                "device_info",
+                "exec",
+                "files_list",
+                "files_read",
+                "process_list",
+                "network_info",
+                "screen_capture",
+                "input_control",
+                "app_list",
+                "app_launch",
+                "clipboard_get",
+                "clipboard_set",
+            ),
             tools.list().map { it.name },
         )
         val annotations = tools.list().associate { it.name to (it.readOnly to it.destructive) }
@@ -361,6 +374,13 @@ class AndroidDeviceToolsTest {
         assertEquals(true to false, annotations["files_read"])
         assertEquals(true to false, annotations["process_list"])
         assertEquals(true to false, annotations["network_info"])
+        assertEquals(true to false, annotations["app_list"])
         assertEquals(false to true, annotations["exec"])
+        assertEquals(false to true, annotations["input_control"])
+        // The consent-gated and changing tools run only after the owner confirms on the controller.
+        assertEquals(false to false, annotations["screen_capture"])
+        assertEquals(false to false, annotations["app_launch"])
+        assertEquals(false to false, annotations["clipboard_get"])
+        assertEquals(false to false, annotations["clipboard_set"])
     }
 }

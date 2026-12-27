@@ -45,9 +45,15 @@ data class AndroidProcessEntry(
  * `files/device-agent/shared/` sandbox is handed to the file tools — the agent identity, the
  * controller identity and the rest of the app's private data are never reachable. The process
  * list is limited to what `/proc` exposes to the app uid; `exec` exists only when `su` is present
- * (root). Everything else the spec lists for desktops (screen capture, input injection, services,
- * power) is not advertised because the OS hooks do not exist in this slice — the agent never
- * claims a capability it does not have.
+ * (root).
+ *
+ * The consent-gated hooks — [screenCapture] (MediaProjection), [input] (the owner-enabled
+ * AccessibilityService), [apps] (PackageManager) and [clipboard] (ClipboardManager) — are wired
+ * by [AndroidDeviceAgent.access]; a host test passes fakes. Each one reports its own live state
+ * (`active`/`connected`/`canRead`), and `device_info` derives its capability flags from that
+ * state at call time, so the agent never claims a consent or a service the device does not have
+ * right now. The one capability that stays absent by decision is `app_install` (installing APKs
+ * needs the owner's per-package consent and is not offered in 3.26).
  */
 class AndroidAgentAccess(
     val fileRoots: List<File>,
@@ -61,6 +67,14 @@ class AndroidAgentAccess(
             emptyList()
         }
     },
+    /** MediaProjection hook; null means `screen_capture` is unavailable. */
+    val screenCapture: AndroidScreenCapture? = null,
+    /** AccessibilityService hook; null means `input_control` is unavailable. */
+    val input: AndroidInputController? = null,
+    /** PackageManager hook; null means `app_list`/`app_launch` are unavailable. */
+    val apps: AndroidAppCatalog? = null,
+    /** ClipboardManager hook; null means the clipboard tools are unavailable. */
+    val clipboard: AndroidClipboard? = null,
 )
 
 /** The Android tool set: what a phone/tablet/TV agent honestly offers to its controller. */
@@ -70,10 +84,72 @@ object AndroidDeviceTools {
     const val MAX_EXEC_TIMEOUT_SECONDS = 60L
     const val MAX_LIST_ENTRIES = 500
 
+    /**
+     * Encoded screen frame budget: 300 000 bytes → ~400 000 base64 characters, which keeps the
+     * whole `tools/call` response under the endpoint's 512 KiB ([DeviceControlProtocol.MAX_RESPONSE_BYTES]).
+     * A frame that cannot fit is refused instead of being sent into that cap.
+     */
+    const val MAX_SCREEN_FRAME_BYTES = 300_000
+    const val MIN_SCREEN_MAX_SIDE = 200
+    const val MAX_SCREEN_MAX_SIDE = 2000
+    const val DEFAULT_SCREEN_MAX_SIDE = 1280
+
+    const val MIN_INPUT_DURATION_MS = 50L
+    const val MAX_INPUT_DURATION_MS = 5_000L
+    const val DEFAULT_INPUT_DURATION_MS = 300L
+    const val MAX_INPUT_TEXT_LENGTH = 1_000
+
+    const val DEFAULT_APP_LIST_LIMIT = 200
+    const val MAX_APP_LIST_ENTRIES = 500
+    const val MAX_CLIPBOARD_TEXT_LENGTH = 100_000
+
     const val EXEC_UNAVAILABLE_MESSAGE =
         "exec is unavailable on this Android device: the agent runs without root (no su binary), " +
             "and ADB is not reachable from inside the app. Use device_info to see the capabilities " +
             "this device advertises."
+
+    const val SCREEN_CAPTURE_UNAVAILABLE_MESSAGE =
+        "screen_capture is unavailable: the owner has not granted screen capture on this device, or " +
+            "the capture session was stopped or revoked. Open Pots on the device → «Агент устройства» → " +
+            "«Разрешить захват экрана» and answer the system consent dialog; the grant lasts only while " +
+            "that capture foreground service runs. device_info shows capabilities_detail.screen_capture."
+
+    const val INPUT_UNAVAILABLE_MESSAGE =
+        "input_control is unavailable: Pots' AccessibilityService is not enabled on this device. Android " +
+            "only lets the owner switch it on — Android Settings → Accessibility → Pots Device Agent. The " +
+            "agent never enables accessibility itself. device_info shows capabilities_detail.accessibility."
+
+    const val APPS_UNAVAILABLE_MESSAGE =
+        "app_list/app_launch are unavailable on this device: the agent has no PackageManager hook."
+
+    const val CLIPBOARD_UNAVAILABLE_MESSAGE =
+        "clipboard is unavailable on this device: the agent has no ClipboardManager hook."
+
+    const val CLIPBOARD_GET_BACKGROUND_MESSAGE =
+        "clipboard_get is unavailable right now: Android 10+ only allows reading the clipboard from an app " +
+            "with input focus, and the agent serves from the background. Open Pots on the agent device (the " +
+            "clipboard is readable while Pots is in front) or use clipboard_set."
+
+    const val CLIPBOARD_EMPTY_MESSAGE =
+        "clipboard_get read nothing: the clipboard is empty or holds no plain text."
+
+    const val SCREEN_CAPTURE_SCOPE =
+        "MediaProjection: only while the owner granted screen capture on the device (Pots → «Агент устройства» → " +
+            "«Разрешить захват экрана»); the grant lives as long as that capture foreground service and the " +
+            "system's status-bar chip shows the mirror"
+
+    const val ACCESSIBILITY_SCOPE =
+        "AccessibilityService: only while the owner enabled Pots in Android Settings → Accessibility; the agent " +
+            "never turns it on, performs taps/swipes/keys/text only, and does not report window content"
+
+    const val CLIPBOARD_SCOPE =
+        "ClipboardManager: clipboard_set works from the agent service; clipboard_get is false in the background " +
+            "because Android 10+ denies background clipboard reads — it is true only while Pots is in front on " +
+            "the device"
+
+    const val APP_INSTALL_SCOPE =
+        "not offered in 3.26: installing APKs needs the owner's per-package install consent " +
+            "(ACTION_INSTALL_PACKAGE) and is not wired"
 
     fun default(
         deviceId: String,
@@ -88,6 +164,12 @@ object AndroidDeviceTools {
             filesReadTool(access),
             processListTool(access),
             networkInfoTool(facts, access),
+            screenCaptureTool(access),
+            inputControlTool(access),
+            appListTool(access),
+            appLaunchTool(access),
+            clipboardGetTool(access),
+            clipboardSetTool(access),
         ),
     )
 
@@ -98,21 +180,42 @@ object AndroidDeviceTools {
         access: AndroidAgentAccess,
     ): DeviceTool {
         val execAvailable = access.execute != null
-        val capabilities = buildList {
-            add("files")
-            add("network")
-            add("processes")
-            if (execAvailable) add("exec")
-        }
         return DeviceTool(
             name = "device_info",
             description =
             "Android device facts: OS release, SDK level, manufacturer/model, architecture, host " +
-                "name, privilege level and the capabilities this agent really has.",
+                "name, privilege level and the capabilities this agent really has right now.",
             inputSchema = objectSchema(),
             readOnly = true,
             destructive = false,
             handler = {
+                // The consent-gated capabilities are read at call time: a grant revoked a second
+                // ago or a service the owner just switched on is reflected in this answer.
+                val screenCaptureActive = access.screenCapture?.active == true
+                val inputConnected = access.input?.connected == true
+                val appsAvailable = access.apps != null
+                val clipboardWritable = access.clipboard != null
+                val clipboardReadable = access.clipboard?.canRead == true
+                val capabilities = buildList {
+                    add("files")
+                    add("network")
+                    add("processes")
+                    if (execAvailable) add("exec")
+                    if (appsAvailable) {
+                        add("app_list")
+                        add("app_launch")
+                    }
+                    if (screenCaptureActive) {
+                        add("screen_capture")
+                        add("media_projection")
+                    }
+                    if (inputConnected) {
+                        add("accessibility")
+                        add("input_control")
+                    }
+                    if (clipboardWritable) add("clipboard_set")
+                    if (clipboardReadable) add("clipboard_get")
+                }
                 buildJsonObject {
                     put("os", DeviceOs.Android.wire)
                     put("os_name", "Android")
@@ -138,10 +241,19 @@ object AndroidDeviceTools {
                                 ),
                             )
                             put("processes", JsonPrimitive("own app process and processes readable under /proc"))
-                            put("screen_capture", JsonPrimitive(false))
-                            put("input_control", JsonPrimitive(false))
-                            put("accessibility", JsonPrimitive(false))
-                            put("media_projection", JsonPrimitive(false))
+                            put("screen_capture", JsonPrimitive(screenCaptureActive))
+                            put("media_projection", JsonPrimitive(screenCaptureActive))
+                            put("input_control", JsonPrimitive(inputConnected))
+                            put("accessibility", JsonPrimitive(inputConnected))
+                            put("app_list", JsonPrimitive(appsAvailable))
+                            put("app_launch", JsonPrimitive(appsAvailable))
+                            put("app_install", JsonPrimitive(false))
+                            put("clipboard_get", JsonPrimitive(clipboardReadable))
+                            put("clipboard_set", JsonPrimitive(clipboardWritable))
+                            put("screen_capture_scope", JsonPrimitive(SCREEN_CAPTURE_SCOPE))
+                            put("accessibility_scope", JsonPrimitive(ACCESSIBILITY_SCOPE))
+                            put("clipboard_scope", JsonPrimitive(CLIPBOARD_SCOPE))
+                            put("app_install_scope", JsonPrimitive(APP_INSTALL_SCOPE))
                         },
                     )
                     put("agent_version", DEVICE_AGENT_VERSION)
@@ -372,6 +484,373 @@ object AndroidDeviceTools {
         },
     )
 
+    private fun screenCaptureTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "screen_capture",
+        description =
+        "Screenshot of the device screen through the owner's MediaProjection consent. Returns " +
+            "{format, width, height, size_bytes, image_base64}; JPEG by default (or PNG), the longest " +
+            "side is capped at max_side (default $DEFAULT_SCREEN_MAX_SIDE px) and the encoded frame is " +
+            "bounded to $MAX_SCREEN_FRAME_BYTES bytes so it fits the agent's response limit. Works only " +
+            "while the owner's screen capture grant is active on the device (a mediaProjection foreground " +
+            "service with its own notification); without it the call fails with a clear error. Sensitive: " +
+            "the controller asks the owner before calling it, and every call is audited.",
+        inputSchema =
+        buildJsonObject {
+            put("type", JsonPrimitive("object"))
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "format",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("enum", JsonArray(listOf("jpeg", "png").map { JsonPrimitive(it) }))
+                            put("description", JsonPrimitive("Image format: jpeg (default, smaller) or png"))
+                        },
+                    )
+                    put(
+                        "max_side",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put(
+                                "description",
+                                JsonPrimitive("Longest side of the frame, $MIN_SCREEN_MAX_SIDE–$MAX_SCREEN_MAX_SIDE px (default $DEFAULT_SCREEN_MAX_SIDE)"),
+                            )
+                        },
+                    )
+                },
+            )
+            put("required", JsonArray(emptyList()))
+        },
+        readOnly = false,
+        destructive = false,
+        handler = { args ->
+            val capture = access.screenCapture
+            if (capture == null || !capture.active) throw IllegalStateException(SCREEN_CAPTURE_UNAVAILABLE_MESSAGE)
+            val format = (args.stringArg("format") ?: "jpeg").lowercase()
+            if (format != "jpeg" && format != "png") throw IllegalArgumentException("format must be \"jpeg\" or \"png\"")
+            val maxSide = (args.longArg("max_side") ?: DEFAULT_SCREEN_MAX_SIDE.toLong())
+                .coerceIn(MIN_SCREEN_MAX_SIDE.toLong(), MAX_SCREEN_MAX_SIDE.toLong())
+                .toInt()
+            val frame = capture.capture(
+                AndroidScreenCaptureRequest(format = format, maxSide = maxSide, maxBytes = MAX_SCREEN_FRAME_BYTES),
+            )
+            if (frame.bytes.isEmpty()) throw IllegalStateException("screen capture returned an empty frame")
+            if (frame.bytes.size > MAX_SCREEN_FRAME_BYTES) {
+                throw IllegalStateException(
+                    "screen capture frame is ${frame.bytes.size} bytes, over the $MAX_SCREEN_FRAME_BYTES-byte budget " +
+                        "the agent can return: ask for format=\"jpeg\" or a smaller max_side",
+                )
+            }
+            buildJsonObject {
+                put("format", frame.format)
+                put("width", frame.width)
+                put("height", frame.height)
+                put("size_bytes", frame.bytes.size)
+                put("image_base64", DeviceSecretEncoding.b64(frame.bytes))
+            }
+        },
+    )
+
+    private fun inputControlTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "input_control",
+        description =
+        "Inject input through Pots' AccessibilityService (the owner enables it in Android Settings → " +
+            "Accessibility; the agent never turns it on). action=tap (x,y), swipe (x,y,x2,y2,duration_ms, " +
+            "50–$MAX_INPUT_DURATION_MS ms), key (back, home, recents, notifications, quick_settings, " +
+            "lock_screen, enter — enter needs Android 11+) or text (replaces the focused field's text, at " +
+            "most $MAX_INPUT_TEXT_LENGTH characters). The gestures are Android's own dispatchGesture / " +
+            "performGlobalAction / ACTION_SET_TEXT, no hidden accessibility hacks; a refusal from the " +
+            "system is reported as an error. Destructive: the controller asks the owner before calling it.",
+        inputSchema =
+        buildJsonObject {
+            put("type", JsonPrimitive("object"))
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "action",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("enum", JsonArray(listOf("tap", "swipe", "key", "text").map { JsonPrimitive(it) }))
+                            put("description", JsonPrimitive("What to perform"))
+                        },
+                    )
+                    put(
+                        "x",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Tap X, or the swipe start X, in screen pixels"))
+                        },
+                    )
+                    put(
+                        "y",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Tap Y, or the swipe start Y, in screen pixels"))
+                        },
+                    )
+                    put(
+                        "x2",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Swipe end X, in screen pixels"))
+                        },
+                    )
+                    put(
+                        "y2",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Swipe end Y, in screen pixels"))
+                        },
+                    )
+                    put(
+                        "duration_ms",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Swipe duration, $MIN_INPUT_DURATION_MS–$MAX_INPUT_DURATION_MS ms (default $DEFAULT_INPUT_DURATION_MS)"))
+                        },
+                    )
+                    put(
+                        "key",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("enum", JsonArray(AndroidInputKey.wireNames.map { JsonPrimitive(it) }))
+                            put("description", JsonPrimitive("The key for action=key"))
+                        },
+                    )
+                    put(
+                        "text",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("description", JsonPrimitive("The text for action=text"))
+                        },
+                    )
+                },
+            )
+            put("required", JsonArray(listOf(JsonPrimitive("action"))))
+        },
+        readOnly = false,
+        destructive = true,
+        handler = { args ->
+            val controller = access.input
+            if (controller == null || !controller.connected) throw IllegalStateException(INPUT_UNAVAILABLE_MESSAGE)
+            val action = args.stringArg("action")?.lowercase()
+            when (action) {
+                "tap" -> {
+                    val x = args.intArg("x") ?: throw IllegalArgumentException("x is required for action=tap")
+                    val y = args.intArg("y") ?: throw IllegalArgumentException("y is required for action=tap")
+                    requireCoordinate("x", x)
+                    requireCoordinate("y", y)
+                    controller.tap(x, y)
+                }
+
+                "swipe" -> {
+                    val x1 = args.intArg("x") ?: throw IllegalArgumentException("x is required for action=swipe")
+                    val y1 = args.intArg("y") ?: throw IllegalArgumentException("y is required for action=swipe")
+                    val x2 = args.intArg("x2") ?: throw IllegalArgumentException("x2 is required for action=swipe")
+                    val y2 = args.intArg("y2") ?: throw IllegalArgumentException("y2 is required for action=swipe")
+                    for ((name, value) in listOf("x" to x1, "y" to y1, "x2" to x2, "y2" to y2)) requireCoordinate(name, value)
+                    val duration = (args.longArg("duration_ms") ?: DEFAULT_INPUT_DURATION_MS)
+                        .coerceIn(MIN_INPUT_DURATION_MS, MAX_INPUT_DURATION_MS)
+                    controller.swipe(x1, y1, x2, y2, duration)
+                }
+
+                "key" -> {
+                    val wire = args.stringArg("key")?.lowercase()
+                        ?: throw IllegalArgumentException("key is required for action=key")
+                    val key = AndroidInputKey.fromWire(wire)
+                        ?: throw IllegalArgumentException(
+                            "unknown key '$wire'; supported: ${AndroidInputKey.wireNames.joinToString(", ")}",
+                        )
+                    controller.key(key)
+                }
+
+                "text" -> {
+                    val text = args.stringArg("text") ?: throw IllegalArgumentException("text is required for action=text")
+                    if (text.isEmpty()) throw IllegalArgumentException("text must not be empty")
+                    if (text.length > MAX_INPUT_TEXT_LENGTH) {
+                        throw IllegalArgumentException("text is longer than $MAX_INPUT_TEXT_LENGTH characters")
+                    }
+                    controller.text(text)
+                }
+
+                else -> throw IllegalArgumentException(
+                    "action must be one of tap, swipe, key, text (got '${action ?: "null"}')",
+                )
+            }
+            buildJsonObject {
+                put("ok", JsonPrimitive(true))
+                put("action", JsonPrimitive(action.orEmpty()))
+            }
+        },
+    )
+
+    private fun appListTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "app_list",
+        description =
+        "List the launchable apps on this Android device (PackageManager query for MAIN/LAUNCHER; " +
+            "Android 11+ visibility comes from the manifest's <queries> entry, so the list is what the " +
+            "system exposes to the app, not a rooted inventory). Optional case-insensitive `query` filters " +
+            "by label or package; at most $MAX_APP_LIST_ENTRIES entries.",
+        inputSchema =
+        buildJsonObject {
+            put("type", JsonPrimitive("object"))
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "query",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("description", JsonPrimitive("Case-insensitive filter on the app label or package"))
+                        },
+                    )
+                    put(
+                        "limit",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("integer"))
+                            put("description", JsonPrimitive("Entries to return, 1–$MAX_APP_LIST_ENTRIES (default $DEFAULT_APP_LIST_LIMIT)"))
+                        },
+                    )
+                },
+            )
+            put("required", JsonArray(emptyList()))
+        },
+        readOnly = true,
+        destructive = false,
+        handler = { args ->
+            val catalog = access.apps ?: throw IllegalStateException(APPS_UNAVAILABLE_MESSAGE)
+            val query = args.stringArg("query")?.trim()?.lowercase().orEmpty()
+            val limit = (args.longArg("limit") ?: DEFAULT_APP_LIST_LIMIT.toLong()).coerceIn(1L, MAX_APP_LIST_ENTRIES.toLong()).toInt()
+            val matched = catalog.listLaunchable().filter { entry ->
+                query.isEmpty() || entry.label.lowercase().contains(query) || entry.packageName.lowercase().contains(query)
+            }
+            val shown = matched.take(limit)
+            buildJsonObject {
+                put(
+                    "apps",
+                    JsonArray(
+                        shown.map { entry ->
+                            buildJsonObject {
+                                put("package", entry.packageName)
+                                put("label", entry.label)
+                            }
+                        },
+                    ),
+                )
+                put("total", matched.size)
+                put("truncated", matched.size > shown.size)
+            }
+        },
+    )
+
+    private fun appLaunchTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "app_launch",
+        description =
+        "Start a launchable app on the Android device by package name, through its launcher intent " +
+            "(FLAG_ACTIVITY_NEW_TASK). The package must be one app_list reports as launchable. Changing what " +
+            "is in front is the owner's call: the controller asks before calling it. app_install is not " +
+            "offered.",
+        inputSchema =
+        buildJsonObject {
+            put("type", JsonPrimitive("object"))
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "package",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("description", JsonPrimitive("Package name as app_list reports it"))
+                        },
+                    )
+                },
+            )
+            put("required", JsonArray(listOf(JsonPrimitive("package"))))
+        },
+        readOnly = false,
+        destructive = false,
+        handler = { args ->
+            val catalog = access.apps ?: throw IllegalStateException(APPS_UNAVAILABLE_MESSAGE)
+            val packageName = args.stringArg("package")?.trim().orEmpty()
+            if (packageName.isEmpty()) throw IllegalArgumentException("package is required")
+            val launchable = catalog.listLaunchable().any { it.packageName == packageName }
+            if (!launchable) {
+                throw IllegalArgumentException(
+                    "'$packageName' is not a launchable app on this device: app_list shows the launcher apps " +
+                        "Android exposes through the manifest's <queries> entry, and app_install is not offered",
+                )
+            }
+            catalog.launch(packageName)
+            buildJsonObject {
+                put("launched", packageName)
+            }
+        },
+    )
+
+    private fun clipboardGetTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "clipboard_get",
+        description =
+        "Read the text on the Android clipboard. Android 10+ denies clipboard reads to background apps, " +
+            "so this works only while Pots itself is in the foreground on the device (the capability " +
+            "clipboard_get in capabilities_detail follows that); in the background the call fails with the " +
+            "exact reason instead of returning an empty string. Sensitive: the controller asks the owner " +
+            "before calling it, and every call is audited.",
+        inputSchema = objectSchema(),
+        readOnly = false,
+        destructive = false,
+        handler = {
+            val clipboard = access.clipboard ?: throw IllegalStateException(CLIPBOARD_UNAVAILABLE_MESSAGE)
+            if (!clipboard.canRead) throw IllegalStateException(CLIPBOARD_GET_BACKGROUND_MESSAGE)
+            val text = clipboard.getText() ?: throw IllegalStateException(CLIPBOARD_EMPTY_MESSAGE)
+            buildJsonObject {
+                put("text", text)
+                put("length", text.length)
+            }
+        },
+    )
+
+    private fun clipboardSetTool(access: AndroidAgentAccess): DeviceTool = DeviceTool(
+        name = "clipboard_set",
+        description =
+        "Put plain text on the Android clipboard (ClipboardManager.setPrimaryClip). Writing needs no focus, " +
+            "so it works from the agent service on Android 10+; the text is capped at $MAX_CLIPBOARD_TEXT_LENGTH " +
+            "characters. Overwriting the clipboard is the owner's call: the controller asks before calling it.",
+        inputSchema =
+        buildJsonObject {
+            put("type", JsonPrimitive("object"))
+            put(
+                "properties",
+                buildJsonObject {
+                    put(
+                        "text",
+                        buildJsonObject {
+                            put("type", JsonPrimitive("string"))
+                            put("description", JsonPrimitive("Plain text to place on the clipboard"))
+                        },
+                    )
+                },
+            )
+            put("required", JsonArray(listOf(JsonPrimitive("text"))))
+        },
+        readOnly = false,
+        destructive = false,
+        handler = { args ->
+            val clipboard = access.clipboard ?: throw IllegalStateException(CLIPBOARD_UNAVAILABLE_MESSAGE)
+            val text = args.stringArg("text") ?: throw IllegalArgumentException("text is required")
+            if (text.isEmpty()) throw IllegalArgumentException("text must not be empty")
+            if (text.length > MAX_CLIPBOARD_TEXT_LENGTH) {
+                throw IllegalArgumentException("text is longer than $MAX_CLIPBOARD_TEXT_LENGTH characters")
+            }
+            clipboard.setText(text)
+            buildJsonObject {
+                put("ok", JsonPrimitive(true))
+                put("length", text.length)
+            }
+        },
+    )
+
     /**
      * Resolves [requested] to a canonical file that lies inside one of [roots]. A relative path
      * resolves against the first root, so a controller does not have to know the device's absolute
@@ -433,6 +912,15 @@ object AndroidDeviceTools {
     private fun JsonObject.stringArg(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun JsonObject.longArg(name: String): Long? = (this[name] as? JsonPrimitive)?.content?.toLongOrNull()
+
+    private fun JsonObject.intArg(name: String): Int? = (this[name] as? JsonPrimitive)?.content?.toIntOrNull()
+
+    private fun requireCoordinate(
+        name: String,
+        value: Int,
+    ) {
+        if (value < 0) throw IllegalArgumentException("$name must be a non-negative screen coordinate (got $value)")
+    }
 
     internal fun hostnameOf(fallback: String): String = try {
         InetAddress.getLocalHost().hostName?.takeIf { it.isNotBlank() } ?: fallback

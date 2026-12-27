@@ -7,28 +7,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.Image
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import android.view.WindowManager
+import com.pusios.pots.screencapture.MediaProjectionSession
 import com.pusios.pots.shared.R
 import com.pusios.pots.ui.potsik.PotsikShot
-import com.pusios.pots.ui.potsik.potsikRepackRgba
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 
 /**
  * The screen-capture session: a foreground service of type `mediaProjection`
@@ -44,7 +33,9 @@ import java.nio.ByteBuffer
  * - leaving the screen mode then has a literal meaning: this service ends, its
  *   notification goes, and the projection is released.
  *
- * The virtual display is created **once** and kept: the consent token is spent
+ * The mirror itself (projection, virtual display, frame repacking) is
+ * [MediaProjectionSession], shared with the device agent's screen capture; the
+ * virtual display is created **once** and kept: the consent token is spent
  * by `createVirtualDisplay`, and a second call throws `SecurityException`. Every
  * tap on «Экран» inside the mode reads the latest frame from the same display
  * instead of asking again — which is the whole point of consent per mode.
@@ -53,23 +44,11 @@ class PotsikScreenCaptureService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private var projection: MediaProjection? = null
-    private var display: VirtualDisplay? = null
-    private var reader: ImageReader? = null
-
-    private var width = 0
-    private var height = 0
-
-    /** Set while we tear the session down, so our own `stop()` is not read as a revoke. */
     @Volatile
-    private var stopping = false
-
-    /** Set the moment the system takes the projection away. */
-    @Volatile
-    private var stopped = false
+    private var session: MediaProjectionSession? = null
 
     /** True while the display mirrors: the mode can take frames. */
-    val ready: Boolean get() = display != null && !stopped && !stopping
+    val ready: Boolean get() = session?.ready == true
 
     override fun onCreate() {
         super.onCreate()
@@ -104,40 +83,27 @@ class PotsikScreenCaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    /** The platform's order, exactly: callback, then projection, then display. */
-    private fun startSession(resultCode: Int, data: Intent): Boolean {
-        val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
-        val projection = runCatching { manager.getMediaProjection(resultCode, data) }.getOrNull() ?: return false
-        this.projection = projection
-        // Mandatory before createVirtualDisplay: without a callback registered
-        // the platform throws IllegalStateException.
-        projection.registerCallback(callback, handler)
-        val (w, h) = screenSize()
-        width = w
-        height = h
-        val reader = runCatching { ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2) }.getOrNull()
-        if (reader == null) {
-            release()
+    private fun startSession(
+        resultCode: Int,
+        data: Intent,
+    ): Boolean {
+        val created = MediaProjectionSession(
+            context = this,
+            handler = handler,
+            displayName = VIRTUAL_DISPLAY_NAME,
+            densityDpi = resources.configuration.densityDpi,
+            onRevoked = {
+                // The lock screen or the system took the projection away; our own
+                // teardown never reaches here (the session filters it out).
+                PotsikScreenProjection.onRevoked()
+                stopSelf()
+            },
+        )
+        if (!created.start(resultCode, data)) {
+            created.release()
             return false
         }
-        this.reader = reader
-        val display = runCatching {
-            projection.createVirtualDisplay(
-                VIRTUAL_DISPLAY_NAME,
-                w,
-                h,
-                resources.configuration.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,
-                handler,
-            )
-        }.getOrNull()
-        if (display == null) {
-            release()
-            return false
-        }
-        this.display = display
+        session = created
         PotsikScreenProjection.attach(this)
         // The dialog has just been answered, and the activity that raised it is
         // finishing on this same thread: its task is leaving the front and the
@@ -148,7 +114,7 @@ class PotsikScreenCaptureService : Service() {
         handler.postDelayed(
             {
                 if (ready) {
-                    Log.i(TAG, "virtual display ${width}x$height ready")
+                    Log.i(TAG, "virtual display ${created.frameWidth}x${created.frameHeight} ready")
                     PotsikScreenProjection.onReady()
                 }
             },
@@ -165,92 +131,32 @@ class PotsikScreenCaptureService : Service() {
      * into the pill's own error instead of sending a broken picture.
      */
     suspend fun capture(): PotsikShot? {
-        if (!ready) return null
-        val image = awaitImage() ?: return null
+        val live = session ?: return null
+        if (!live.ready) return null
+        // The repack and the PNG encode are megabytes of pixels: keep them off the caller's
+        // dispatcher (the screen mode's state machine), as before the mirror was extracted.
         return withContext(Dispatchers.Default) {
+            val bitmap = live.captureBitmap() ?: return@withContext null
             try {
-                val plane = image.planes[0]
-                val buffer = plane.buffer.also { it.rewind() }
-                val bytes = ByteArray(buffer.remaining())
-                buffer.get(bytes)
-                val packed = potsikRepackRgba(
-                    source = bytes,
-                    width = width,
-                    height = height,
-                    rowStride = plane.rowStride,
-                    pixelStride = plane.pixelStride,
-                )
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(packed))
                 val png = ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                     out.toByteArray()
                 }
-                bitmap.recycle()
-                PotsikShot(width = width, height = height, png = png)
+                PotsikShot(width = live.frameWidth, height = live.frameHeight, png = png)
             } catch (_: Throwable) {
                 null
             } finally {
-                image.close()
+                bitmap.recycle()
             }
         }
     }
 
-    /**
-     * The first frame of a fresh mirror is often not there yet: the display has
-     * to draw something before the reader has an image to give.
-     */
-    private suspend fun awaitImage(): Image? {
-        val reader = reader ?: return null
-        repeat(FIRST_FRAME_ATTEMPTS) {
-            reader.acquireLatestImage()?.let { return it }
-            delay(FIRST_FRAME_DELAY_MS)
-        }
-        return null
-    }
-
-    /**
-     * The lock screen (Android 15 QPR1+), the status-bar chip, or the system
-     * taking the projection away for its own reasons. Our own teardown is not
-     * a revoke, and is filtered out by [stopping].
-     */
-    private val callback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            if (stopping || display == null) return
-            stopped = true
-            PotsikScreenProjection.onRevoked()
-            stopSelf()
-        }
-    }
-
     override fun onDestroy() {
-        stopping = true
         PotsikScreenProjection.detach(this)
-        release()
+        session?.release()
+        session = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
-    }
-
-    /** Releases the display, the reader and the projection — the token is spent here. */
-    private fun release() {
-        display?.release()
-        display = null
-        reader?.close()
-        reader = null
-        projection?.let { projection ->
-            runCatching { projection.unregisterCallback(callback) }
-            runCatching { projection.stop() }
-        }
-        projection = null
-    }
-
-    private fun screenSize(): Pair<Int, Int> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            return bounds.width() to bounds.height()
-        }
-        val metrics = resources.displayMetrics
-        return metrics.widthPixels to metrics.heightPixels
     }
 
     private fun createNotificationChannel() {
@@ -291,10 +197,6 @@ class PotsikScreenCaptureService : Service() {
         private const val CHANNEL = "potsik_screen"
         private const val NOTIFICATION_ID = 4242
         private const val VIRTUAL_DISPLAY_NAME = "potsik-screen"
-
-        /** 20 × 50 ms: a second for the first frame, then an honest failure. */
-        private const val FIRST_FRAME_ATTEMPTS = 20
-        private const val FIRST_FRAME_DELAY_MS = 50L
 
         /**
          * Three frames at 50 Hz, two at 60: enough for the consent window to
