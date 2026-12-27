@@ -23,11 +23,21 @@ import java.net.NetworkInterface
  * The agent is opt-in: it only starts from an enrolled, enabled identity ([AndroidDeviceAgent]).
  * The notification is permanent while the agent serves (Android requires it for a foreground
  * service) and opens the app; stopping the service closes the port and the mDNS responder.
+ *
+ * Re-enrolment (another controller, fresh identity) rewrites `agent-identity.json` while this
+ * service may already be running, so every start command compares the enrolment on disk with the
+ * one being served ([agentServingNeedsRestart]) and rebuilds the socket server, trust anchor and
+ * mDNS responder when it changed.
  */
 class DeviceAgentService : Service() {
 
     private val lock = Any()
     private var destroyed = false
+    private var foregroundStarted = false
+
+    /** Bumped on every launch and on destroy; a worker only installs its server if still current. */
+    private var generation = 0
+    private var served: EnrolledAgent? = null
     private var server: DeviceAgentSocketServer? = null
     private var responder: DeviceMdnsResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -48,20 +58,33 @@ class DeviceAgentService : Service() {
             stopSelf()
             return
         }
+        foregroundStarted = true
         val enrolled = AndroidDeviceAgent.enrollment(this)
         if (enrolled == null) {
             AndroidDeviceAgent.markRunning(null)
             stopSelf()
             return
         }
-        worker =
-            Thread({ startAgent(enrolled) }, "pots-agent-service").apply {
-                isDaemon = true
-                start()
-            }
+        launch(enrolled)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundStarted) {
+            // onCreate could not go foreground or had nothing to serve: never start a server
+            // without the permanent notification, even if this command arrives while stopping.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val stored = AndroidDeviceAgent.enrollment(this)
+        if (stored == null) {
+            AndroidDeviceAgent.markRunning(null)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val restart = synchronized(lock) { agentServingNeedsRestart(served?.servingKey, stored.servingKey) }
+        if (restart) launch(stored)
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,8 +92,11 @@ class DeviceAgentService : Service() {
         val lockToRelease: WifiManager.MulticastLock?
         synchronized(lock) {
             // The start thread may still be binding the socket or registering the responder:
-            // `destroyed` makes it close whatever it creates after this point.
+            // `destroyed` plus the bumped generation make it close whatever it creates after
+            // this point.
             destroyed = true
+            generation += 1
+            served = null
             responder?.stop()
             responder = null
             server?.stop()
@@ -84,7 +110,41 @@ class DeviceAgentService : Service() {
         super.onDestroy()
     }
 
-    private fun startAgent(enrolled: EnrolledAgent) {
+    /**
+     * Tears down whatever the previous identity was serving and starts a worker for [enrolled].
+     * Safe to call from [onCreate] and from a re-enrolment start command.
+     */
+    private fun launch(enrolled: EnrolledAgent) {
+        val previousLock: WifiManager.MulticastLock?
+        val launchedGeneration: Int
+        synchronized(lock) {
+            if (destroyed) return
+            responder?.stop()
+            responder = null
+            server?.stop()
+            server = null
+            previousLock = multicastLock
+            multicastLock = null
+            served = enrolled
+            generation += 1
+            launchedGeneration = generation
+        }
+        previousLock?.let { lock -> runCatching { lock.release() } }
+        AndroidDeviceAgent.markRunning(null)
+        val thread =
+            Thread({ startAgent(enrolled, launchedGeneration) }, "pots-agent-service").apply {
+                isDaemon = true
+                start()
+            }
+        synchronized(lock) {
+            if (!destroyed && generation == launchedGeneration) worker = thread
+        }
+    }
+
+    private fun startAgent(
+        enrolled: EnrolledAgent,
+        launchedGeneration: Int,
+    ) {
         try {
             val dataDir = AndroidDeviceAgent.dataDir(this).also { it.mkdirs() }
             val tools = AndroidDeviceAgent.tools(this, enrolled)
@@ -120,7 +180,7 @@ class DeviceAgentService : Service() {
                 }
             val stale =
                 synchronized(lock) {
-                    if (destroyed) {
+                    if (destroyed || generation != launchedGeneration) {
                         true
                     } else {
                         server = started
@@ -128,15 +188,18 @@ class DeviceAgentService : Service() {
                     }
                 }
             if (stale) {
-                // The service was destroyed while the socket was being bound: close it instead of
-                // leaving a bound port and an mDNS responder running without a notification.
+                // Destroyed or superseded by a newer identity while the socket was being bound:
+                // close it instead of leaving a bound port and an mDNS responder running for an
+                // identity the service no longer serves.
                 started.stop()
                 return
             }
             AndroidDeviceAgent.markRunning(started.boundPort)
             AndroidDeviceAgent.recordError(this, null)
-            startMdns(enrolled, started.boundPort)
+            startMdns(enrolled, started.boundPort, launchedGeneration)
         } catch (e: Exception) {
+            val stale = synchronized(lock) { destroyed || generation != launchedGeneration }
+            if (stale) return
             AndroidDeviceAgent.recordError(this, e.message ?: "device agent failed to start")
             AndroidDeviceAgent.markRunning(null)
             stopSelf()
@@ -146,10 +209,11 @@ class DeviceAgentService : Service() {
     private fun startMdns(
         enrolled: EnrolledAgent,
         boundPort: Int,
+        launchedGeneration: Int,
     ) {
-        if (synchronized(lock) { destroyed }) return
+        if (synchronized(lock) { destroyed || generation != launchedGeneration }) return
         val ipv4 = lanIpv4() ?: return
-        acquireMulticastLock()
+        acquireMulticastLock(launchedGeneration)
         val created =
             DeviceMdnsResponder(
                 announcement = enrolled.announcement,
@@ -165,7 +229,7 @@ class DeviceAgentService : Service() {
         }
         val stale =
             synchronized(lock) {
-                if (destroyed) {
+                if (destroyed || generation != launchedGeneration) {
                     true
                 } else {
                     responder = created
@@ -175,7 +239,7 @@ class DeviceAgentService : Service() {
         if (stale) created.stop()
     }
 
-    private fun acquireMulticastLock() {
+    private fun acquireMulticastLock(launchedGeneration: Int) {
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
         val acquired =
             runCatching {
@@ -186,7 +250,7 @@ class DeviceAgentService : Service() {
             }.getOrNull() ?: return
         val stale =
             synchronized(lock) {
-                if (destroyed) {
+                if (destroyed || generation != launchedGeneration) {
                     true
                 } else {
                     multicastLock = acquired

@@ -251,6 +251,50 @@ class AndroidDeviceAgentStoreTest {
     }
 
     @Test
+    fun `the service keeps serving after a repeated provisioning from the same controller`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val served = enrolFirst(store)
+        val reloaded = assertNotNull(store.load())
+        assertFalse(agentServingNeedsRestart(served.servingKey, reloaded.servingKey))
+        val repeated =
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = controller.issueProvisioning(nowSeconds = now + 10, ttlSeconds = 60),
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now + 10,
+            )
+        assertFalse(agentServingNeedsRestart(served.servingKey, assertNotNull(store.load()).servingKey))
+        assertFalse(agentServingNeedsRestart(served.servingKey, repeated.servingKey))
+    }
+
+    @Test
+    fun `the service restarts when another controller re-enrols the device`() {
+        val store = AgentIdentityStore(File(dir, "agent-identity.json"), FakeBox())
+        val served = enrolFirst(store)
+        val other = ControllerIdentity.create()
+        val reenrolled =
+            DeviceAgentProvisioning.enroll(
+                store = store,
+                provisioning = other.issueProvisioning(nowSeconds = now + 10, ttlSeconds = 60),
+                os = DeviceOs.Android,
+                name = "Pixel 9",
+                privilege = PrivilegeLevel.User,
+                nowSeconds = now + 10,
+            )
+        assertTrue(agentServingNeedsRestart(served.servingKey, assertNotNull(store.load()).servingKey))
+        // The running server's identity, trust anchor and mDNS announcement are all stale now.
+        assertNotEquals(served.identity.deviceId, reenrolled.identity.deviceId)
+        assertNotEquals(served.identity.fingerprint, reenrolled.identity.fingerprint)
+        assertNotEquals(served.provisioning.controllerId, reenrolled.provisioning.controllerId)
+        assertNotEquals(served.servingKey, reenrolled.servingKey)
+        // Nothing stored means "stop", not "restart"; no served identity yet means "start".
+        assertFalse(agentServingNeedsRestart(served.servingKey, null))
+        assertTrue(agentServingNeedsRestart(null, reenrolled.servingKey))
+    }
+
+    @Test
     fun `a tampered provisioning link is refused before any identity is written`() {
         val file = File(dir, "agent-identity.json")
         val provisioning = controller.issueProvisioning(nowSeconds = now, ttlSeconds = 60)

@@ -255,7 +255,11 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
   when an enrolled, enabled identity exists and the device is Android 10+ (TLS 1.3). It binds
   `0.0.0.0:47100`, falls back to an ephemeral port if 47100 is taken, and starts the mDNS
   responder when a LAN IPv4 address exists (holding a Wi-Fi multicast lock). Stopping the service
-  closes the port and the responder.
+  closes the port and the responder. Every start command compares the enrolment on disk with the
+  one the running server was built for (`agentServingNeedsRestart`: `did`, `fp`, provisioning);
+  on a mismatch (re-enrolment to another controller) it stops the old socket server, mDNS
+  responder and multicast lock and rebuilds them from the new identity, so a running service
+  never keeps serving the previous controller's trust anchor or announcement.
 - **Boot restore**: `DeviceAgentBootReceiver` (permission `RECEIVE_BOOT_COMPLETED`) restarts the
   same foreground service on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`, only when the agent is
   enrolled and enabled; nothing is escalated.
@@ -283,9 +287,12 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
    the agent's sandbox `files/device-agent/shared/` (relative paths resolve there); the app's own
    keys and data are never readable.
 4. If the controller phone is lost or Pots is reinstalled, issue a new provisioning link from the
-   new installation and open it on the agent device: the agent verifies the new block and
-   re-enrols with a fresh identity; the old installation loses access (it no longer holds the
-   controller certificate the agent trusts, and the agent's pinned fingerprint changed).
+   new installation and open it on the agent device: the agent verifies the new block, re-enrols
+   with a fresh identity, and the running foreground service rebuilds its server, trust anchor
+   and mDNS announcement for that identity. From that point the old installation loses access
+   (it no longer holds the controller certificate the agent trusts, and the agent's pinned
+   fingerprint changed) — there is no window in which the old controller keeps managing the
+   device after the re-enrolment is reported as successful.
 5. To revoke the device, forget it on the controller and, on the device, turn the agent off /
    forget it in Settings (or uninstall the app).
 
@@ -403,7 +410,8 @@ the address scan).
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlManagerRateLimitTest.kt` | Controller-side call budget and window recovery |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceProvisioningLinkTest.kt` | Provisioning link encode/parse and malformed inputs |
 | `androidApp/src/test/.../devicecontrol/AndroidDeviceToolsTest.kt` | Android tool behavior, Scoped Storage traversal/symlink refusals, exec capability honesty |
-| `androidApp/src/test/.../devicecontrol/AndroidDeviceAgentStoreTest.kt` | Sealed agent key storage, wrong/unconfigured box, TTL/restart semantics |
+| `androidApp/src/test/.../devicecontrol/AndroidDeviceAgentStoreTest.kt` | Sealed agent key storage, wrong/unconfigured box, TTL/restart semantics, re-enrolment and the service restart decision |
+| `androidApp/src/test/.../devicecontrol/AndroidAgentApiLevelTest.kt` | Static API-level guard on `androidMain` device-control code (no API 33+ calls on the Android 10 agent) |
 | `androidApp/src/test/.../devicecontrol/DeviceAgentManifestTest.kt` | Manifest service/receiver/intent-filter/TV entries and RU/EN agent strings |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMdnsTest.kt` | mDNS query/response wire format round trip and malformed packets |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentRuntimeTest.kt` | Enrollment from `provisioning.json`, restart after TTL, CLI args |

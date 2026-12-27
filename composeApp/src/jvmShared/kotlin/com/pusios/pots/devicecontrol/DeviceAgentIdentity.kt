@@ -162,6 +162,39 @@ class EnrolledAgent(
 }
 
 /**
+ * The enrolment fields a *running* agent is bound to: its TLS key pair (`did`/`fp`) and the
+ * controller whose certificate it trusts (`provisioning`). A re-enrolment that changes any of
+ * them cannot be served by the already-started socket server — the listening certificate, the
+ * pinned trust anchor and the mDNS announcement all belong to the old identity.
+ */
+data class AgentServingKey(
+    val deviceId: String,
+    val fingerprint: String,
+    val provisioning: DeviceProvisioning,
+)
+
+val EnrolledAgent.servingKey: AgentServingKey
+    get() = AgentServingKey(identity.deviceId, identity.fingerprint, provisioning)
+
+val DeviceAgentProvisioning.Provisioned.servingKey: AgentServingKey
+    get() = AgentServingKey(identity.deviceId, identity.fingerprint, provisioning)
+
+/**
+ * Decides whether the agent service must tear down what it serves for [served] and build it
+ * again for [stored] (the enrolment currently on disk). `null` [stored] means "nothing to
+ * serve" (the caller stops the service); the first start for an identity is a restart by
+ * definition, and a repeat start with the same identity keeps the running server.
+ */
+fun agentServingNeedsRestart(
+    served: AgentServingKey?,
+    stored: AgentServingKey?,
+): Boolean {
+    if (stored == null) return false
+    if (served == null) return true
+    return served != stored
+}
+
+/**
  * Seals the agent's private key before it reaches persistent storage.
  *
  * Desktop uses the 0600 file mode; Android has no POSIX modes for app data and instead wraps the

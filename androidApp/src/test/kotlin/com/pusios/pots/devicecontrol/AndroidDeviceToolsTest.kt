@@ -244,6 +244,20 @@ class AndroidDeviceToolsTest {
             )
         assertEquals(text, capped["content"]!!.jsonPrimitive.content)
         assertFalse(capped["truncated"]!!.jsonPrimitive.content.toBoolean())
+
+        // An upper bound below the file size cuts the content and says so in `truncated`.
+        val cut =
+            call(
+                tools,
+                "files_read",
+                buildJsonObject {
+                    put("path", JsonPrimitive("big/big.txt"))
+                    put("max_bytes", JsonPrimitive(500))
+                },
+            )
+        assertEquals(text.take(500), cut["content"]!!.jsonPrimitive.content)
+        assertTrue(cut["truncated"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(9_000, cut["size"]!!.jsonPrimitive.content.toLong().toInt())
     }
 
     @Test
