@@ -144,8 +144,12 @@ certificate during the TLS handshake; and its `cid` does not match, so discovery
 
 The agent reports the privilege level it actually has (`root` for `user == root`, `admin` when the
 Windows token is elevated or the process runs as SYSTEM, otherwise `user`) and never claims a
-capability it does not expose. Screen capture, input injection, power and installer tools are not
-advertised until their OS hooks exist.
+capability it does not expose. On Windows elevation is probed locale-independently — `fltmc`
+exit code (`0` elevated, `5` denied), then `net session` (`0` vs `2`), then PowerShell
+`IsInRole(Administrator)` (`True`/`False`) — because the attribute text of `whoami /groups`
+("Group used for deny only") is localized; when no probe answers the agent reports `user`.
+Screen capture, input injection, power and installer tools are not advertised until their OS
+hooks exist.
 
 ## Package sharing (real artifacts, signed on the wire)
 
@@ -231,8 +235,12 @@ Artifacts (version from `DeviceAgentRuntime.PACKAGE_VERSION`, currently 3.26.0):
   firewall rule for TCP 47100 on the Private profile. Normal user → per-user install under
   `%LOCALAPPDATA%\Programs\pots-device-agent`, data in `%LOCALAPPDATA%\.pots-agent`, Scheduled
   Task at logon running with limited rights (dashboard hidden by `javaw.exe`). The script never
-  elevates itself; `-User`/`-System` force the mode when needed. `uninstall.ps1 [-Purge]` removes
-  the task, firewall rule and payload (data kept unless `-Purge`).
+  elevates itself; `-User`/`-System` force the mode when needed. In user mode no firewall rule
+  can be added, so the first start of `javaw.exe` triggers the Windows Defender Firewall prompt
+  and the LAN endpoint stays unreachable until the user allows it on Private networks. On Windows
+  no mDNS/UDP 5353 is opened in either mode (the default profile blocks it): `Pots` discovers LAN
+  agents through the `/24` subnet scan on TCP 47100. `uninstall.ps1 [-Purge]` removes the task,
+  firewall rule and payload (data kept unless `-Purge`).
 - **Android APK**: sideloaded APK; the agent is an opt-in foreground service started after a
   provisioning link is opened; autostart after reboot is restored by `DeviceAgentBootReceiver` only
   when enrolled and enabled. No root, no external apps or services.
@@ -242,10 +250,15 @@ Artifacts (version from `DeviceAgentRuntime.PACKAGE_VERSION`, currently 3.26.0):
 
 Verified on the build host (Linux, JDK 21) during this change:
 
-- `:device-agent:test` — 5 tests: CLI provisioning import/enrolment rules, `--version`, the staged
-  launcher running on the bundled `jlink` runtime, and a full loopback run of the **packaged**
-  agent (enrols from `--provisioning`, pinned mTLS `server/discover` + `tools/call device_info`,
-  `audit.jsonl` written, clean SIGTERM).
+- `:device-agent:test` — 10 tests (6 `DeviceAgentCliTest` + 4 `DevicePrivilegeTest`): CLI
+  provisioning import/enrolment rules, `--version`, the staged launcher running on the bundled
+  `jlink` runtime, the shipped tar.gz carrying exec bits on `install.sh`/`uninstall.sh`/
+  `bin/pots-device-agent`/`runtime/bin/*`/`runtime/lib/jspawnhelper` (a plain `tar xzf` yields a
+  runnable `./install.sh --help`), and a full loopback run of the **packaged** agent (enrols from
+  `--provisioning`, pinned mTLS `server/discover` + `tools/call device_info`, `audit.jsonl`
+  written, clean SIGTERM). Privilege rules are exercised through injected platform/elevation
+  seams (Unix root/user, Windows elevated/not, SYSTEM account, unverifiable probe → `user`), so
+  the suite does not depend on the host OS or on an elevated test runner.
 - `:composeApp:desktopTest` targeted filters — `DeviceArtifactStoreTest` (catalog, tampered
   artifact, Android share, Linux/Windows provisioned ZIPs verified through
   `DeviceManifestVerifier`), `DeviceAgentRuntimeTest`, `DevicePackageServerTest`,
@@ -400,8 +413,8 @@ the address scan).
 | `device-agent/packaging/linux/` | Launcher, `install.sh`/`uninstall.sh`, systemd units, `make-deb.sh` |
 | `device-agent/packaging/windows/` | `pots-device-agent.cmd`, `install.ps1`, `uninstall.ps1` |
 | `device-agent/packaging/README.txt` | End-user install/autostart/provisioning notes shipped inside the packages |
-| `device-agent/src/test/.../DeviceAgentCliTest.kt` | CLI provisioning, `--version`, staged launcher, packaged-agent loopback mTLS run |
-| `device-agent/src/test/.../DevicePrivilegeTest.kt` | Privilege reporting (root/user, Windows elevated vs deny-only) |
+| `device-agent/src/test/.../DeviceAgentCliTest.kt` | CLI provisioning, `--version`, staged launcher, tar.gz exec-bit/plain-extraction check, packaged-agent loopback mTLS run |
+| `device-agent/src/test/.../DevicePrivilegeTest.kt` | Privilege rules via injected platform/elevation seams (root/user, Windows elevated vs not, SYSTEM, unverifiable probe); language-independent probe predicate |
 | `scripts/package-device-agent.sh` | Builds/copies all artifacts incl. the Android APK and writes `dist/device-agent/manifest.json` |
 | `.github/workflows/device-agent.yml` | Manual Linux/Windows runner job (Windows package + installer smoke) |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceArtifactStoreTest.kt` | Catalog, tampered artifact, Android/Linux/Windows shares through `DeviceManifestVerifier` |

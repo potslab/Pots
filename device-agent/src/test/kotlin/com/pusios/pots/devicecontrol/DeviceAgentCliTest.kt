@@ -1,12 +1,14 @@
 package com.pusios.pots.devicecontrol
 
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
@@ -109,6 +111,87 @@ class DeviceAgentCliTest {
         val expected = System.getProperty("pots.agent.version")
         assertTrue(output.contains("pots-device-agent $expected"), output)
         assertTrue(output.contains("protocol ${DeviceControlProtocol.VERSION}"), output)
+    }
+
+    @Test
+    fun `the shipped linux tar gz carries exec bits and its install script runs after plain extraction`() {
+        val archive = File(System.getProperty("pots.agent.targz").orEmpty())
+        assertTrue(archive.isFile, "tar.gz must be built for this test: $archive")
+        val modes = tarEntryModes(archive)
+        val executables =
+            listOf(
+                "install.sh",
+                "uninstall.sh",
+                "bin/pots-device-agent",
+                "runtime/bin/java",
+                "runtime/lib/jspawnhelper",
+            )
+        for (name in executables) {
+            val mode = modes["pots-device-agent/$name"]
+            assertNotNull(mode, "missing archive entry: $name")
+            assertTrue(mode and 0b001_001_001 != 0, "entry $name has no exec bit (mode ${mode.toString(8)})")
+        }
+        assertEquals(0b110_100_100, modes["pots-device-agent/README.txt"], "README.txt should stay 0644")
+        assertTrue(
+            modes.values.count { it and 0b001_001_001 != 0 } >= executables.size,
+            "archive has no executable entries at all",
+        )
+        if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) return
+        // Reproduces the round-1 defect: a plain extraction must yield a runnable ./install.sh
+        // (ProcessBuilder fails with Permission denied when the entry lost its exec bit).
+        val dir = Files.createTempDirectory("pot-agent-tar").toFile()
+        try {
+            val extract = ProcessBuilder("tar", "xzf", archive.absolutePath, "-C", dir.absolutePath).redirectErrorStream(true).start()
+            val extractOut = extract.inputStream.bufferedReader().readText()
+            assertTrue(extract.waitFor(60, TimeUnit.SECONDS) && extract.exitValue() == 0, "tar xzf failed: $extractOut")
+            val installer = File(dir, "pots-device-agent/install.sh")
+            assertTrue(installer.canExecute(), "extracted install.sh is not executable")
+            val help = ProcessBuilder(installer.absolutePath, "--help").redirectErrorStream(true).start()
+            val helpOut = help.inputStream.bufferedReader().readText()
+            assertTrue(help.waitFor(30, TimeUnit.SECONDS), "install.sh --help did not finish")
+            assertEquals(0, help.exitValue(), helpOut)
+            assertTrue(helpOut.contains("Usage:"), helpOut)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Reads every tar entry's mode straight from the ustar header (no external tar needed). */
+    private fun tarEntryModes(archive: File): Map<String, Int> {
+        val modes = mutableMapOf<String, Int>()
+        GZIPInputStream(archive.inputStream().buffered()).use { input ->
+            val header = ByteArray(512)
+            while (readFully(input, header)) {
+                if (header.all { it == 0.toByte() }) break
+                val name = String(header, 0, 100, Charsets.UTF_8).substringBefore('\u0000')
+                // Gradle sets the file-type bits too (0100644); keep the permission bits only.
+                val mode = String(header, 100, 8, Charsets.UTF_8).trim('\u0000', ' ').toInt(8) and 0x1ff
+                val size = String(header, 124, 12, Charsets.UTF_8).trim('\u0000', ' ').toInt(8)
+                if (name.isNotEmpty()) modes[name] = mode
+                var padding = ((size + 511) / 512).toLong() * 512
+                while (padding > 0) {
+                    val skipped = input.skip(padding)
+                    if (skipped > 0) {
+                        padding -= skipped
+                    } else if (input.read() < 0) {
+                        break
+                    } else {
+                        padding -= 1
+                    }
+                }
+            }
+        }
+        return modes
+    }
+
+    private fun readFully(input: InputStream, buffer: ByteArray): Boolean {
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = input.read(buffer, offset, buffer.size - offset)
+            if (read < 0) return false
+            offset += read
+        }
+        return true
     }
 
     @Test

@@ -168,6 +168,15 @@ fun licenseFile(): File = rootProject.file("LICENSE.txt")
 /** Distribution directory: tar.gz, .deb and the catalog manifest for the artifact store. */
 val agentDistDir = layout.buildDirectory.dir("agent-dist")
 
+/** Layout-relative paths that must keep their exec bit after the tar.gz is extracted. */
+fun isExecutableAgentEntry(relativePath: String): Boolean =
+    relativePath == "bin/pots-device-agent" ||
+        relativePath == "install.sh" ||
+        relativePath == "uninstall.sh" ||
+        relativePath.startsWith("runtime/bin/") ||
+        relativePath == "runtime/lib/jspawnhelper" ||
+        relativePath == "runtime/lib/jexec"
+
 val agentTarGz by tasks.registering(Tar::class) {
     group = "device agent"
     description = "Self-contained Linux tar.gz with the bundled runtime."
@@ -175,7 +184,17 @@ val agentTarGz by tasks.registering(Tar::class) {
     compression = Compression.GZIP
     archiveFileName.set("pots-device-agent-$agentVersion-linux-amd64.tar.gz")
     destinationDirectory.set(agentDistDir)
-    from(agentLayoutDir) { into("pots-device-agent") }
+    from(agentLayoutDir) {
+        into("pots-device-agent")
+        // Without an explicit mode Gradle writes every tar entry as 0644, so the documented
+        // `./install.sh` and `./bin/pots-device-agent` failed with Permission denied after a
+        // plain extraction. Directories keep the default 0755.
+        eachFile {
+            if (isExecutableAgentEntry(path.removePrefix("pots-device-agent/"))) {
+                permissions { unix("rwxr-xr-x") }
+            }
+        }
+    }
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
@@ -326,8 +345,9 @@ tasks.register<JavaExec>("writeTestProvisioning") {
 }
 
 tasks.test {
-    // The launcher smoke test runs the staged distribution (bundled runtime) when it exists.
-    dependsOn(stageAgentLayout)
+    // The launcher smoke test runs the staged distribution (bundled runtime) when it exists;
+    // the archive test inspects the real tar.gz that packaging ships.
+    dependsOn(stageAgentLayout, agentTarGz)
     systemProperty(
         "pots.agent.launcher",
         agentLayoutDir
@@ -337,4 +357,12 @@ tasks.test {
             .absolutePath,
     )
     systemProperty("pots.agent.version", agentVersion)
+    systemProperty(
+        "pots.agent.targz",
+        agentDistDir
+            .get()
+            .asFile
+            .resolve("pots-device-agent-$agentVersion-linux-amd64.tar.gz")
+            .absolutePath,
+    )
 }
