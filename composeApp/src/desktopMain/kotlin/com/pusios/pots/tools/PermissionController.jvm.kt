@@ -19,6 +19,9 @@ internal actual fun platformHasPermission(permission: AppPermission): Boolean = 
     // No microphone permission on desktop.
     AppPermission.RECORD_AUDIO -> false
 
+    // No live camera on desktop.
+    AppPermission.CAMERA -> false
+
     // No photo library permission on desktop.
     AppPermission.READ_MEDIA_IMAGES -> true
 

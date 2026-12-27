@@ -15,6 +15,7 @@ internal actual fun platformHasPermission(permission: AppPermission): Boolean = 
 
     // Not implemented on the web.
     AppPermission.RECORD_AUDIO,
+    AppPermission.CAMERA,
     AppPermission.READ_MEDIA_IMAGES,
     AppPermission.CONTACTS,
     -> false

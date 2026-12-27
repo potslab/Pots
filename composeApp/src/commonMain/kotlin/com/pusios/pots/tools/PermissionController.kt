@@ -32,6 +32,9 @@ enum class AppPermission {
     /** Microphone access, needed by the hands-free voice mode. */
     RECORD_AUDIO,
 
+    /** Camera access, needed by the live camera of the hands-free mode. */
+    CAMERA,
+
     /** Read access to the photo library, used by the search_photos tool. */
     READ_MEDIA_IMAGES,
 

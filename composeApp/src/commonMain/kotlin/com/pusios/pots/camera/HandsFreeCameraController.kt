@@ -1,0 +1,275 @@
+package com.pusios.pots.camera
+
+import androidx.compose.runtime.Stable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+
+/**
+ * Owns the live camera mode of the hands-free dialogue.
+ *
+ * The mode is a user-controlled switch in the top bar. While it is on, every sent request
+ * takes a fresh frame (within [requestTimeoutMs], never blocking the request longer), the
+ * agent may re-shoot through the `camera_capture` tool under [limits], and leaving
+ * hands-free switches the camera off and releases it.
+ *
+ * All captures are serialized: the camera has one shutter and the quota is one counter, so
+ * a send-time capture and an agent re-shoot cannot race each other.
+ */
+@OptIn(ExperimentalTime::class)
+@Stable
+class HandsFreeCameraController(
+    private val scope: CoroutineScope,
+    initialLens: CameraLens = CameraLens.Back,
+    private val persistLens: (CameraLens) -> Unit = {},
+    private val limits: CameraLimits = CameraLimits(),
+    private val qualityPolicy: CameraQualityPolicy = CameraQualityPolicy(),
+    private val requestTimeoutMs: Long = DEFAULT_REQUEST_TIMEOUT_MS,
+    private val maxToolWaitMs: Long = MAX_TOOL_WAIT_MS,
+    private val nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) {
+    private val _state = MutableStateFlow(
+        HandsFreeCameraState(
+            lens = initialLens.takeIf { it == CameraLens.Back || it == CameraLens.Front } ?: CameraLens.Back,
+        ),
+    )
+    val state: StateFlow<HandsFreeCameraState> = _state.asStateFlow()
+
+    private var gateway: CameraGateway = UnsupportedCameraGateway
+    private val quota = CameraQuota(limits)
+    private val captureMutex = Mutex()
+    private var handsFreeActive: Boolean = false
+    private var enablingJob: Job? = null
+    private var requestCounter = 0L
+    private var frameCounter = 0L
+    private var lastDeliveredLuma: LumaPlane? = null
+
+    companion object {
+        /** How long a send waits for its frame before sending the text anyway. */
+        const val DEFAULT_REQUEST_TIMEOUT_MS = 1_200L
+
+        /** Agent-supplied `wait_ms` is capped so a tool call cannot stall the turn. */
+        const val MAX_TOOL_WAIT_MS = 2_000L
+    }
+
+    /** Binds the platform gateway; called by the screen that owns the lifecycle. */
+    fun bindGateway(newGateway: CameraGateway) {
+        if (gateway === newGateway && _state.value.supported == newGateway.isSupported) return
+        runCatching { gateway.stop() }
+        gateway = newGateway
+        _state.update { it.copy(supported = newGateway.isSupported, enabled = false, capturing = false, agentCapturing = false) }
+    }
+
+    /** Detaches the gateway (screen disposed): the camera is released. */
+    fun unbindGateway() {
+        enablingJob?.cancel()
+        enablingJob = null
+        runCatching { gateway.stop() }
+        gateway = UnsupportedCameraGateway
+        _state.update { it.copy(supported = false, enabled = false, capturing = false, agentCapturing = false) }
+    }
+
+    /**
+     * Follows the hands-free loop. Leaving it always turns the camera off: the mode exists
+     * only while the dialogue is on screen, never in the background.
+     */
+    fun setHandsFreeActive(active: Boolean) {
+        handsFreeActive = active
+        if (!active) {
+            enablingJob?.cancel()
+            enablingJob = null
+            if (_state.value.enabled) {
+                runCatching { gateway.stop() }
+                _state.update { it.copy(enabled = false, capturing = false, agentCapturing = false, error = null) }
+            }
+            quota.endRequest()
+        }
+    }
+
+    /** Tap on the camera button: switches the camera on or off. */
+    fun toggle() {
+        if (_state.value.enabled) disable() else enable()
+    }
+
+    private fun enable() {
+        val current = _state.value
+        if (current.enabled || !current.supported || !handsFreeActive) return
+        enablingJob?.cancel()
+        enablingJob = scope.launch {
+            if (!runCatching { gateway.requestPermission() }.getOrDefault(false)) {
+                _state.update { it.copy(enabled = false, error = CameraError.PermissionDenied) }
+                return@launch
+            }
+            val lenses = runCatching { gateway.availableLenses() }.getOrDefault(emptyList())
+            if (lenses.isEmpty()) {
+                _state.update { it.copy(enabled = false, error = CameraError.NoCamera) }
+                return@launch
+            }
+            val preferred = current.lens.takeIf { it in lenses }
+                ?: lenses.firstOrNull { it == CameraLens.Back }
+                ?: lenses.first()
+            val started = runCatching { gateway.start(preferred) }.isSuccess
+            if (!started) {
+                _state.update { it.copy(enabled = false, error = CameraError.StartFailed) }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    enabled = true,
+                    lens = preferred,
+                    availableLenses = lenses,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    /** Switches the camera off and releases it, keeping the chosen lens. */
+    fun disable() {
+        enablingJob?.cancel()
+        enablingJob = null
+        runCatching { gateway.stop() }
+        _state.update { it.copy(enabled = false, capturing = false, agentCapturing = false, error = null) }
+    }
+
+    /**
+     * Long press on the camera button: next lens, only when more than one camera exists.
+     * The choice is persisted through [persistLens] and reused on the next enable.
+     */
+    fun switchLens() {
+        val current = _state.value
+        if (!current.enabled || current.availableLenses.size <= 1) return
+        val index = current.availableLenses.indexOf(current.lens)
+        val next = current.availableLenses[(index + 1) % current.availableLenses.size]
+        scope.launch {
+            val started = runCatching { gateway.start(next) }.isSuccess
+            if (started) {
+                persistLens(next)
+                _state.update { it.copy(lens = next, error = null) }
+            } else {
+                _state.update { it.copy(error = CameraError.StartFailed) }
+            }
+        }
+    }
+
+    /** Soft notice from the UI that the error was shown. */
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    /**
+     * Captures the initial frame for a user request. Never throws and never outlives
+     * [requestTimeoutMs]: on failure the result carries the reason and the caller sends the
+     * text without a photo.
+     */
+    suspend fun captureForRequest(): CameraCaptureResult {
+        val current = _state.value
+        if (!current.enabled) return CameraCaptureResult.CameraOff
+        val requestId = "request-${++requestCounter}"
+        captureMutex.withLock {
+            quota.beginRequest(requestId)
+        }
+        return captureSerialized(CameraCaptureKind.INITIAL, agent = false, waitMs = 0L)
+    }
+
+    /**
+     * Captures a frame requested by the agent's `camera_capture` tool. Limits are enforced
+     * here and reported as structured errors the agent can read.
+     */
+    suspend fun captureByAgent(reason: String, waitMs: Long = 0L): CameraCaptureResult {
+        val current = _state.value
+        if (!current.supported) {
+            return CameraCaptureResult.Failed(CameraError.NotAvailable)
+        }
+        if (!current.enabled || !handsFreeActive) {
+            return CameraCaptureResult.Failed(CameraError.NotAvailable)
+        }
+        captureMutex.withLock<Unit> {
+            if (quota.activeRequestId == null) {
+                quota.beginRequest("agent-${++requestCounter}")
+            }
+        }
+        val cappedWait = waitMs.coerceIn(0L, maxToolWaitMs)
+        return captureSerialized(CameraCaptureKind.RETAKE, agent = true, waitMs = cappedWait, reason = reason)
+    }
+
+    private suspend fun captureSerialized(
+        kind: CameraCaptureKind,
+        agent: Boolean,
+        waitMs: Long,
+        reason: String? = null,
+    ): CameraCaptureResult {
+        val current = _state.value
+        if (!current.enabled) return CameraCaptureResult.CameraOff
+        if (waitMs > 0L) delay(waitMs)
+        _state.update { it.copy(capturing = true, agentCapturing = agent, error = null) }
+        try {
+            val timed = withTimeoutOrNull(requestTimeoutMs) {
+                captureBest(kind, current.lens, reason)
+            }
+            val result = timed ?: CameraCaptureResult.Failed(CameraError.Timeout)
+            if (result is CameraCaptureResult.Failed && result.limit == null && result.error != CameraError.NotAvailable) {
+                _state.update { it.copy(error = result.error) }
+            }
+            return result
+        } finally {
+            _state.update { it.copy(capturing = false, agentCapturing = false) }
+        }
+    }
+
+    /** Runs the quota check, the burst (up to `1 + maxRetries` shots) and the pick-best. */
+    private suspend fun captureBest(
+        kind: CameraCaptureKind,
+        lens: CameraLens,
+        reason: String?,
+    ): CameraCaptureResult {
+        when (val check = quota.consume(kind, nowMs())) {
+            is CameraQuotaCheck.Denied -> return CameraCaptureResult.Failed(CameraError.NotAvailable, check.error)
+            CameraQuotaCheck.Allowed -> Unit
+        }
+        val attempts = 1 + qualityPolicy.maxRetries.coerceAtLeast(0)
+        var best: CameraFrame? = null
+        var bestLuma: LumaPlane? = null
+        for (attempt in 0 until attempts) {
+            val image = runCatching { gateway.capture(lens) }.getOrNull() ?: continue
+            val metrics = CameraQualityAnalyzer.evaluate(image.luma, lastDeliveredLuma, qualityPolicy)
+            val frame = CameraFrame(
+                id = "frame-${++frameCounter}",
+                jpegBytes = image.jpeg,
+                width = image.width,
+                height = image.height,
+                lens = lens,
+                quality = metrics,
+                suspect = metrics.verdict != FrameQualityVerdict.GOOD,
+                reason = reason,
+            )
+            if (best == null || frame.quality.score > best.quality.score) {
+                best = frame
+                bestLuma = image.luma
+            }
+            if (metrics.verdict == FrameQualityVerdict.GOOD) break
+        }
+        val winner = best ?: return CameraCaptureResult.Failed(CameraError.CaptureFailed)
+        // Duplicate detection compares the next frame with the last one actually delivered,
+        // so a static scene is flagged once instead of never.
+        lastDeliveredLuma = bestLuma
+        _state.update {
+            it.copy(
+                framesCaptured = it.framesCaptured + 1,
+                lastFrameSuspect = winner.suspect,
+                error = null,
+            )
+        }
+        return CameraCaptureResult.Attached(winner)
+    }
+}

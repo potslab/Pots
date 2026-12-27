@@ -165,6 +165,10 @@ kotlin {
                 implementation(libs.androidx.biometric)
                 implementation(libs.androidx.documentfile)
                 implementation(libs.androidx.lifecycle.process)
+                // Live camera of the Hands-Free mode: CameraX (Camera2 pipe + lifecycle binding).
+                implementation(libs.camera.core)
+                implementation(libs.camera.camera2)
+                implementation(libs.camera.lifecycle)
                 implementation(libs.spght.encryptedprefs)
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.koin.android)

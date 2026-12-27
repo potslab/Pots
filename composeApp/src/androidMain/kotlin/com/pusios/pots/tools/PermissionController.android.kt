@@ -47,6 +47,9 @@ private fun permissionsFor(permission: AppPermission): Array<String> = when (per
     // The hands-free voice mode needs the microphone.
     AppPermission.RECORD_AUDIO -> arrayOf(Manifest.permission.RECORD_AUDIO)
 
+    // The live camera of the hands-free mode.
+    AppPermission.CAMERA -> arrayOf(Manifest.permission.CAMERA)
+
     // Android 13 split the old storage permission into per-type media permissions. The
     // manifest declares READ_EXTERNAL_STORAGE with maxSdkVersion=32, so older devices still
     // get the right prompt.

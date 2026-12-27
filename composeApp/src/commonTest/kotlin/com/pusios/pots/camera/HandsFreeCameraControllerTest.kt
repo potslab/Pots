@@ -1,0 +1,356 @@
+package com.pusios.pots.camera
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.launch
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HandsFreeCameraControllerTest {
+
+    private val dispatcher = StandardTestDispatcher()
+    private var now = 0L
+    private val persistedLenses = mutableListOf<CameraLens>()
+
+    private fun TestScope.createController(
+        gateway: CameraGateway = FakeCameraGateway(),
+        initialLens: CameraLens = CameraLens.Back,
+        handsFreeActive: Boolean = true,
+    ): HandsFreeCameraController {
+        val controller = HandsFreeCameraController(
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
+            initialLens = initialLens,
+            persistLens = { persistedLenses += it },
+            nowMs = { now },
+        )
+        controller.bindGateway(gateway)
+        controller.setHandsFreeActive(handsFreeActive)
+        return controller
+    }
+
+    @Test
+    fun `toggle enables camera after permission and reports both lenses`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+
+        // bindGateway already publishes support; the camera itself stays off until toggled.
+        assertTrue(controller.state.value.supported)
+        assertFalse(controller.state.value.enabled)
+
+        controller.toggle()
+        runCurrent()
+
+        val state = controller.state.value
+        assertTrue(state.supported)
+        assertTrue(state.enabled)
+        assertEquals(CameraLens.Back, state.lens)
+        assertEquals(listOf(CameraLens.Back, CameraLens.Front), state.availableLenses)
+        assertEquals(listOf(CameraLens.Back), gateway.started)
+        assertTrue(state.canSwitchLens)
+    }
+
+    @Test
+    fun `toggle off releases the camera`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        controller.toggle()
+
+        assertFalse(controller.state.value.enabled)
+        assertEquals(1, gateway.stops)
+    }
+
+    @Test
+    fun `permission denied keeps the camera off and reports the error`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway(permissionGranted = false)
+        val controller = createController(gateway)
+
+        controller.toggle()
+        runCurrent()
+
+        assertFalse(controller.state.value.enabled)
+        assertEquals(CameraError.PermissionDenied, controller.state.value.error)
+        assertTrue(gateway.started.isEmpty())
+    }
+
+    @Test
+    fun `no camera lenses reports unavailable`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway(lenses = emptyList())
+        val controller = createController(gateway)
+
+        controller.toggle()
+        runCurrent()
+
+        assertFalse(controller.state.value.enabled)
+        assertEquals(CameraError.NoCamera, controller.state.value.error)
+    }
+
+    @Test
+    fun `camera cannot be enabled outside hands-free`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway, handsFreeActive = false)
+
+        controller.toggle()
+        runCurrent()
+
+        assertFalse(controller.state.value.enabled)
+        assertTrue(gateway.started.isEmpty())
+    }
+
+    @Test
+    fun `leaving hands-free switches the camera off and releases it`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        controller.setHandsFreeActive(false)
+
+        assertFalse(controller.state.value.enabled)
+        assertEquals(1, gateway.stops)
+    }
+
+    @Test
+    fun `long press switches lens and persists the choice`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        controller.switchLens()
+        runCurrent()
+
+        assertEquals(CameraLens.Front, controller.state.value.lens)
+        assertEquals(listOf(CameraLens.Front), persistedLenses)
+        assertEquals(listOf(CameraLens.Back, CameraLens.Front), gateway.started)
+    }
+
+    @Test
+    fun `single lens device ignores the lens switch`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway(lenses = listOf(CameraLens.Back))
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        controller.switchLens()
+        runCurrent()
+
+        assertEquals(CameraLens.Back, controller.state.value.lens)
+        assertTrue(persistedLenses.isEmpty())
+    }
+
+    @Test
+    fun `initial lens falls back to what the device has`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway(lenses = listOf(CameraLens.Back))
+        val controller = createController(gateway, initialLens = CameraLens.Front)
+
+        controller.toggle()
+        runCurrent()
+
+        assertEquals(CameraLens.Back, controller.state.value.lens)
+        assertEquals(listOf(CameraLens.Back), gateway.started)
+    }
+
+    @Test
+    fun `capture for request with camera off is a no-op`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+
+        assertIs<CameraCaptureResult.CameraOff>(controller.captureForRequest())
+        assertEquals(0, gateway.captures)
+    }
+
+    @Test
+    fun `capture for request attaches a sharp frame and updates state`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage(tag = 7)
+
+        val result = controller.captureForRequest()
+
+        val attached = assertIs<CameraCaptureResult.Attached>(result)
+        assertEquals(7.toByte(), attached.frame.jpegBytes.first())
+        assertFalse(attached.frame.suspect)
+        assertEquals(1, controller.state.value.framesCaptured)
+        assertFalse(controller.state.value.lastFrameSuspect)
+        assertNull(controller.state.value.error)
+        assertEquals(1, gateway.captures)
+    }
+
+    @Test
+    fun `blurry first shot triggers a retry and the sharp one wins`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        gateway.queued += blurryImage(tag = 1)
+        gateway.queued += sharpImage(tag = 2)
+
+        val attached = assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+
+        assertEquals(2, gateway.captures)
+        assertEquals(2.toByte(), attached.frame.jpegBytes.first())
+        assertTrue(attached.frame.quality.verdict == FrameQualityVerdict.GOOD)
+        assertFalse(attached.frame.suspect)
+    }
+
+    @Test
+    fun `burst never exceeds three shots and keeps the best suspect frame`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        gateway.queued += blurryImage(tag = 1)
+        gateway.queued += darkImage(tag = 2)
+        gateway.queued += blurryImage(tag = 3)
+
+        val attached = assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+
+        assertEquals(3, gateway.captures)
+        assertTrue(attached.frame.suspect)
+        assertTrue(controller.state.value.lastFrameSuspect)
+    }
+
+    @Test
+    fun `send capture is bounded by the request timeout`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway().apply { captureDelayMs = 5_000L }
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        val startedAt = testScheduler.currentTime
+
+        val result = controller.captureForRequest()
+
+        assertIs<CameraCaptureResult.Failed>(result)
+        assertEquals(CameraError.Timeout, (result as CameraCaptureResult.Failed).error)
+        assertEquals(HandsFreeCameraController.DEFAULT_REQUEST_TIMEOUT_MS, testScheduler.currentTime - startedAt)
+        assertFalse(controller.state.value.capturing)
+    }
+
+    @Test
+    fun `shutter failure returns a failed result and clears capturing`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway().apply { captureFails = true }
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        val result = controller.captureForRequest()
+
+        assertEquals(CameraError.CaptureFailed, (assertIs<CameraCaptureResult.Failed>(result)).error)
+        assertEquals(CameraError.CaptureFailed, controller.state.value.error)
+        assertFalse(controller.state.value.capturing)
+        controller.clearError()
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `agent capture requires an enabled camera in active hands-free`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+
+        val off = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("нужно посмотреть"))
+        assertEquals(CameraError.NotAvailable, off.error)
+        assertNull(off.limit)
+
+        controller.toggle()
+        runCurrent()
+        controller.setHandsFreeActive(false)
+        val leftMode = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("нужно посмотреть"))
+        assertEquals(CameraError.NotAvailable, leftMode.error)
+        assertEquals(0, gateway.captures)
+    }
+
+    @Test
+    fun `agent gets one initial plus two retakes then a structured limit error`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+        now = 3_000L
+        assertIs<CameraCaptureResult.Attached>(controller.captureByAgent("пересъёмка 1"))
+        now = 6_000L
+        assertIs<CameraCaptureResult.Attached>(controller.captureByAgent("пересъёмка 2"))
+        now = 9_000L
+
+        val limited = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("пересъёмка 3"))
+        val limit = assertNotNull(limited.limit)
+        assertEquals(CameraLimitError.CODE, limit.code)
+        assertEquals("request", limit.scope)
+        assertEquals(3, gateway.captures)
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `agent retake inside the cooldown is denied without a shutter`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+
+        val limited = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("сразу же"))
+        val limit = assertNotNull(limited.limit)
+        assertEquals("cooldown", limit.scope)
+        assertNotNull(limit.retryAfterMs)
+        assertEquals(1, gateway.captures)
+    }
+
+    @Test
+    fun `agent capture marks agentCapturing while the shutter is open`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway().apply { captureDelayMs = 100L }
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+
+        val job = backgroundScope.launch { controller.captureByAgent("кадр", waitMs = 200L) }
+        advanceTimeBy(250L)
+        runCurrent()
+
+        assertTrue(controller.state.value.capturing)
+        assertTrue(controller.state.value.agentCapturing)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        job.join()
+        assertFalse(controller.state.value.capturing)
+        assertFalse(controller.state.value.agentCapturing)
+    }
+
+    @Test
+    fun `duplicate consecutive frames are flagged suspect`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage(tag = 1)
+        gateway.queued += sharpImage(tag = 1)
+        gateway.queued += sharpImage(tag = 1)
+        gateway.queued += sharpImage(tag = 1)
+
+        val first = assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+        assertFalse(first.frame.suspect)
+
+        now = 3_000L
+        val second = assertIs<CameraCaptureResult.Attached>(controller.captureByAgent("ещё раз"))
+        assertTrue(second.frame.quality.duplicate)
+        assertTrue(second.frame.suspect)
+    }
+}
