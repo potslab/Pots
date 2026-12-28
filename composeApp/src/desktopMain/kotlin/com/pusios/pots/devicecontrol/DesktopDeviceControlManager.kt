@@ -4,7 +4,7 @@ import java.io.File
 
 /**
  * Desktop controller-side device control: the shared [DeviceControlManager] plus installer
- * sharing over the LAN (the package server is the JDK HTTP server, which Android does not have).
+ * sharing over the LAN from the local artifact catalog (`DevicePackageServer`).
  */
 class DesktopDeviceControlManager(
     directory: File,
@@ -71,12 +71,12 @@ class DesktopDeviceControlManager(
             }
         val advertiseHost = localLanIpv4() ?: "127.0.0.1"
         val share =
-            server.sharePayload(
+            server.shareProvisioned(
                 os = os,
                 arch = record.arch,
                 filename = filename,
                 advertiseHost = advertiseHost,
-            ) { provisioning -> DeviceProvisionedPackage.build(record, payload, provisioning, version) }
+            ) { provisioning -> DevicePackagePayload.ofBytes(DeviceProvisionedPackage.build(record, payload, provisioning, version)) }
         Result.success(
             DeviceInstallerShare(
                 os = os,

@@ -9,6 +9,7 @@ import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.File
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -42,6 +43,7 @@ object DeviceCrypto {
     private const val CURVE = "secp256r1"
     private const val SIGNATURE = "SHA256withECDSA"
     private const val CERT_TYPE_X509 = "X.509"
+    private const val DIGEST_BUFFER_BYTES = 64 * 1024
 
     private val random = SecureRandom()
 
@@ -73,6 +75,28 @@ object DeviceCrypto {
     fun sha256Hex(data: ByteArray): String = toHex(sha256(data))
 
     fun sha256Hex(text: String): String = sha256Hex(text.encodeToByteArray())
+
+    /** Size and SHA-256 of a file digest. */
+    class FileDigest(
+        val size: Long,
+        val sha256: String,
+    )
+
+    /** Streams [file] through SHA-256 in chunks: a 260 MB APK never has to fit in memory. */
+    fun digestFile(file: File): FileDigest {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        file.inputStream().use { input ->
+            val buffer = ByteArray(DIGEST_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+                size += read
+            }
+        }
+        return FileDigest(size, toHex(digest.digest()))
+    }
 
     fun sign(
         privateKey: PrivateKey,

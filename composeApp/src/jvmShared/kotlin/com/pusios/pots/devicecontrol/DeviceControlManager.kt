@@ -29,7 +29,9 @@ class DeviceControlRateLimitedException(retryAfterSeconds: Long) : IllegalStateE
  * controller identity on disk and from the pinned fingerprint, so editing the JSON cannot add a
  * device the agent would accept.
  *
- * Desktop adds installer sharing ([DesktopDeviceControlManager]); Android uses this class as is.
+ * Controller-side installer sharing lives in the platform managers ([DesktopDeviceControlManager]
+ * over the local artifact directory, `AndroidDeviceControlManager` over the APK's bundled
+ * packages and the installed APK itself); both use the shared `DevicePackageServer`.
  */
 open class DeviceControlManager(
     protected val directory: File,

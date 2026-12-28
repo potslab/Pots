@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "version": "3.26.0",
+  "generatedAt": "2026-12-28T12:17:00Z",
+  "artifacts": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "filename": "pots-device-agent-3.26.0-linux-amd64.tar.gz",
+      "asset": "pots-device-agent-3.26.0-linux-amd64.tar.gz.bin",
+      "size": 31842439,
+      "sha256": "062981d0d8d5d118e02d0d90a9816a01e471348a2fe97dfcc9c5fe808d2dd5f7",
+      "kind": "tar.gz",
+      "primary": true,
+      "note": "self-contained tar.gz with bundled JRE; install.sh (systemd user/system). The asset carries .bin because AAPT2 gunzips *.gz assets during packaging"
+    },
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "filename": "pots-device-agent-3.26.0-windows-amd64.zip",
+      "size": 29681524,
+      "sha256": "8737ed7187b9ba9512527b3e54553fb77a5cbe3000d5f2603d96006fbefe57d7",
+      "kind": "zip",
+      "primary": true,
+      "note": "self-contained zip with bundled Windows JRE and PowerShell installer (Scheduled Task autostart)"
+    }
+  ]
+}

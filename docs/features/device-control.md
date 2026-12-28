@@ -1,6 +1,6 @@
 # Device Control (Pots 3.26)
 
-**Last verified:** 2026-12-27
+**Last verified:** 2026-12-28
 
 "Device control" lets one Pots installation (the phone in the owner's pocket) control other
 machines on the local network: Windows, Linux and Android (phone/tablet/TV). Every target
@@ -30,8 +30,8 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Desktop tool set | `device_info`, `exec`, `files_list`, `files_read`, `process_list`, `network_info` |
 | Controller-side manager (`DesktopDeviceControlManager`) | done: discovery over pinned mTLS probes, persisted device registry (`~/.pots/device-control`) including the last known tool list per device, enable/disable, forget, tool calls |
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
-| Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)`; `DeviceProvisionedPackage` wraps the real catalogued installer with a freshly signed provisioning block (Android: APK as-is) |
-| Artifact catalog (`DeviceArtifactStore`, `scripts/package-device-agent.sh`) | done: `manifest.json` (os/arch/filename/size/sha256/kind/primary), every read re-checks size and SHA-256 |
+| Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; HTTP carrier is NanoHTTPD (compiles to desktop and Android since `jvmShared`), payloads are streamed (a file-backed payload never loads the APK into memory), live streams are closed on `stop()`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)` on both platforms; `DeviceProvisionedPackage` wraps the real catalogued installer with a freshly signed provisioning block (Android: APK as-is) |
+| Artifact catalog (`DeviceArtifactStore`, `scripts/package-device-agent.sh`) | done: `manifest.json` (os/arch/filename/size/sha256/kind/primary), every read re-checks size and SHA-256; `DeviceArtifactSource` abstracts a directory (desktop) vs APK assets (Android) |
 | Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (iOS/wasm) show only the honest unsupported card |
 | QR code of the download link | done: pure-Kotlin encoder (`ui/qr/QrCode.kt`, byte mode, ECC M, versions 1–10, no native dependency), verified against a reference encoder module for module |
 | Master toggle `device_control` in Settings → Tools | done: off by default, added to `getPlatformToolDefinitions()` on desktop; gating covered by a test over the real `buildAgentToolSet` |
@@ -42,13 +42,13 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Windows package | self-contained zip (bundled Windows jlink runtime + `install.ps1`/`uninstall.ps1`, Scheduled Task autostart); built via cross-jlink; execution checked only in the CI job |
 | Android package | the APK built by the Android slice (`t_24e74e19` + full Android agent) is catalogued and served as-is (universal arch); not installed on a device here |
 | Android agent (enrolment, foreground service, mTLS socket server, tools, TV entry, boot restore) | done in `androidMain`; initial read-only + root-only `exec` slice accepted; `t_987500c2` adds consent-gated screen/input/apps/clipboard (decision B) — verified by JVM unit tests and loopback mTLS tests, not yet on a physical device |
-| Android controller bridge (`createDeviceControlBridge()`) | done: the shared `DeviceControlManager` over the app's files directory; installer sharing stays desktop-only |
+| Android controller bridge (`createDeviceControlBridge()`) | done: `AndroidDeviceControlManager` over `files/device-control/`; installer sharing for Windows, Linux and Android (APK from `applicationInfo.sourceDir`, Linux/Windows packages from APK assets); macOS hidden |
 | Rate limits and hardening (request/call budgets, response cap, concurrent-call cap, destructive audit) | done on the shared agent core and the controller manager, covered by unit tests |
 | macOS packages | deferred (not built, not offered in UI/catalog) |
 | Android AccessibilityService / MediaProjection / screen capture / input injection | done (scope decision: option B, card t_204dc43d → t_987500c2, see Open questions п.2): `screen_capture` behind the owner's MediaProjection consent, `input_control` behind the owner-enabled AccessibilityService; flags in `capabilities_detail` are `true` only while the matching consent/service is live. Verified by JVM unit tests and manifest checks, **not yet on a physical device** |
 | Android `app_list` / `app_launch`, `clipboard_get` / `clipboard_set` | done: PackageManager launcher query with a MAIN/LAUNCHER `<queries>` entry, ClipboardManager with the Android 10+ focus rule (clipboard_get false in the background); `app_install` and `system_power` are not offered |
 | Android agent setup screen (consents + status) | done: `DeviceAgentSetupActivity` reachable in-app (works on TV and without notification permission) and from the agent notification — agent status, Accessibility settings shortcut, MediaProjection consent button and capture stop, clipboard note; RU/EN strings |
-| Android package sharing (`DevicePackageServer`) | desktop only (JDK HTTP server); Android shares no installers yet |
+| Android package sharing (`AndroidDeviceControlManager`) | done: Android serves its own APK from `sourceDir` (file-backed stream), Windows/Linux from the packages bundled in APK assets (`assets/device-control/artifacts/`); same signed manifest, one-time download, TTL and stop; the APK grows by ~60 MB. Verified by unit/loopback tests (`androidApp` + `desktopTest`), **not yet on a physical device** |
 
 ## Phase 0 findings
 
@@ -204,23 +204,27 @@ Settings → General «Device agent» card rendering (Compose) and the notificat
 
 ## Package sharing (real artifacts, signed on the wire)
 
-`DevicePackageServer` and `DeviceManifestVerifier` publish a chosen artifact under a random one-time
-token URL with a short TTL and a manifest signed by the controller key;
-`DeviceManifestVerifier` checks the provisioning signature, the manifest signature, the artifact size
-and its SHA-256, so a tampered artifact is caught even over plain HTTP. One download is served
-exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired or revoked tokens
-answer `410`, unknown tokens `404`. `sharePayload(...)` is the variant whose bytes embed the
-provisioning block the manifest commits to.
+`DevicePackageServer` (jvmShared, NanoHTTPD carrier) and `DeviceManifestVerifier` publish a chosen
+artifact under a random one-time token URL with a short TTL and a manifest signed by the controller
+key; `DeviceManifestVerifier` checks the provisioning signature, the manifest signature, the
+artifact size and its SHA-256, so a tampered artifact is caught even over plain HTTP. One download
+is served exactly once (atomic flag; concurrent GETs get one `200` and one `410`), expired or
+revoked tokens answer `410`, unknown tokens `404`, and `stop()` closes live response streams and
+the request pool. The artifact travels as a `DevicePackagePayload` (size + SHA-256 + `openStream()`):
+a file-backed payload hashes the file in 64 KiB chunks and opens a fresh `FileInputStream` per
+download, so a 260 MB APK is never copied into a `ByteArray`. `shareProvisioned(...)` is the
+variant whose payload embeds the provisioning block the manifest commits to.
 
-`DeviceArtifactStore` reads the packages shipped next to the app
-(`~/.pots/device-control/artifacts`, overridable with `POTS_DEVICE_ARTIFACTS_DIR`): `manifest.json`
-lists `os`, `arch`, `filename`, `size`, `sha256`, `kind` (`tar.gz`, `deb`, `zip`, `apk`), `primary`
-and a note. `find(os)` picks the primary artifact for the OS (`universal` matches any arch, which is
-how the Android APK is catalogued); `read()` re-checks size and SHA-256 before any byte is served.
+`DeviceArtifactStore`/`DeviceArtifactSource` reads the packages shipped next to the app
+(`~/.pots/device-control/artifacts`, overridable with `POTS_DEVICE_ARTIFACTS_DIR`) or from the APK
+assets on Android: `manifest.json` lists `os`, `arch`, `filename`, `size`, `sha256`, `kind`
+(`tar.gz`, `deb`, `zip`, `apk`), `primary` and a note. `find(os)` picks the primary artifact for the
+OS (`universal` matches any arch, which is how the Android APK is catalogued); `read()` and
+`DeviceProvisionedPackage.buildToFile` re-check size and SHA-256 before any byte is served.
 
 `DesktopDeviceControlManager.shareInstaller(os) -> Result<DeviceInstallerShare>` (through
 `DeviceControlBridge`) takes the catalogued package and wraps it with a freshly signed provisioning
-block through `DevicePackageServer.sharePayload`:
+block through `DevicePackageServer.shareProvisioned`:
 
 - **Linux / Windows**: `DeviceProvisionedPackage` builds a ZIP named
   `pots-device-agent-<os>-<arch>-<version>-provisioned.zip` with the unchanged installer payload,
@@ -234,8 +238,53 @@ block through `DevicePackageServer.sharePayload`:
   message; macOS is deferred.
 
 `scripts/package-device-agent.sh` builds the packages, copies them into `dist/device-agent/`,
-hashes them and writes `manifest.json`. A live share keeps the artifact bytes in memory until
-download or expiry.
+hashes them and writes `manifest.json`. Desktop wraps the catalogued payload in memory until
+download or expiry; the Android manager builds its provisioned ZIPs to files under
+`files/device-control/share/` and serves every installer file-backed.
+
+### Android controller: installer sharing
+
+`AndroidDeviceControlManager` (androidMain, created by `createDeviceControlBridge()` with the app
+`Context` and the `files/device-control/` directory) extends the shared `DeviceControlManager` and
+overrides `shareInstaller(os)` / `stopSharing()`:
+
+- **Android** — the installed APK itself (`context.applicationInfo.sourceDir`), served file-backed
+  as `pots-device-agent-android.apk` (`os=android`, `arch=universal`, kind `apk`). The APK is
+  hashed in chunks at share time and streamed from disk; nothing is copied into assets or memory.
+  The provisioning block travels in the signed manifest; the receiving phone/TV installs the APK
+  and enrols through the `potsdevice://provision?data=...` deep link.
+- **Linux / Windows** — the primary packages bundled in APK assets under
+  `assets/device-control/artifacts/`: `manifest.json` (schema 1, version `3.26.0`) plus
+  `pots-device-agent-3.26.0-linux-amd64.tar.gz` (31 842 439 B, sha256
+  `062981d0d8d5d118e02d0d90a9816a01e471348a2fe97dfcc9c5fe808d2dd5f7`) and
+  `pots-device-agent-3.26.0-windows-amd64.zip` (29 681 524 B, sha256
+  `8737ed7187b9ba9512527b3e54553fb77a5cbe3000d5f2603d96006fbefe57d7`). The gzip bytes are stored in
+  the APK as `pots-device-agent-3.26.0-linux-amd64.tar.gz.bin` and linked from the catalog entry's
+  `asset` field: AAPT2 gunzips `*.gz` assets during packaging (a `.tar.gz` asset arrives as `.tar`
+  and would fail the catalog SHA-256), so the logical/served `filename` stays `.tar.gz` while the
+  stored alias avoids the `.gz` suffix. The asset is streamed into a provisioned ZIP under
+  `files/device-control/share/` while its size and SHA-256 are checked against the catalog, then
+  served file-backed with the same wrapper scripts as desktop; `stopSharing()` deletes the staged
+  files.
+- **No package for the picked OS** — `DeviceInstallerUnavailableException(os)` instead of the
+  generic platform error; the Settings screen shows a localized OS-specific message
+  (`device_control_share_os_unavailable`). macOS is hidden from the picker and never bundled.
+- **Networking** — `advertiseHost` is the LAN IPv4 (`DeviceControlManager.localLanIpv4()`), bind is
+  `0.0.0.0` with an ephemeral port; hashing, ZIP building and the HTTP server run off the main
+  thread (the Settings share button calls the bridge on `Dispatchers.IO`). Without a LAN address
+  the share fails with a clear message instead of handing out a loopback link.
+- **APK size** — the two bundled packages add ~60 MB to the APK (assets are committed under
+  `androidApp/src/main/assets/device-control/artifacts/`, the same pattern as the Piper model).
+  The Android APK is **not** duplicated there: it is served from `sourceDir`.
+- **Asset check** — `:androidApp:verifyDeviceControlAssets` (wired into `preBuild`) hashes the
+  bundled files against `manifest.json` and fails with a clear message when a package is missing
+  or drifted; the catalog must keep primary entries for both Linux and Windows.
+- **Limits / verification** — controller and target must share one LAN (plain HTTP + signed
+  manifest, no relay). Covered by `AndroidDeviceControlManagerTest` (androidApp, loopback) and
+  `DevicePackageServerTest`/`DevicePackagePayloadTest` (desktop); the APK sourceDir read, the
+  asset streaming and the share on a TV/phone pair are **not yet verified on a physical device**.
+  Android still needs a Wi-Fi multicast lock for mDNS discovery, which the controller bridge does
+  not hold (address-scan fallback).
 
 ## Pots Device Agent distribution (Linux, Windows, Android)
 
@@ -347,13 +396,13 @@ false)` and is the switch in Settings → Tools (see above).
 
 iOS and wasm have no controller implementation yet (`createDeviceControlBridge()` returns
 `null`, the Koin binding falls back to `UnsupportedDeviceControlBridge`); the Settings tab shows
-the honest «not available on this platform» card there. Android returns the
-shared `DeviceControlManager` stored under the app's files directory (`files/device-control/`):
+the honest «not available on this platform» card there. Android returns
+`AndroidDeviceControlManager` stored under the app's files directory (`files/device-control/`):
 discovery uses the same mDNS query (best effort — Android needs a Wi-Fi multicast lock, which
 this bridge does not hold yet) and falls back to the pinned TLS address scan, the registry and
-tool cache are the same code as desktop. The Android bridge does **not** expose
-`shareInstaller`: `DevicePackageServer` is built on the JDK HTTP server; sharing installers from
-Android is a follow-up.
+tool cache are the same code as desktop, and installer sharing serves the installed APK from
+`sourceDir` plus the Windows/Linux packages from APK assets (see «Android controller: installer
+sharing» above).
 
 ## Agent runtime and entry point (desktop JVM)
 
@@ -507,8 +556,9 @@ the address scan).
   admin / root. The Accessibility / MediaProjection / `app_*` / clipboard tools that this section
   used to list as missing are implemented (see «Android tool set» above, option B). Device-only
   checks for them are listed in «Not verified on a device».
-- **Android package sharing**: `DevicePackageServer` is desktop-only (JDK HTTP server); serving a
-  provisioned APK from a phone and the QR/download UI are not wired.
+- **Android package sharing**: implemented in 3.27 (`AndroidDeviceControlManager`, see «Android
+  controller: installer sharing»); only the on-device run on a physical phone/TV pair remains
+  unverified.
 - **Android controller identity in Keystore**: the controller key is an app-private file on
   Android; wrapping it with Android Keystore (as the agent key already is) is open.
 - **Android mDNS via NSD**: the shared `DeviceMdnsQuerier`/`Responder` use multicast sockets; on
@@ -581,11 +631,11 @@ the address scan).
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceMdns.kt` | DNS-SD codec, mDNS responder (agent) and querier (controller) |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentServer.kt` | Desktop mTLS HTTPS server (JDK `com.sun.net.httpserver`) |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceTools.kt` | Desktop tool registry and desktop `device_info`/`exec`/`files_*`/`process_list`/`network_info` |
-| `composeApp/src/desktopMain/.../devicecontrol/DevicePackageServer.kt` | One-time provisioned installer sharing over LAN (desktop) |
+| `composeApp/src/jvmShared/.../devicecontrol/DevicePackageServer.kt` | One-time LAN share server (NanoHTTPD, desktop + Android): signed manifest, streamed `DevicePackagePayload`, 200→410, TTL, stop closes streams |
 | `composeApp/src/desktopMain/.../devicecontrol/DesktopDeviceControlManager.kt` | Desktop controller manager: shared manager plus installer sharing |
 | `composeApp/src/desktopMain/.../devicecontrol/DeviceAgentRuntime.kt` | Desktop agent process body (`DeviceAgentRuntime`) and CLI entry point (`DeviceAgentMain`) |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceArtifactStore.kt` | Artifact catalog (`manifest.json`), `find(os)`/`read()` with size+SHA-256 checks |
-| `composeApp/src/desktopMain/.../devicecontrol/DeviceProvisionedPackage.kt` | Wraps a catalogued installer with provisioning into the served ZIP; raw APK for Android |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceArtifactStore.kt` | `DeviceArtifactSource` seam, artifact catalog (`manifest.json`), `find(os)`/`open()`/`read()` with size+SHA-256 checks |
+| `composeApp/src/jvmShared/.../devicecontrol/DeviceProvisionedPackage.kt` | Wraps a catalogued installer with provisioning into the served ZIP (in-memory `build` + streaming `buildToFile` with catalog check); raw APK for Android |
 | `device-agent/build.gradle.kts` | `:device-agent` module: shared agent sources, jar, jlink runtime, tar.gz/deb/Windows zip tasks |
 | `device-agent/packaging/linux/` | Launcher, `install.sh`/`uninstall.sh`, systemd units, `make-deb.sh` |
 | `device-agent/packaging/windows/` | `pots-device-agent.cmd`, `install.ps1`, `uninstall.ps1` |
@@ -612,7 +662,10 @@ the address scan).
 | `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceAgent.kt` | Android enrolment, Keystore AES-GCM key sealing (`AndroidKeystoreSecretBox`), root runner, status/prefs |
 | `composeApp/src/androidMain/.../devicecontrol/DeviceAgentService.kt` | Foreground service (`specialUse`) serving the Android agent with mDNS + multicast lock |
 | `composeApp/src/androidMain/.../devicecontrol/DeviceAgentBootReceiver.kt` | Restores the enabled/enrolled agent after reboot / package update |
-| `composeApp/src/androidMain/.../devicecontrol/DeviceControlBridge.android.kt` | Android controller bridge (`createDeviceControlBridge()` → shared `DeviceControlManager`) |
+| `composeApp/src/androidMain/.../devicecontrol/DeviceControlBridge.android.kt` | Android controller bridge (`createDeviceControlBridge()` → `AndroidDeviceControlManager` with `sourceDir` APK + APK assets) |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidDeviceControlManager.kt` | Android installer sharing: own APK from `sourceDir`, Linux/Windows provisioned from bundled assets, `DeviceInstallerUnavailableException` per OS |
+| `composeApp/src/androidMain/.../devicecontrol/AndroidAssetArtifactSource.kt` | Reads `assets/device-control/artifacts/manifest.json` and package streams from the APK assets |
+| `androidApp/src/main/assets/device-control/artifacts/` | Bundled Linux tar.gz (31 842 439 B, stored as `.tar.gz.bin` because AAPT2 gunzips `.gz` assets) + Windows zip (29 681 524 B) + `manifest.json`; verified by `:androidApp:verifyDeviceControlAssets` (preBuild) |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpHardeningTest.kt` | Rate limit `429`, concurrency cap, response cap, destructive audit |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceRateLimiterTest.kt` | Sliding-window semantics with a fake clock |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceAgentSocketServerTest.kt` | Loopback mTLS round trip of the Android carrier; foreign controller, wrong pin, plain HTTP refused |
@@ -633,6 +686,8 @@ the address scan).
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceMcpEndpointTest.kt` | Wire-level endpoint rules, annotations, audit, legacy handshake, legacy header routing, session TTL |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlPocTest.kt` | Phase 0 PoC: own controller finds and drives the agent; foreign controller and wrong pin are refused |
 | `composeApp/src/desktopTest/.../devicecontrol/DevicePackageServerTest.kt` | Manifest verification, one-time download (also concurrent), expiry |
+| `composeApp/src/desktopTest/.../devicecontrol/DevicePackagePayloadTest.kt` | File-backed payload (size/sha256/stream), stop closes live streams, streaming `buildToFile` vs in-memory build, tampered payload refused |
+| `androidApp/src/test/.../devicecontrol/AndroidDeviceControlManagerTest.kt` | Android share: APK from file, provisioned Linux/Windows ZIPs, tamper refusal, one-time 200→410, stop kills server, OS-specific unavailable error |
 | `composeApp/src/desktopTest/.../devicecontrol/DesktopDeviceControlManagerTest.kt` | Registry persistence, discovery, connect/call, disable, forget, foreign agent invisible |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlToolsTest.kt` | Agent tool names, read-only vs gated calls, forget confirmation |
 | `composeApp/src/desktopTest/.../devicecontrol/DeviceControlToolsGatingTest.kt` | `device_control` master toggle on/off through the real `buildAgentToolSet`, unavailable bridge, Tools-tab definitions |

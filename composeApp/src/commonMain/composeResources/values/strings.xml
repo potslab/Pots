@@ -1589,6 +1589,7 @@
     <string name="device_control_hide_qr">Stop sharing</string>
     <string name="device_control_share_starting">Preparing the package…</string>
     <string name="device_control_share_failed">Could not start sharing: %1$s</string>
+    <string name="device_control_share_os_unavailable">No installer for %1$s is bundled in this build</string>
     <string name="device_control_share_expires">The link is one-time and expires soon.</string>
     <string name="device_control_link_label">Download link (LAN)</string>
     <string name="device_control_copy_link">Copy link</string>

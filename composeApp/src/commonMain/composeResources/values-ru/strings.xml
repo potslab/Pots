@@ -1590,6 +1590,7 @@
     <string name="device_control_hide_qr">Остановить раздачу</string>
     <string name="device_control_share_starting">Готовим пакет…</string>
     <string name="device_control_share_failed">Не удалось начать раздачу: %1$s</string>
+    <string name="device_control_share_os_unavailable">Установщик для %1$s не встроен в эту сборку</string>
     <string name="device_control_share_expires">Ссылка одноразовая и скоро истечёт.</string>
     <string name="device_control_link_label">Ссылка на скачивание (LAN)</string>
     <string name="device_control_copy_link">Скопировать ссылку</string>
