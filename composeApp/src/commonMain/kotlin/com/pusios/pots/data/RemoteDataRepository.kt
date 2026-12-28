@@ -18,6 +18,27 @@ import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.camera.LocalLiteRTVisionDescriber
 import com.pusios.pots.camera.asAttachment
 import com.pusios.pots.compressImageBytes
+import com.pusios.pots.crowd.AgentRunOptions
+import com.pusios.pots.crowd.AgentRunProgress
+import com.pusios.pots.crowd.AgentRunRequest
+import com.pusios.pots.crowd.AgentRunResult
+import com.pusios.pots.crowd.AgentRunStats
+import com.pusios.pots.crowd.AgentRunner
+import com.pusios.pots.crowd.CrowdDispatcher
+import com.pusios.pots.crowd.CrowdEvent
+import com.pusios.pots.crowd.CrowdModelSnapshot
+import com.pusios.pots.crowd.CrowdPriority
+import com.pusios.pots.crowd.CrowdProfileSnapshot
+import com.pusios.pots.crowd.CrowdResultCard
+import com.pusios.pots.crowd.CrowdSettings
+import com.pusios.pots.crowd.CrowdSpawnRequest
+import com.pusios.pots.crowd.CrowdSpawnResult
+import com.pusios.pots.crowd.CrowdTask
+import com.pusios.pots.crowd.CrowdTaskPersistence
+import com.pusios.pots.crowd.CrowdTaskStatus
+import com.pusios.pots.crowd.CrowdTaskStore
+import com.pusios.pots.crowd.SubagentPromptBuilder
+import com.pusios.pots.crowd.createCrowdTaskPersistence
 import com.pusios.pots.currentPlatform
 import com.pusios.pots.data.HeadlessRunElement
 import com.pusios.pots.data.providers.buildAnthropicMessages
@@ -85,6 +106,7 @@ import com.pusios.pots.sms.SmsReader
 import com.pusios.pots.sms.SmsSendResult
 import com.pusios.pots.sms.SmsSender
 import com.pusios.pots.tools.CameraCaptureTool
+import com.pusios.pots.tools.CrowdTools
 import com.pusios.pots.tools.NotificationListenerController
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.tools.ToolActivation
@@ -106,15 +128,23 @@ import io.ktor.client.plugins.sse.SSE
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
@@ -348,8 +378,8 @@ class RemoteDataRepository(
      * has no tool section does not ignore tools — it fabricates their output, which is the
      * "local model answers with errors" report this gate exists for.
      */
-    private suspend fun localModelDeclaresTools(modelId: String): Boolean {
-        if (getLocalSafeTools().isEmpty()) return false
+    private suspend fun localModelDeclaresTools(modelId: String, tools: List<Tool> = getLocalSafeTools()): Boolean {
+        if (tools.isEmpty()) return false
         val supportsFunctionCalling = localInferenceEngine?.modelCapabilities(modelId)?.supportsFunctionCalling
         return LocalToolSelection.modelSupportsToolCalling(supportsFunctionCalling, modelId)
     }
@@ -416,6 +446,194 @@ class RemoteDataRepository(
 
     override fun getConfiguredServiceInstances(): List<ServiceInstance> = appSettings.getConfiguredServiceInstances()
         .filter { Service.fromId(it.serviceId) != null }
+
+    // ---- «Толпа»: queue, isolated runner, result delivery ---------------------------------
+
+    /**
+     * One heavy on-device engine exists per app (DI builds a single `localInferenceEngine`).
+     * Every local run — visible chat, silent asks and a crowd sub-agent — passes through this
+     * mutex, so a sub-agent never loads a second model alongside a chat turn.
+     */
+    private val localEngineMutex = Mutex()
+
+    // Background runs outlive a single chat turn; cancellation is per task inside the dispatcher.
+    private val crowdScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val crowdPersistence: CrowdTaskPersistence by lazy { createCrowdTaskPersistence(appSettings) }
+    private val crowdDispatcher: CrowdDispatcher by lazy {
+        CrowdDispatcher(
+            store = CrowdTaskStore(crowdPersistence),
+            runner = RepositoryAgentRunner(),
+            settings = { appSettings.getCrowdSettings() },
+            scope = crowdScope,
+            profilesProvider = { appSettings.getAgentProfiles() },
+            activeProfileProvider = { appSettings.getActiveAgentProfile() },
+            modelSnapshotProvider = { activeChatModelSnapshot() },
+            baseTuningProvider = { appSettings.getAgentTuning() },
+        )
+    }
+    private val completedCrowdResults = mutableSetOf<String>()
+
+    init {
+        // Restores persisted queue/partials and resumes pending work when the mode was left on.
+        if (appSettings.isCrowdEnabled()) {
+            crowdScope.launch { crowdDispatcher.start() }
+        }
+    }
+
+    override val crowdTasks: StateFlow<List<CrowdTask>> get() = crowdDispatcher.tasks
+    override val crowdEvents: SharedFlow<CrowdEvent> get() = crowdDispatcher.events
+
+    override fun getCrowdSettings(): CrowdSettings = appSettings.getCrowdSettings()
+
+    override fun setCrowdSettings(settings: CrowdSettings) {
+        val wasEnabled = appSettings.isCrowdEnabled()
+        appSettings.setCrowdSettings(settings)
+        if (wasEnabled != settings.enabled) {
+            // Off is the kill switch: queued tasks cancel, running ones cancel cooperatively.
+            crowdScope.launch { crowdDispatcher.onSettingsChanged() }
+        }
+    }
+
+    override fun resetCrowdSubPrompt() {
+        appSettings.resetCrowdSubPrompt()
+    }
+
+    override suspend fun spawnCrowdTask(request: CrowdSpawnRequest): CrowdSpawnResult {
+        ensureCrowdStarted()
+        return crowdDispatcher.spawn(request)
+    }
+
+    override fun listCrowdTasks(includeFinished: Boolean): List<CrowdTask> {
+        ensureCrowdStarted()
+        return crowdDispatcher.list(includeFinished)
+    }
+
+    override suspend fun cancelCrowdTask(taskId: String): Boolean {
+        ensureCrowdStarted()
+        return crowdDispatcher.cancel(taskId)
+    }
+
+    override suspend fun setCrowdTaskPriority(taskId: String, priority: CrowdPriority): Boolean {
+        ensureCrowdStarted()
+        return crowdDispatcher.setPriority(taskId, priority)
+    }
+
+    override suspend fun pendingCrowdResults(): List<CrowdResultCard> {
+        ensureCrowdStarted()
+        return crowdDispatcher.pendingResults().filter { it.taskId !in completedCrowdResults }
+    }
+
+    override suspend fun consumeCrowdResult(taskId: String): CrowdResultCard? {
+        ensureCrowdStarted()
+        val card = crowdDispatcher.consumeResult(taskId) ?: return null
+        completedCrowdResults += card.taskId
+        return card
+    }
+
+    /** Lazily boots the queue for a direct call when init ran with the mode off. */
+    private fun ensureCrowdStarted() {
+        if (!appSettings.isCrowdEnabled()) return
+        crowdScope.launch { crowdDispatcher.start() }
+    }
+
+    private fun activeChatModelSnapshot(): CrowdModelSnapshot? {
+        val instance = getConfiguredServiceInstances().firstOrNull() ?: return null
+        val service = Service.fromId(instance.serviceId) ?: return null
+        return CrowdModelSnapshot(
+            instanceId = instance.instanceId,
+            serviceId = service.id,
+            modelId = currentModelId().takeIf { it.isNotBlank() },
+        )
+    }
+
+    /**
+     * Runs one crowd task through the same provider/local path the visible chat uses, but in
+     * its own [History] (only the brief) and under a fixed tool allowlist. Nothing is written
+     * to [chatHistory] and the paired cube is not told about background tool calls.
+     */
+    private inner class RepositoryAgentRunner : AgentRunner {
+        override suspend fun run(request: AgentRunRequest, onProgress: (AgentRunProgress) -> Unit): AgentRunResult {
+            val snapshot = request.profileSnapshot
+            val soul = snapshot?.soulText?.takeIf { it.isNotBlank() } ?: getString(Res.string.default_soul)
+            val subPrompt = appSettings.getCrowdSettings().effectiveSubPrompt
+            val systemPrompt = SubagentPromptBuilder.build(soul = soul, subPrompt = subPrompt)
+            val allowedTools = subagentTools()
+            val allowlist = allowedTools.mapTo(mutableSetOf()) { it.schema.name }
+
+            val userContent = buildString {
+                append(request.brief)
+                request.context?.takeIf { it.isNotBlank() }?.let { append("\n\n## Контекст\n").append(it) }
+            }
+            val history = MutableStateFlow(listOf(History(role = History.Role.USER, content = userContent)))
+            val stats = AgentRunStats()
+            var tokensIn = 0
+            var tokensOut = 0
+            val options = AgentRunOptions(
+                tuning = request.tuning,
+                localSystemPrompt = systemPrompt,
+                toolsProvider = { allowedTools },
+                localToolsProvider = { allowedTools },
+                showToolFeedback = false,
+                sendCompanionToolCalls = false,
+                stats = stats,
+                onProgress = { progress ->
+                    tokensIn = maxOf(tokensIn, progress.tokensIn)
+                    tokensOut = maxOf(tokensOut, progress.tokensOut)
+                    onProgress(progress)
+                },
+            )
+            val entry = resolveSubagentEntry(snapshot?.model)
+            val taskConversationId = SUBAGENT_CONVERSATION_PREFIX + request.taskId
+            val turn = withContext(
+                ToolAllowlistElement(allowlist) +
+                    ConversationIdElement(taskConversationId),
+            ) {
+                // askWithService sets ModelExecutionElement and dispatches local vs cloud; the
+                // local branch honours `options.localSystemPrompt` instead of the chat prompt.
+                askWithService(
+                    service = entry.service,
+                    messages = history.value,
+                    systemPrompt = systemPrompt,
+                    instanceId = entry.instanceId,
+                    history = history,
+                    modelIdOverride = snapshot?.model?.modelId?.takeIf { it.isNotBlank() },
+                    options = options,
+                )
+            }
+            val usedTokensIn = turn.usage?.promptTokens?.takeIf { it > 0 } ?: tokensIn
+            val usedTokensOut = turn.usage?.completionTokens?.takeIf { it > 0 } ?: tokensOut
+            return AgentRunResult(
+                content = turn.content,
+                tokensIn = usedTokensIn,
+                tokensOut = usedTokensOut,
+                iterations = maxOf(1, stats.iterations),
+                toolCalls = stats.toolCalls,
+            )
+        }
+
+        private fun resolveSubagentEntry(model: CrowdModelSnapshot?): FallbackEntry {
+            if (model != null) {
+                val instances = getConfiguredServiceInstances()
+                val instance = instances.firstOrNull { it.instanceId == model.instanceId }
+                    ?: instances.firstOrNull { it.serviceId == model.serviceId }
+                val service = instance?.let { Service.fromId(it.serviceId) }
+                if (instance != null && service != null) return FallbackEntry(instance.instanceId, service)
+                throw IllegalStateException("Профиль требует сервис ${model.serviceId}, но он не настроен")
+            }
+            return getOrderedFallbackEntries().firstOrNull()
+                ?: throw IllegalStateException("Не настроен ни один сервис для суб-агента")
+        }
+    }
+
+    /**
+     * The sub-agent tool set: the user's enabled tools minus everything that cannot work
+     * without the visible UI or would break depth=1. Rebuilt on each run so a settings change
+     * applies to the next task.
+     */
+    private fun subagentTools(): List<Tool> {
+        val forbidden = CrowdTools.TOOL_NAMES + SUBAGENT_FORBIDDEN_TOOLS
+        return availableTools().filter { it.schema.name !in forbidden }
+    }
 
     override fun addConfiguredService(serviceId: String): ServiceInstance {
         val instanceId = appSettings.generateInstanceId(serviceId)
@@ -643,6 +861,17 @@ class RemoteDataRepository(
         systemPrompt: String?,
         instanceId: String,
         history: MutableStateFlow<List<History>> = chatHistory,
+        options: AgentRunOptions = AgentRunOptions.Default,
+    ): AssistantTurn = localEngineMutex.withLock {
+        askWithLocalEngineLocked(messages, systemPrompt, instanceId, history, options)
+    }
+
+    private suspend fun askWithLocalEngineLocked(
+        messages: List<History>,
+        systemPrompt: String?,
+        instanceId: String,
+        history: MutableStateFlow<List<History>>,
+        options: AgentRunOptions,
     ): AssistantTurn {
         val engine = localInferenceEngine
             ?: throw IllegalStateException("On-device inference not available on this platform")
@@ -684,10 +913,11 @@ class RemoteDataRepository(
         // maxRepeatedCalls gets an error result — with the default of 3 the first three calls
         // run and the fourth is refused; the model then has nothing new to wait for and
         // answers with what it has. The cap follows the same tuning the remote loop uses.
-        val maxRepeatedCalls = appSettings.getAgentTuning().maxRepeatedToolCalls
+        val maxRepeatedCalls = (options.tuning ?: appSettings.getAgentTuning()).maxRepeatedToolCalls
         val callCounts = mutableMapOf<String, Int>()
-        val localTools: List<LocalTool> = if (localModelDeclaresTools(model.id)) {
-            getLocalSafeTools().map { tool ->
+        val localToolCandidates = options.localToolsProvider?.invoke() ?: getLocalSafeTools()
+        val localTools: List<LocalTool> = if (localModelDeclaresTools(model.id, localToolCandidates)) {
+            localToolCandidates.map { tool ->
                 LocalTool(
                     name = tool.schema.name,
                     descriptionJsonString = localToolDescriptionJson(tool),
@@ -701,7 +931,8 @@ class RemoteDataRepository(
                                     "Do not call it again — answer with the information you already have.",
                             )
                         } else {
-                            runLocalToolWithUiFeedback(tool.schema.name, jsonArgs, history)
+                            options.stats.toolCalls += 1
+                            runLocalToolWithUiFeedback(tool.schema.name, jsonArgs, history, options)
                         }
                     },
                 )
@@ -762,6 +993,17 @@ class RemoteDataRepository(
         }
         // An empty turn used to be stored as an empty bubble with no explanation.
         if (result.text.isBlank()) throw LocalEmptyResponseException()
+        options.stats.iterations += 1
+        options.stats.lastText = result.text
+        options.onProgress?.invoke(
+            AgentRunProgress(
+                text = result.text,
+                iterations = options.stats.iterations,
+                toolCalls = options.stats.toolCalls,
+                tokensIn = result.promptTokens,
+                tokensOut = result.completionTokens,
+            ),
+        )
         // A frame the agent captured through camera_capture during this on-device turn joins
         // the history as an observation: the next turn hands the image to a vision model
         // (Attachment on a user row) or the honest text-only note. The live conversation
@@ -838,6 +1080,7 @@ class RemoteDataRepository(
         name: String,
         arguments: String,
         history: MutableStateFlow<List<History>>,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): String {
         val callId = "local-${Uuid.random()}"
         val executingId = Uuid.random().toString()
@@ -876,7 +1119,7 @@ class RemoteDataRepository(
                 toolErrorJson(e.message ?: "Tool execution failed")
             }
             val elapsed = Clock.System.now().toEpochMilliseconds() - startTime
-            if (elapsed < MIN_TOOL_DISPLAY_MS) {
+            if (options.showToolFeedback && elapsed < MIN_TOOL_DISPLAY_MS) {
                 delay(MIN_TOOL_DISPLAY_MS.milliseconds - elapsed.milliseconds)
             }
             history.update { h ->
@@ -911,13 +1154,14 @@ class RemoteDataRepository(
         instanceId: String,
         history: MutableStateFlow<List<History>> = chatHistory,
         modelIdOverride: String? = null,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): AssistantTurn = withContext(
         ModelExecutionElement(
             instanceId = instanceId,
             modelId = instanceCredentials(instanceId, service, modelIdOverride).modelId,
         ),
     ) {
-        askWithServiceInContext(service, messages, systemPrompt, instanceId, history, modelIdOverride)
+        askWithServiceInContext(service, messages, systemPrompt, instanceId, history, modelIdOverride, options)
     }
 
     private suspend fun askWithServiceInContext(
@@ -927,25 +1171,30 @@ class RemoteDataRepository(
         instanceId: String,
         history: MutableStateFlow<List<History>>,
         modelIdOverride: String?,
+        options: AgentRunOptions,
     ): AssistantTurn {
         if (service.isOnDevice) {
             // No retry: local-inference failures are deterministic, and this path mutates
             // chat history through tool execution, so a replay could re-run tools.
             // Re-fetch the system prompt with the CHAT_LOCAL variant — the caller
             // (`ask()`/`askWithTools()`) pre-fetched a CHAT_REMOTE prompt, but on-device
-            // needs the trimmed variant.
-            val localPrompt = getActiveSystemPrompt(SystemPromptVariant.CHAT_LOCAL)
-            return askWithLocalEngine(messages, localPrompt, instanceId, history)
+            // needs the trimmed variant. A sub-agent run pins its own prompt instead.
+            val localPrompt = options.localSystemPrompt ?: getActiveSystemPrompt(SystemPromptVariant.CHAT_LOCAL)
+            return askWithLocalEngine(messages, localPrompt, instanceId, history, options)
         }
 
         val creds = instanceCredentials(instanceId, service, modelIdOverride)
-        val tools = if (supportsTools(creds.modelId)) toolsForRequest() else emptyList()
-
-        if (tools.isEmpty()) {
-            return plainChat(service, creds, messages, systemPrompt, strictEmptyResponse = true)
+        val tools = if (supportsTools(creds.modelId)) {
+            options.toolsProvider?.invoke() ?: toolsForRequest()
+        } else {
+            emptyList()
         }
 
-        return handleOpenAICompatibleChatWithTools(service, creds, messages, ::toolsForRequest, systemPrompt, history)
+        if (tools.isEmpty()) {
+            return plainChat(service, creds, messages, systemPrompt, strictEmptyResponse = true, maxRetries = options.tuning?.maxApiRetries)
+        }
+
+        return handleOpenAICompatibleChatWithTools(service, creds, messages, options.toolsProvider ?: ::toolsForRequest, systemPrompt, history, options)
     }
 
     /**
@@ -993,8 +1242,9 @@ class RemoteDataRepository(
         requestTimeoutMs: Long? = null,
         retry: Boolean = true,
         strictEmptyResponse: Boolean = false,
+        maxRetries: Int? = null,
     ): AssistantTurn {
-        suspend fun <T> call(block: suspend () -> T): T = if (retry) retryApiCall(block) else block()
+        suspend fun <T> call(block: suspend () -> T): T = if (retry) retryApiCall(maxRetries, block) else block()
         val reasoningEffort = appSettings.getAgentTuning().reasoningEffort.apiValue
 
         return when (service) {
@@ -1407,6 +1657,7 @@ class RemoteDataRepository(
         toolsProvider: suspend () -> List<Tool>,
         systemPrompt: String? = null,
         history: MutableStateFlow<List<History>> = chatHistory,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): AssistantTurn {
         val contextWindowTokens = ModelCatalog.estimateContextWindow(credentials.modelId)
         val reasoningEffort = appSettings.getAgentTuning().reasoningEffort.apiValue
@@ -1423,7 +1674,7 @@ class RemoteDataRepository(
                 val declaredToolNames = tools.map { it.schema.name }.toSet()
                 val msgs = trimMessagesForContext(buildOpenAIMessages(service, history, systemPrompt, credentials.modelId, declaredToolNames), contextWindowTokens)
                 if (useResponsesApi) {
-                    val response = retryApiCall {
+                    val response = retryApiCall(options.tuning?.maxApiRetries) {
                         requests.openAIResponses(
                             service,
                             credentials,
@@ -1450,7 +1701,7 @@ class RemoteDataRepository(
                     )
                 }
                 val sessionId = activeConversationId()
-                val response = retryApiCall {
+                val response = retryApiCall(options.tuning?.maxApiRetries) {
                     requests.openAICompatibleChat(
                         service,
                         credentials,
@@ -1490,21 +1741,22 @@ class RemoteDataRepository(
             override suspend fun bailout(history: List<History>, systemPrompt: String?, reason: BailoutReason): String {
                 // Bailout sends no tools — strip historic tool_calls to satisfy strict validators.
                 val msgs = trimMessagesForContext(buildOpenAIMessages(service, history, systemPrompt, credentials.modelId, declaredToolNames = emptySet()), contextWindowTokens)
-                return makeFinalCallWithoutTools(service, credentials, msgs, reason, useResponsesApi)
+                return makeFinalCallWithoutTools(service, credentials, msgs, reason, useResponsesApi, options)
             }
 
             override val visionSupported: Boolean
                 get() = service.supportsImages && modelSupportsImages(credentials.modelId)
         }
-        return runToolLoop(strategy, systemPrompt, history)
+        return runToolLoop(strategy, systemPrompt, history, options)
     }
 
     private suspend fun runToolLoop(
         strategy: ToolLoopStrategy,
         systemPrompt: String?,
         history: MutableStateFlow<List<History>>,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): AssistantTurn {
-        val tuning = appSettings.getAgentTuning()
+        val tuning = options.tuning ?: appSettings.getAgentTuning()
         var iteration = 0
         val recentSignatures = mutableListOf<String>()
         val toolCallTimestamps = mutableListOf<Long>()
@@ -1537,6 +1789,17 @@ class RemoteDataRepository(
                 completionTokens += usage.completionTokens
                 totalTokens += usage.totalTokens
             }
+            options.stats.iterations = iteration
+            result.textContent.takeIf { it.isNotBlank() }?.let { options.stats.lastText = it }
+            options.onProgress?.invoke(
+                AgentRunProgress(
+                    text = options.stats.lastText,
+                    iterations = iteration,
+                    toolCalls = options.stats.toolCalls,
+                    tokensIn = lastPromptTokens,
+                    tokensOut = completionTokens,
+                ),
+            )
             if (result.toolCalls.isEmpty()) {
                 // For thinking-only turns, the reasoning text already became the content via
                 // `isContentFromReasoning`, so don't surface it again as a reasoning trace.
@@ -1573,7 +1836,9 @@ class RemoteDataRepository(
                 history,
                 tuning,
                 toolCallTimestamps,
+                options,
             )
+            options.stats.toolCalls += result.toolCalls.size
 
             history.update { h ->
                 buildList(h.size + toolResults.size) {
@@ -1751,6 +2016,7 @@ class RemoteDataRepository(
         messages: List<com.pusios.pots.network.dtos.openaicompatible.OpenAICompatibleChatRequestDto.Message>,
         reason: BailoutReason,
         useResponsesApi: Boolean = false,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): String {
         val reasoningEffort = appSettings.getAgentTuning().reasoningEffort.apiValue
         val bailoutMessages = messages.toMutableList().apply {
@@ -1762,7 +2028,7 @@ class RemoteDataRepository(
             )
         }
         if (useResponsesApi) {
-            val response = retryApiCall {
+            val response = retryApiCall(options.tuning?.maxApiRetries) {
                 requests.openAIResponses(
                     service,
                     credentials,
@@ -1774,7 +2040,7 @@ class RemoteDataRepository(
             return response.outputText.orEmpty()
         }
         val sessionId = activeConversationId()
-        val response = retryApiCall {
+        val response = retryApiCall(options.tuning?.maxApiRetries) {
             requests.openAICompatibleChat(
                 service,
                 credentials,
@@ -1796,6 +2062,7 @@ class RemoteDataRepository(
         history: MutableStateFlow<List<History>>,
         tuning: AgentTuning,
         toolCallTimestamps: MutableList<Long>,
+        options: AgentRunOptions = AgentRunOptions.Default,
     ): List<Triple<String, String, String>> {
         // Add all TOOL_EXECUTING indicators first
         val executingIds = toolCalls.map { Uuid.random().toString() }
@@ -1803,7 +2070,7 @@ class RemoteDataRepository(
             val (_, name, _) = toolCall
             // Tell the cube what the agent is doing, so the character mimes the
             // task instead of a generic shuffle. Once per call, before it runs.
-            sendCompanionTool(name)
+            if (options.sendCompanionToolCalls) sendCompanionTool(name)
             val toolDisplayName = toolExecutor.getToolDisplayName(name)
             history.update {
                 it.toMutableList().apply {
@@ -1846,7 +2113,7 @@ class RemoteDataRepository(
                 }
             }
             val elapsed = Clock.System.now().toEpochMilliseconds() - startTime
-            if (elapsed < MIN_TOOL_DISPLAY_MS) {
+            if (options.showToolFeedback && elapsed < MIN_TOOL_DISPLAY_MS) {
                 delay((MIN_TOOL_DISPLAY_MS - elapsed).milliseconds)
             }
             return results
@@ -1891,17 +2158,17 @@ class RemoteDataRepository(
     /**
      * Retries an API call with simple exponential backoff.
      */
-    private suspend fun <T> retryApiCall(block: suspend () -> T): T {
+    private suspend fun <T> retryApiCall(maxRetries: Int? = null, block: suspend () -> T): T {
         var lastException: Exception? = null
-        val maxRetries = appSettings.getAgentTuning().maxApiRetries
-        for (attempt in 0..maxRetries) {
+        val retries = maxRetries ?: appSettings.getAgentTuning().maxApiRetries
+        for (attempt in 0..retries) {
             try {
                 return block()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (isNonRetryableException(e)) throw e
                 lastException = e
-                if (attempt < maxRetries) {
+                if (attempt < retries) {
                     delay((attempt + 1).seconds)
                 }
             }
@@ -2560,6 +2827,12 @@ class RemoteDataRepository(
                 LOCAL_PROMPT_BUDGET_CHARS
             },
             cameraActive = cameraController?.state?.value?.let { it.enabled && it.supported } == true,
+            crowdEnabled = appSettings.isCrowdEnabled(),
+            crowdProfiles = if (appSettings.isCrowdEnabled() && appSettings.getCrowdSettings().useProfiles) {
+                appSettings.getAgentProfiles().map { CrowdProfileOption(it.id, it.name) }
+            } else {
+                emptyList()
+            },
         )
         val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring") {
             skillManager.getSkill("mini-app-authoring")
@@ -3244,6 +3517,24 @@ internal fun resolveAskInstance(instances: List<ServiceInstance>, instanceId: St
     }
     return instances.find { it.instanceId == instanceId } ?: throw ConfiguredInstanceNotFoundException(instanceId)
 }
+
+internal const val SUBAGENT_CONVERSATION_PREFIX = "subagent-"
+
+/**
+ * Tools a sub-agent never receives: they need the visible UI (forms, character, live camera,
+ * plaintext secret reveal) or would recurse into the crowd queue (spawn/list/cancel/priority).
+ */
+internal val SUBAGENT_FORBIDDEN_TOOLS: Set<String> = setOf(
+    "potsik",
+    "camera_capture",
+    "vault_request_form",
+    "vault_form_fill",
+    "vault_reveal",
+    "spawn_subagent",
+    "list_subagents",
+    "cancel_subagent",
+    "set_subagent_priority",
+)
 
 /**
  * Picks the model a service lands on when nothing is stored yet: the service's curated

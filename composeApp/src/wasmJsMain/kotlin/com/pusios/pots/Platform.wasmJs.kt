@@ -90,6 +90,7 @@ private object WebKoinHelper : KoinComponent {
         revealBridge = inject<VaultRevealBridge>().value,
         gate = inject<VaultGate>().value,
     )
+    val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
 actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
@@ -100,6 +101,7 @@ actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
     potsikStage = WebKoinHelper.potsikStage,
     miniAppRepository = WebKoinHelper.miniAppRepository,
     vault = WebKoinHelper.vault,
+    crowd = WebKoinHelper.crowd,
 )
 
 actual fun openUrl(url: String): Boolean = try {

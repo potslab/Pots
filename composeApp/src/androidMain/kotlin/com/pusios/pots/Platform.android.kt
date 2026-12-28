@@ -329,6 +329,7 @@ actual fun getAvailableTools(): List<Tool> {
         cameraController = cameraController,
         cameraFrameInbox = cameraFrameInbox,
         cameraDelivery = { dataRepository.cameraDeliveryInfo() },
+        crowd = dataRepository,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value

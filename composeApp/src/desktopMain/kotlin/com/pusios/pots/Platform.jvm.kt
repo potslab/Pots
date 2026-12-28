@@ -188,6 +188,7 @@ actual fun getAvailableTools(): List<Tool> {
         miniAppRepository = miniAppRepository,
         vault = vault,
         deviceControl = deviceControl,
+        crowd = dataRepository,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value

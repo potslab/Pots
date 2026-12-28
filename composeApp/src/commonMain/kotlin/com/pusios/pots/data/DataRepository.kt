@@ -2,6 +2,7 @@ package com.pusios.pots.data
 
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
+import com.pusios.pots.crowd.CrowdController
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
@@ -38,7 +39,7 @@ enum class TurnOrigin {
     COMPANION,
 }
 
-interface DataRepository {
+interface DataRepository : CrowdController {
     val chatHistory: StateFlow<List<History>>
     val agentProfiles: StateFlow<List<AgentProfile>>
     val activeAgentProfileId: StateFlow<String>

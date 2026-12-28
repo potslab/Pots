@@ -360,6 +360,14 @@
     <string name="tool_open_url_description">Open a URL or link on the device</string>
     <string name="tool_potsik_name">Потсик</string>
     <string name="tool_potsik_description">Play the character\'s animations and move him around the screen</string>
+    <string name="tool_crowd_spawn_name">Spawn Sub-agent</string>
+    <string name="tool_crowd_spawn_description">Delegate a task to an asynchronous sub-agent; returns immediately</string>
+    <string name="tool_crowd_list_name">List Sub-agents</string>
+    <string name="tool_crowd_list_description">List active, waiting and recently finished sub-agents</string>
+    <string name="tool_crowd_cancel_name">Cancel Sub-agent</string>
+    <string name="tool_crowd_cancel_description">Cancel a queued or running sub-agent task</string>
+    <string name="tool_crowd_priority_name">Sub-agent Priority</string>
+    <string name="tool_crowd_priority_description">Change the queue priority of a sub-agent task</string>
     <string name="tool_web_search_name">Web Search</string>
     <string name="tool_web_search_description">Search the web for current information</string>
     <string name="tool_fetch_url_name">Fetch URL</string>
@@ -738,6 +746,7 @@
     <string name="settings_import_section_tools">Tools</string>
     <string name="settings_import_section_mcp">MCP Servers</string>
     <string name="settings_import_section_conversations">Conversations</string>
+    <string name="settings_import_section_crowd">Crowd</string>
     <string name="snackbar_undo">Undo</string>
     <string name="snackbar_memory_deleted">Memory deleted</string>
     <string name="snackbar_task_cancelled">Task cancelled</string>

@@ -40,6 +40,7 @@ enum class ImportSection {
     TOOLS,
     MCP,
     CONVERSATIONS,
+    CROWD,
 }
 
 enum class ThemeMode {
@@ -156,6 +157,11 @@ fun detectExportableSections(json: JsonObject): Map<ImportSection, String?> {
         sections[ImportSection.CONVERSATIONS] = "${conversations.size}"
     }
 
+    // The crowd section carries only user choices; defaults alone are not "exportable data".
+    if (json["crowd_enabled"] != null && json["crowd_enabled"]?.jsonPrimitive?.content?.toBoolean() == true) {
+        sections[ImportSection.CROWD] = null
+    }
+
     return sections
 }
 
@@ -210,6 +216,9 @@ fun detectImportSections(json: JsonObject): Map<ImportSection, String?> {
             null
         }
         sections[ImportSection.CONVERSATIONS] = count?.let { "$it" }
+    }
+    if (json["crowd_enabled"] != null || json["crowd_sub_prompt"] != null) {
+        sections[ImportSection.CROWD] = null
     }
     return sections
 }

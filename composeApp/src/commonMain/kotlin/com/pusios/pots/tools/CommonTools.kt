@@ -256,7 +256,8 @@ object CommonTools {
         NotificationTools.notificationToolDefinitions +
         listOf(PotsikTool.toolInfo, MiniAppDbTool.toolInfo) +
         MediaTools.toolInfos() +
-        SecurityTools.toolInfos
+        SecurityTools.toolInfos +
+        CrowdTools.toolDefinitions
 
     fun getCommonTools(appSettings: AppSettings): List<Tool> = buildList {
         if (appSettings.isToolEnabled(localTimeTool.schema.name)) {

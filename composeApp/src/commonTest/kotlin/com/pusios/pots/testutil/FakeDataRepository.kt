@@ -4,6 +4,13 @@ import com.pusios.pots.build.SandboxHermes
 import com.pusios.pots.build.SandboxHermesApi
 import com.pusios.pots.build.WebPanelPreferences
 import com.pusios.pots.camera.asAttachment
+import com.pusios.pots.crowd.CrowdEvent
+import com.pusios.pots.crowd.CrowdPriority
+import com.pusios.pots.crowd.CrowdResultCard
+import com.pusios.pots.crowd.CrowdSettings
+import com.pusios.pots.crowd.CrowdSpawnRequest
+import com.pusios.pots.crowd.CrowdSpawnResult
+import com.pusios.pots.crowd.CrowdTask
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
@@ -55,6 +62,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -1075,4 +1083,33 @@ class FakeDataRepository : DataRepository {
     override suspend fun importLocalModel(source: PlatformFile): ModelImportResult = ModelImportResult.Failure(ModelImportError.COPY_FAILED)
     override fun cancelLocalModelImport() {}
     override suspend fun deleteLocalModel(modelId: String) {}
+
+    // «Толпа» — inert defaults; UI tests that need the queue use a real dispatcher fake.
+    private var crowdSettings = CrowdSettings()
+    private val _crowdTasks = MutableStateFlow<List<CrowdTask>>(emptyList())
+    override val crowdTasks: StateFlow<List<CrowdTask>> = _crowdTasks
+    private val _crowdEvents = MutableSharedFlow<CrowdEvent>(extraBufferCapacity = 16)
+    override val crowdEvents: kotlinx.coroutines.flow.SharedFlow<CrowdEvent> = _crowdEvents
+
+    override fun getCrowdSettings(): CrowdSettings = crowdSettings
+
+    override fun setCrowdSettings(settings: CrowdSettings) {
+        crowdSettings = settings
+    }
+
+    override fun resetCrowdSubPrompt() {
+        crowdSettings = crowdSettings.copy(subPrompt = CrowdSettings.DEFAULT_SUB_PROMPT)
+    }
+
+    override suspend fun spawnCrowdTask(request: CrowdSpawnRequest): CrowdSpawnResult = CrowdSpawnResult.failure("crowd_disabled")
+
+    override fun listCrowdTasks(includeFinished: Boolean): List<CrowdTask> = _crowdTasks.value.filter { includeFinished || !it.isFinished }
+
+    override suspend fun cancelCrowdTask(taskId: String): Boolean = false
+
+    override suspend fun setCrowdTaskPriority(taskId: String, priority: CrowdPriority): Boolean = false
+
+    override suspend fun pendingCrowdResults(): List<CrowdResultCard> = emptyList()
+
+    override suspend fun consumeCrowdResult(taskId: String): CrowdResultCard? = null
 }

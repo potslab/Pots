@@ -155,6 +155,7 @@ private object IosKoinHelper : KoinComponent {
         revealBridge = inject<VaultRevealBridge>().value,
         gate = inject<VaultGate>().value,
     )
+    val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
 actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
@@ -166,6 +167,7 @@ actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
     emailStore = IosKoinHelper.emailStore,
     miniAppRepository = IosKoinHelper.miniAppRepository,
     vault = IosKoinHelper.vault,
+    crowd = IosKoinHelper.crowd,
 )
 
 @Suppress("CAST_NEVER_SUCCEEDS")

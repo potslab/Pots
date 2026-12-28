@@ -27,6 +27,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.compose.resources.getString
+import kotlin.coroutines.coroutineContext
 
 private const val MAX_TOOL_RESULT_LENGTH = 20_000
 
@@ -60,6 +61,15 @@ class ToolExecutor(
                 "Unknown tool: $name. Call find_tools to search the enabled tools, " +
                     "or list_tools for the whole index.",
             )
+
+        // A sub-agent run carries an allowlist: tools outside it (spawn_subagent, UI-interactive
+        // tools) are refused before the lazy gate could activate them.
+        val allowlist = coroutineContext[ToolAllowlistElement]
+        if (allowlist != null && name !in allowlist.names) {
+            return toolErrorJson(
+                "Tool '$name' is not available to a sub-agent. If you need a user decision, return it to the main agent instead.",
+            )
+        }
 
         // Lazy delivery ships an index, not every schema: a tool the model never saw must be
         // described first. Without this gate a hallucinated call would run a tool the user's

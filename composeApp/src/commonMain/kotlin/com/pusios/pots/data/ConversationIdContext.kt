@@ -17,6 +17,15 @@ class HeadlessRunElement : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<HeadlessRunElement>
 }
 
+/**
+ * Restricts which tools may run in this coroutine. A sub-agent run carries the exact set its
+ * prompt handed to the model, so a hallucinated call to a forbidden tool (spawn_subagent, a
+ * UI-interactive tool) is refused even if the global tool list contains it.
+ */
+class ToolAllowlistElement(val names: Set<String>) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ToolAllowlistElement>
+}
+
 suspend fun currentConversationIdOrNull(): String? = coroutineContext[ConversationIdElement]?.conversationId
 
 suspend fun currentIsHeadlessRun(): Boolean = coroutineContext[HeadlessRunElement] != null

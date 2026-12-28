@@ -9,6 +9,7 @@ import com.pusios.pots.data.Attachment
 import com.pusios.pots.data.EmailStore
 import com.pusios.pots.data.MemoryStore
 import com.pusios.pots.data.TaskStore
+import com.pusios.pots.data.isCrowdEnabled
 import com.pusios.pots.data.miniapp.MiniAppRepository
 import com.pusios.pots.data.vault.VaultToolDependencies
 import com.pusios.pots.data.vault.VaultTools
@@ -57,6 +58,9 @@ fun buildAgentToolSet(
     cameraDelivery: (() -> com.pusios.pots.camera.CameraDeliveryInfo)? = null,
     // Controller-side device control (LAN MCP agents); null where the platform lacks it.
     deviceControl: DeviceControlBridge? = null,
+    // The «Толпа» queue controller; null before crowd wiring exists. Tools register only while
+    // the crowd mode is switched on.
+    crowd: com.pusios.pots.crowd.CrowdController? = null,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
     addAll(CommonTools.getCommonTools(appSettings))
@@ -185,6 +189,12 @@ fun buildAgentToolSet(
         appSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled = false)
     ) {
         addAll(DeviceControlTools.create(deviceControl, mcpServerManager.gate))
+    }
+
+    // «Толпа»: the main agent's handle on the sub-agent queue. Off while the mode is disabled;
+    // a sub-agent never receives these names (its allowlist forbids them).
+    if (crowd != null && appSettings.isCrowdEnabled()) {
+        addAll(CrowdTools.getCrowdTools(crowd, appSettings))
     }
 
     platformExtras()
