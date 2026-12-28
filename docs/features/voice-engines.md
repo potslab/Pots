@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-27 (GigaAM v4 quality fix 3.26: 30 s windows, 1.2 s pause cut, speech-run predicate — windows without 6 bright frames in a row are never decoded, decode worker thread)
+**Last verified:** 2026-12-28 (3.27: cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
@@ -16,7 +16,9 @@ Settings → General → Озвучивание offers three engines:
 - **Системный** — the platform TTS through `nl.marc-apps:tts`, as before.
 - **Piper (офлайн)** — the bundled offline voice, the default for a fully
   offline phone.
-- **Облачный** — a placeholder for a future cloud voice.
+- **Облачный (TTS)** — a cloud voice from a configured media service that
+  exposes TTS models (PlusVibe / PlusVibeReserve / GPTunnel family). Synthesis
+  is paid and runs only on a button press or when the chat actually speaks.
 
 ### The bundled voice: Ирина
 
@@ -44,13 +46,74 @@ The Settings card shows the voice (Ирина, русский), notes that it is
 and works without internet, and offers a test button that speaks a short
 phrase through exactly the same engine the chat uses.
 
+### The cloud voice (3.27)
+
+The Cloud card picks a provider, a model and a voice; the selected triple is
+stored in `AppSettings` (`tts_cloud_service_instance_id`, `tts_cloud_model`,
+`tts_cloud_voice`). The provider list is built from the **capability**, not
+from fixed service ids: `MediaProvider.supportsTts` is `true` for PlusVibe,
+PlusVibeReserve and Gptunnel, and `ttsServiceChoices` keeps only configured
+service instances whose provider reports it. Zero candidates → the card says
+«Добавьте сервис с TTS в Настройки → Сервисы»; one → it is shown and used
+automatically; several → a dropdown. A saved instance that no longer exists
+falls back to the first suitable one. The provider list and the effective
+choice are recomputed whenever the service list changes (add/remove/reorder in
+Настройки → Сервисы), so edits there reach the card without a restart; the
+saved model and voice are dropped when the effective provider changes.
+
+Catalogs are **not** fetched when the screen opens. `Загрузить модели` calls
+`provider.listModels(apiKey)` and keeps models where `kind == Audio`,
+`task` is `tts` (case-insensitive), `generationAvailable != false` and at
+least one select parameter offers voice options; clone models whose `voice` /
+`voice_id` is free text, dialogue models without options and non-TTS audio
+(music, ASR) are never offered. `Загрузить голоса` refreshes the catalog of the
+same provider (the button is the reload), takes the chosen model's card and
+extracts the voice parameter: key `voice` when present, otherwise the first
+key containing `voice` with options — so the aggregated `tts` model uses its
+3-value `voice` list and never mixes in `gemini_voice`/`minimax_voice`. The
+saved voice is kept while listed, otherwise the model's default or the first
+option. Changing the provider resets model, voice and both lists; changing the
+model resets the voice and its list.
+
+Synthesis (`ui/tts/CloudTextToSpeech.kt`) re-reads the target on every call,
+caches the provider catalog per `instance:model` for the lifetime of the engine
+(`App` recreates it when engine/provider/model/voice change or the configured
+service list revision bumps, so a service added or removed mid-session takes
+effect at once), builds a
+`MediaJobRequest` with the voice under its own key verbatim and
+`response_format = mp3` when the model offers an mp3 option (otherwise the
+provider default), then runs the same quote-then-submit path as the media
+studio (`quoteBeforeSubmit`): a quote only when the model is metered or the
+provider quotes every job, `quoteId`/`maxPriceRub` passed to submit, polling
+with 1 s → 3 s backoff that checks cancellation, `downloadResult` on success.
+A provider/network error is logged and returns control — it never crashes the
+chat and never falls back to another voice. When Cloud is chosen but no
+target is configured (or playback is unsupported on the platform), the engine
+resolves to `null`: the chat's read-aloud calls become silent no-ops instead of
+speaking with the platform voice, and the settings card says
+«Выберите модель и голос, чтобы включить облачную озвучку».
+
+Long answers are cut inside the engine to `MAX_CLOUD_SPEECH_CHUNK_CHARS = 1000`
+by sentence boundaries with a word-boundary fallback for an over-long
+sentence; `say` blocks until a piece finishes, and `stop()` bumps
+`stopGeneration`, cancels the in-flight job and pauses playback, so the next
+chunk is never synthesized. Playback goes through `MediaAudioEngine`
+(desktop JLayer/WAV, Android `MediaPlayer`; iOS/wasmJs have no embedded player
+and report `isSupported = false`). The rate/pitch sliders are hidden for the
+cloud voice because the provider renders the voice as-is, and the card says
+so. `Проверить голос` is the only button that synthesizes without the chat —
+a paid request fired only by the user's press; its result/error shows on the
+card.
+
 ### Scope and fallback
 
 Piper is Android-only in this phase. Everywhere else, and whenever the bundled
 voice cannot be loaded, the app silently falls back to the system voice — a
 Piper setting never leaves the app mute. When Piper is the chosen engine, the
 cube dialogue (`audio_down` packets for the companion device) is synthesized
-with Piper as well, falling back to the system engine if Piper fails.
+with Piper as well, falling back to the system engine if Piper fails. Cloud is
+deliberately different: an unconfigured or failed cloud voice is **not**
+replaced by another voice.
 
 ## Speech recognition (STT)
 
@@ -208,7 +271,13 @@ redistribution of the Android build.
 | File | Purpose |
 |---|---|
 | `composeApp/src/commonMain/.../ui/tts/PotsTextToSpeech.kt` | Engine-independent speaking interface + engine resolution |
-| `composeApp/src/commonMain/.../ui/tts/SpeechChunks.kt` | Long-answer chunking shared by both engines |
+| `composeApp/src/commonMain/.../ui/tts/SpeechChunks.kt` | Long-answer chunking shared by all engines (native 3000, cloud 1000) |
+| `composeApp/src/commonMain/.../ui/tts/CloudTextToSpeech.kt` | Cloud TTS engine: catalog lookup, quote→submit→poll→download, chunking, playback, stop/close |
+| `composeApp/src/commonMain/.../media/CloudTtsCatalog.kt` | Cloud TTS catalog rules (`cloudTtsModels`, voice key/options, `buildCloudTtsOpts`, `CloudTtsSettings`) |
+| `composeApp/src/commonMain/.../media/MediaJobRunner.kt` | Shared quote-before-submit helper and `runMediaJob` poll loop for the media studio and cloud TTS |
+| `composeApp/src/commonMain/.../ui/settings/CloudTtsSettings.kt` | Cloud TTS settings UI: provider/model/voice pickers, load/test buttons, statuses |
+| `composeApp/src/commonMain/.../media/MediaServiceResolver.kt` | `ttsServiceChoices` / `activeTtsService` / `pickTtsService` — provider selected by `supportsTts` |
+| `composeApp/src/commonMain/.../App.kt` | Rebuilds the cloud engine when the engine/provider/model/voice settings or the configured service list revision (`AppSettings.configuredServicesRevisionFlow`) change |
 | `composeApp/src/androidMain/.../speech/piper/PiperTextToSpeech.kt` | Piper engine: sherpa-onnx + phonemizer + audio streaming (`StreamingCallback` must stay an explicit class for JNI) |
 | `composeApp/src/androidMain/.../speech/piper/PiperVoices.kt` | Asset install and location of bundled Piper voices |
 | `composeApp/proguard-rules.pro` | Keep rules for sherpa-onnx, piper-phonemize and the streaming callback |

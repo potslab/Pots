@@ -10,6 +10,13 @@ package com.pusios.pots.media
  *  - poll politely (catalog docs recommend 3–5 s → 30 s backoff).
  */
 interface MediaProvider {
+    /**
+     * True when the provider exposes text-to-speech models (`kind=audio`,
+     * `task=tts` with selectable voices). The Cloud TTS settings pick a
+     * provider by this capability, never by a hard-coded service id.
+     */
+    val supportsTts: Boolean get() = false
+
     /** Catalog of image/video models with prices; public for most providers (no key needed). */
     suspend fun listModels(apiKey: String): List<MediaModel>
 

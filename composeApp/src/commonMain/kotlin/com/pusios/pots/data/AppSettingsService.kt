@@ -80,6 +80,7 @@ fun AppSettings.setConfiguredServiceInstances(instances: List<ServiceInstance>) 
         },
     )
     settings.putString(KEY_CONFIGURED_SERVICES, jsonArray.toString())
+    bumpConfiguredServicesRevision()
 }
 
 // Per-instance settings (API key, model, base URL)

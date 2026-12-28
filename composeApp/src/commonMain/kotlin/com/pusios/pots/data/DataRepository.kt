@@ -275,6 +275,12 @@ interface DataRepository : CrowdController {
     fun setTtsRate(rate: Float)
     fun getTtsPitch(): Float
     fun setTtsPitch(pitch: Float)
+    fun getTtsCloudServiceInstanceId(): String
+    fun setTtsCloudServiceInstanceId(instanceId: String)
+    fun getTtsCloudModel(): String
+    fun setTtsCloudModel(model: String)
+    fun getTtsCloudVoice(): String
+    fun setTtsCloudVoice(voice: String)
 
     // Speech recognition (STT)
     fun getSttEngine(): com.pusios.pots.data.SttEngine

@@ -61,6 +61,7 @@ import pots.composeapp.generated.resources.settings_theme_light
 import pots.composeapp.generated.resources.settings_theme_oled
 import pots.composeapp.generated.resources.settings_theme_system
 import pots.composeapp.generated.resources.settings_tts
+import pots.composeapp.generated.resources.settings_tts_cloud_rate_pitch_unavailable
 import pots.composeapp.generated.resources.settings_tts_description
 import pots.composeapp.generated.resources.settings_tts_engine
 import pots.composeapp.generated.resources.settings_tts_engine_cloud
@@ -130,18 +131,7 @@ internal fun GeneralContent(uiState: SettingsUiState, actions: SettingsActions) 
                 )
             }
             SettingsCard {
-                TtsSection(
-                    engine = uiState.ttsEngine,
-                    systemVoice = uiState.ttsSystemVoice,
-                    rate = uiState.ttsRate,
-                    pitch = uiState.ttsPitch,
-                    isTestingPiperVoice = uiState.isTestingPiperVoice,
-                    onChangeEngine = actions.onChangeTtsEngine,
-                    onChangeSystemVoice = actions.onChangeTtsSystemVoice,
-                    onChangeRate = actions.onChangeTtsRate,
-                    onChangePitch = actions.onChangeTtsPitch,
-                    onTestPiperVoice = actions.onTestPiperVoice,
-                )
+                TtsSection(uiState, actions)
             }
             SettingsCard {
                 SttSection(
@@ -295,18 +285,8 @@ private fun AppLanguagePicker(
 }
 
 @Composable
-private fun TtsSection(
-    engine: TtsEngine,
-    systemVoice: String,
-    rate: Float,
-    pitch: Float,
-    isTestingPiperVoice: Boolean,
-    onChangeEngine: (TtsEngine) -> Unit,
-    onChangeSystemVoice: (String) -> Unit,
-    onChangeRate: (Float) -> Unit,
-    onChangePitch: (Float) -> Unit,
-    onTestPiperVoice: () -> Unit,
-) {
+internal fun TtsSection(uiState: SettingsUiState, actions: SettingsActions) {
+    val engine = uiState.ttsEngine
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = stringResource(Res.string.settings_tts),
@@ -330,7 +310,7 @@ private fun TtsSection(
         )
         engineOptions.forEach { (option, label, description) ->
             Card(
-                onClick = { if (option != TtsEngine.Cloud) onChangeEngine(option) },
+                onClick = { actions.onChangeTtsEngine(option) },
                 colors = CardDefaults.cardColors(
                     containerColor = if (engine == option) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                 ),
@@ -344,7 +324,6 @@ private fun TtsSection(
                     androidx.compose.material3.RadioButton(
                         selected = engine == option,
                         onClick = null,
-                        enabled = option != TtsEngine.Cloud,
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -361,8 +340,8 @@ private fun TtsSection(
 
         when (engine) {
             TtsEngine.Native -> NativeVoicePicker(
-                selectedVoice = systemVoice,
-                onChangeVoice = onChangeSystemVoice,
+                selectedVoice = uiState.ttsSystemVoice,
+                onChangeVoice = actions.onChangeTtsSystemVoice,
             )
 
             TtsEngine.Piper -> {
@@ -384,10 +363,10 @@ private fun TtsSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = onTestPiperVoice, enabled = !isTestingPiperVoice) {
+                    TextButton(onClick = actions.onTestPiperVoice, enabled = !uiState.isTestingPiperVoice) {
                         Text(
                             stringResource(
-                                if (isTestingPiperVoice) {
+                                if (uiState.isTestingPiperVoice) {
                                     Res.string.settings_tts_piper_testing
                                 } else {
                                     Res.string.settings_tts_piper_test
@@ -398,19 +377,50 @@ private fun TtsSection(
                 }
             }
 
-            TtsEngine.Cloud -> Unit
+            TtsEngine.Cloud -> CloudTtsSection(
+                providers = uiState.ttsCloudProviders,
+                providerId = uiState.ttsCloudProviderId,
+                models = uiState.ttsCloudModels,
+                model = uiState.ttsCloudModel,
+                voices = uiState.ttsCloudVoices,
+                voice = uiState.ttsCloudVoice,
+                modelsLoaded = uiState.ttsCloudModelsLoaded,
+                modelsError = uiState.ttsCloudModelsError,
+                isLoadingModels = uiState.isLoadingCloudTtsModels,
+                voicesLoaded = uiState.ttsCloudVoicesLoaded,
+                voicesError = uiState.ttsCloudVoicesError,
+                isLoadingVoices = uiState.isLoadingCloudTtsVoices,
+                isTesting = uiState.isTestingCloudVoice,
+                testError = uiState.cloudTtsTestError,
+                onSelectProvider = actions.onChangeTtsCloudProvider,
+                onLoadModels = actions.onLoadCloudTtsModels,
+                onSelectModel = actions.onChangeTtsCloudModel,
+                onLoadVoices = actions.onLoadCloudTtsVoices,
+                onSelectVoice = actions.onChangeTtsCloudVoice,
+                onTestVoice = actions.onTestCloudTtsVoice,
+            )
         }
 
-        RatePitchSlider(
-            label = stringResource(Res.string.settings_tts_rate),
-            value = rate,
-            onChange = onChangeRate,
-        )
-        RatePitchSlider(
-            label = stringResource(Res.string.settings_tts_pitch),
-            value = pitch,
-            onChange = onChangePitch,
-        )
+        // Rate and pitch are platform TTS knobs; a cloud voice speaks as the
+        // provider renders it, so the sliders are hidden rather than lying.
+        if (engine == TtsEngine.Cloud) {
+            Text(
+                text = stringResource(Res.string.settings_tts_cloud_rate_pitch_unavailable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            RatePitchSlider(
+                label = stringResource(Res.string.settings_tts_rate),
+                value = uiState.ttsRate,
+                onChange = actions.onChangeTtsRate,
+            )
+            RatePitchSlider(
+                label = stringResource(Res.string.settings_tts_pitch),
+                value = uiState.ttsPitch,
+                onChange = actions.onChangeTtsPitch,
+            )
+        }
     }
 }
 

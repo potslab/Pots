@@ -55,6 +55,16 @@ data class ConfiguredServiceEntry(
     val balance: ProviderBalance? = null,
 )
 
+/**
+ * One configured TTS-capable service offered in the Cloud voice settings.
+ * Nothing secret rides here — only the instance id and the service title.
+ */
+@Immutable
+data class CloudTtsProviderOption(
+    val instanceId: String,
+    val title: String,
+)
+
 enum class ConnectionStatus {
     Unknown,
     Checking,
@@ -171,6 +181,21 @@ data class SettingsUiState(
     val ttsRate: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
     val isTestingPiperVoice: Boolean = false,
+    val ttsCloudProviders: ImmutableList<CloudTtsProviderOption> = persistentListOf(),
+    /** Effective provider instance: the saved one while valid, otherwise the first suitable service. */
+    val ttsCloudProviderId: String = "",
+    val ttsCloudModels: ImmutableList<String> = persistentListOf(),
+    val ttsCloudModelsLoaded: Boolean = false,
+    val ttsCloudModelsError: Boolean = false,
+    val isLoadingCloudTtsModels: Boolean = false,
+    val ttsCloudModel: String = "",
+    val ttsCloudVoices: ImmutableList<String> = persistentListOf(),
+    val ttsCloudVoicesLoaded: Boolean = false,
+    val ttsCloudVoicesError: Boolean = false,
+    val isLoadingCloudTtsVoices: Boolean = false,
+    val ttsCloudVoice: String = "",
+    val isTestingCloudVoice: Boolean = false,
+    val cloudTtsTestError: Boolean = false,
     val sttEngine: com.pusios.pots.data.SttEngine = com.pusios.pots.data.SttEngine.Vosk,
     val sttVoskModel: String = com.pusios.pots.data.AppSettings.DEFAULT_STT_VOSK_MODEL,
     val sttNeuralModel: String = com.pusios.pots.data.AppSettings.DEFAULT_STT_NEURAL_MODEL,

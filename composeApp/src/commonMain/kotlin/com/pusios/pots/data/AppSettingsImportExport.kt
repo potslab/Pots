@@ -199,6 +199,7 @@ fun AppSettings.importFromJson(
     if (ImportSection.SERVICES in sections) {
         try {
             settings.putString(KEY_CONFIGURED_SERVICES, json["configured_services"]?.toString() ?: "")
+            bumpConfiguredServicesRevision()
             settings.putString(KEY_CURRENT_SERVICE_ID, json["current_service_id"]?.jsonPrimitive?.content ?: "")
             settings.putBoolean(KEY_FREE_FALLBACK_ENABLED, json["free_fallback_enabled"]?.jsonPrimitive?.content?.toBoolean() ?: true)
         } catch (_: Exception) {
@@ -234,6 +235,7 @@ fun AppSettings.importFromJson(
         }
     } else if (replace) {
         settings.putString(KEY_CONFIGURED_SERVICES, "")
+        bumpConfiguredServicesRevision()
         settings.putString(KEY_CURRENT_SERVICE_ID, "")
         settings.putBoolean(KEY_FREE_FALLBACK_ENABLED, true)
         oldInstances.forEach { removeInstanceSettings(it.instanceId) }

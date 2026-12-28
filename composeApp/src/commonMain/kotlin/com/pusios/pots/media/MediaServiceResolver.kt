@@ -53,3 +53,34 @@ fun activeMediaService(
         ?: choices.firstOrNull { it.service == Service.PlusVibe }
         ?: choices.first()
 }
+
+/**
+ * Every configured instance whose provider can synthesize speech, in the order
+ * the user arranged the services. Capability only (`supportsTts`), never a list
+ * of service ids — a new TTS provider appears the moment its flag is true.
+ */
+fun ttsServiceChoices(
+    instances: List<ServiceInstance>,
+    apiKeyFor: (String) -> String,
+): List<MediaServiceChoice> = instances.mapNotNull { instance ->
+    val service = Service.fromId(instance.serviceId) ?: return@mapNotNull null
+    val provider = mediaProviderFor(service) ?: return@mapNotNull null
+    if (!provider.supportsTts) return@mapNotNull null
+    MediaServiceChoice(service, instance.instanceId, apiKeyFor(instance.instanceId))
+}
+
+/**
+ * The service instance Cloud TTS speaks through: the saved one while it is
+ * still configured and TTS-capable, otherwise the first suitable one (a single
+ * configured provider is used without an explicit choice).
+ */
+fun activeTtsService(
+    appSettings: AppSettings,
+    instances: List<ServiceInstance> = appSettings.getConfiguredServiceInstances(),
+): MediaServiceChoice? = pickTtsService(
+    choices = ttsServiceChoices(instances) { appSettings.getInstanceApiKey(it) },
+    savedInstanceId = appSettings.getTtsCloudServiceInstanceId(),
+)
+
+/** Saved instance while it is among [choices], otherwise the first suitable one. */
+fun pickTtsService(choices: List<MediaServiceChoice>, savedInstanceId: String): MediaServiceChoice? = choices.firstOrNull { it.instanceId == savedInstanceId } ?: choices.firstOrNull()
