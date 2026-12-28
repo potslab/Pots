@@ -7,6 +7,7 @@ import com.pusios.pots.inference.InferenceMessage
 import com.pusios.pots.inference.LocalChatResult
 import com.pusios.pots.inference.LocalInferenceEngine
 import com.pusios.pots.inference.LocalModel
+import com.pusios.pots.inference.LocalModelCapabilities
 import com.pusios.pots.inference.LocalTool
 import com.pusios.pots.inference.ModelImportError
 import com.pusios.pots.inference.ModelImportResult
@@ -39,6 +40,9 @@ class FakeLocalInferenceEngine(
     var replyText: String = "На снимке стол и чашка."
     var chatDelayMs: Long = 0L
 
+    /** Capabilities the engine reports for every model; null keeps the default (no tools). */
+    var capabilities: LocalModelCapabilities? = null
+
     /** Runs inside [chat] before the reply; lets a test model a blocking native call. */
     var chatHook: (suspend () -> Unit)? = null
     var failChat: Boolean = false
@@ -46,6 +50,7 @@ class FakeLocalInferenceEngine(
     val initialized = mutableListOf<String>()
     val chatCalls = mutableListOf<List<InferenceMessage>>()
     val chatTools = mutableListOf<List<LocalTool>>()
+    val chatSystemPrompts = mutableListOf<String?>()
 
     /** Puts the fake engine into the state a loaded model would have: READY on [modelId]. */
     fun markReady(modelId: String? = currentModelId) {
@@ -74,6 +79,7 @@ class FakeLocalInferenceEngine(
     ): LocalChatResult {
         chatCalls += messages
         chatTools += tools
+        chatSystemPrompts += systemPrompt
         chatHook?.invoke()
         if (chatDelayMs > 0L) delay(chatDelayMs)
         if (failChat) error("runtime rejected the request")
@@ -81,6 +87,8 @@ class FakeLocalInferenceEngine(
     }
 
     override fun getDownloadedModels(): List<DownloadedModel> = downloaded
+
+    override suspend fun modelCapabilities(modelId: String): LocalModelCapabilities? = capabilities
 
     override fun getAvailableModels(): List<LocalModel> = available
 

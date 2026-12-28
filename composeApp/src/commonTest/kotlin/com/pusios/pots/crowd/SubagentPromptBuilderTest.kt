@@ -1,5 +1,8 @@
 package com.pusios.pots.crowd
 
+import com.pusios.pots.data.AgentPersonaPresets
+import com.pusios.pots.data.DEFAULT_SYSADMIN_SECTION
+import com.pusios.pots.skills.BuiltInSkills
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -37,5 +40,23 @@ class SubagentPromptBuilderTest {
         assertTrue(withSkill.contains("Шаги скилла"))
         assertFalse(withoutSkill.contains("Шаги скилла"))
         assertEquals(withoutSkill, SubagentPromptBuilder.build(soul = "S", subPrompt = "P", skillBody = "   "))
+    }
+
+    @Test
+    fun `sysadmin persona carries its section unless the sysadmin skill is already active`() {
+        val persona = SubagentPromptBuilder.build(soul = "S", subPrompt = "P", personaId = AgentPersonaPresets.SYSADMIN)
+        val withSkill = SubagentPromptBuilder.build(
+            soul = "S",
+            subPrompt = "P",
+            skillBody = "тело скилла",
+            personaId = AgentPersonaPresets.SYSADMIN,
+            activeSkillId = BuiltInSkills.SYSADMIN,
+        )
+        val assistant = SubagentPromptBuilder.build(soul = "S", subPrompt = "P", personaId = AgentPersonaPresets.ASSISTANT)
+
+        assertTrue(persona.contains(DEFAULT_SYSADMIN_SECTION))
+        assertTrue(withSkill.contains("тело скилла"))
+        assertFalse(withSkill.contains(DEFAULT_SYSADMIN_SECTION))
+        assertFalse(assistant.contains(DEFAULT_SYSADMIN_SECTION))
     }
 }

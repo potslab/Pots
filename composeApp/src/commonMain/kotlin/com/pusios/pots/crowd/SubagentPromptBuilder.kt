@@ -1,5 +1,9 @@
 package com.pusios.pots.crowd
 
+import com.pusios.pots.data.AgentPersonaPresets
+import com.pusios.pots.data.DEFAULT_SYSADMIN_SECTION
+import com.pusios.pots.skills.BuiltInSkills
+
 /**
  * Builds the isolated system prompt and the single user message of a sub-agent run.
  *
@@ -16,9 +20,25 @@ object SubagentPromptBuilder {
             "выбор пользователя — верни вопрос и варианты основному агенту. " +
             "Не создавай других суб-агентов. Не раскрывай и не запрашивай секреты и ключи."
 
-    fun build(soul: String, subPrompt: String, skillBody: String? = null): String = buildString {
+    /**
+     * @param personaId the profile's character; «Сисадмин» carries its method section the same
+     *   way the main prompt does, unless its own skill is already active.
+     * @param activeSkillId id of the skill whose body was appended, so the sysadmin skill wins
+     *   over the compact section.
+     */
+    fun build(
+        soul: String,
+        subPrompt: String,
+        skillBody: String? = null,
+        personaId: String? = null,
+        activeSkillId: String? = null,
+    ): String = buildString {
         val base = soul.trim().ifEmpty { DEFAULT_SUBAGENT_SOUL }
         append(base)
+        if (personaId == AgentPersonaPresets.SYSADMIN && activeSkillId != BuiltInSkills.SYSADMIN) {
+            append("\n\n")
+            append(DEFAULT_SYSADMIN_SECTION)
+        }
         append("\n\n## Роль суб-агента\n")
         append(subPrompt.trim().ifEmpty { CrowdSettings.DEFAULT_SUB_PROMPT })
         if (!skillBody.isNullOrBlank()) {

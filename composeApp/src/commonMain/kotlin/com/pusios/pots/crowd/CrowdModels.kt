@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.pusios.pots.data.AgentBackend
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
+import com.pusios.pots.data.BackendConnection
 import com.pusios.pots.data.LocalToolSelection
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -174,8 +175,24 @@ data class CrowdProfileSnapshot(
     val enabledSkillIds: List<String> = emptyList(),
     val skillSelectionConfigured: Boolean = false,
     val backend: AgentBackend = AgentBackend.POTS,
+    val connection: BackendConnection? = null,
     val model: CrowdModelSnapshot? = null,
 ) {
+    /** The frozen profile in the shape the tool/prompt/skill gates of the app expect. */
+    fun toAgentProfile(): AgentProfile = AgentProfile(
+        id = profileId,
+        name = name,
+        personaId = personaId,
+        soulText = soulText,
+        toolOverrides = toolOverrides,
+        localToolSelection = localToolSelection,
+        enabledMcpServerIds = enabledMcpServerIds,
+        enabledSkillIds = enabledSkillIds,
+        skillSelectionConfigured = skillSelectionConfigured,
+        backend = backend,
+        connection = connection,
+    )
+
     companion object {
         fun from(profile: AgentProfile, model: CrowdModelSnapshot?): CrowdProfileSnapshot = CrowdProfileSnapshot(
             profileId = profile.id,
@@ -188,6 +205,7 @@ data class CrowdProfileSnapshot(
             enabledSkillIds = profile.enabledSkillIds,
             skillSelectionConfigured = profile.skillSelectionConfigured,
             backend = profile.backend,
+            connection = profile.connection,
             model = model,
         )
     }

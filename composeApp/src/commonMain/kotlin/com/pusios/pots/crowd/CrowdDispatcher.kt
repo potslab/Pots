@@ -303,7 +303,7 @@ class CrowdDispatcher(
     }
 
     private suspend fun dispatch() {
-        val toStart = mutableListOf<CrowdTask>()
+        val toStart = mutableListOf<Pair<CrowdTask, Job>>()
         mutex.withLock {
             ensureStartedLocked()
             val current = settings()
@@ -315,20 +315,46 @@ class CrowdDispatcher(
                 val next = tasks.filter { it.status == CrowdTaskStatus.QUEUED }.sortedWith(queueOrder).firstOrNull() ?: break
                 val startedTask = next.copy(status = CrowdTaskStatus.RUNNING, startedAt = clock())
                 commit(tasks.map { if (it.id == next.id) startedTask else it })
+                // Register the job in the same critical section as the RUNNING transition: a
+                // cancel() waiting on this mutex right after must find the job and reach the run.
+                val job = scope.launch(start = CoroutineStart.LAZY) { runTask(startedTask) }
+                jobs[next.id] = job
+                // Safety net: a job cancelled before its body ever runs (or one that dies without
+                // finalizing) must not leave the task RUNNING forever.
+                job.invokeOnCompletion { cause ->
+                    val task = _tasks.value.firstOrNull { it.id == startedTask.id }
+                    if (task != null && !task.status.isTerminal) scope.launch { finalizeLostRun(startedTask.id, cause) }
+                }
                 _events.tryEmit(CrowdEvent.Started(startedTask))
-                toStart += startedTask
+                toStart += startedTask to job
             }
         }
-        toStart.forEach { launchTask(it) }
+        toStart.forEach { (_, job) -> job.start() }
     }
 
-    private suspend fun launchTask(task: CrowdTask) {
-        var job: Job? = null
+    /** Finalizes a task whose job ended without reaching [finalize] (cancelled before start, crash). */
+    private suspend fun finalizeLostRun(taskId: String, cause: Throwable?) {
+        var finished: CrowdTask? = null
         mutex.withLock {
-            job = scope.launch(start = CoroutineStart.LAZY) { runTask(task) }
-            jobs[task.id] = job!!
+            val task = _tasks.value.firstOrNull { it.id == taskId } ?: return@withLock
+            if (task.status.isTerminal) return@withLock
+            val cancelled = task.cancelRequested || cause is CancellationException
+            val updated = task.copy(
+                status = if (cancelled) CrowdTaskStatus.CANCELLED else CrowdTaskStatus.FAILED,
+                finishedAt = clock(),
+                error = if (cancelled) {
+                    cause?.message?.takeIf { it.isNotBlank() && it != CANCEL_REQUESTED } ?: CANCEL_REQUESTED
+                } else {
+                    cause?.message?.takeIf { it.isNotBlank() } ?: LOST_RUN_ERROR
+                },
+                resultDelivered = false,
+            )
+            jobs.remove(taskId)
+            commit(_tasks.value.map { if (it.id == taskId) updated else it })
+            finished = updated
+            _events.tryEmit(CrowdEvent.Finished(updated))
         }
-        job?.start()
+        if (finished != null) dispatch()
     }
 
     private suspend fun runTask(task: CrowdTask) {
@@ -398,13 +424,17 @@ class CrowdDispatcher(
                 val task = _tasks.value.firstOrNull { it.id == taskId } ?: return@withLock
                 if (task.status.isTerminal) return@withLock
                 val now = clock()
+                // A cancel() accepted while the task was RUNNING wins over a run that happened to
+                // finish first: the queue promised the caller the task would be cancelled.
+                val cancelled = task.cancelRequested
+                val finalStatus = if (cancelled) CrowdTaskStatus.CANCELLED else status
                 val text = result?.content?.takeIf { it.isNotBlank() } ?: progress.text.takeIf { it.isNotBlank() } ?: task.resultFull
                 val updated = task.copy(
-                    status = status,
+                    status = finalStatus,
                     finishedAt = now,
                     resultFull = text?.take(MAX_RESULT_FULL_CHARS),
                     resultSummary = summarize(text) ?: task.resultSummary,
-                    error = error ?: task.error,
+                    error = error ?: if (cancelled) CANCEL_REQUESTED else task.error,
                     tokensIn = result?.tokensIn?.takeIf { it > 0 } ?: progress.tokensIn.takeIf { it > 0 } ?: task.tokensIn,
                     tokensOut = result?.tokensOut?.takeIf { it > 0 } ?: progress.tokensOut.takeIf { it > 0 } ?: task.tokensOut,
                     iterations = maxOf(task.iterations, result?.iterations ?: 0, progress.iterations),
@@ -433,6 +463,7 @@ class CrowdDispatcher(
         internal const val CANCEL_REQUESTED = "Отменено"
         internal const val CANCELED_BEFORE_START = "Отменено до запуска"
         internal const val DISABLED_BY_SWITCH = "Режим «Толпа» выключен"
+        internal const val LOST_RUN_ERROR = "Задача прервана без результата"
 
         // No id tiebreaker: with equal timestamps the list order (insertion order) is the FIFO.
         private val queueOrder = compareBy<CrowdTask> { it.priority.order }

@@ -17,7 +17,7 @@
   `crowd_*` в файле нет.
 - **Хранилище задач** (`CrowdTask`, `CrowdTaskStore`, `CrowdTaskPersistence`):
   версионированный JSON `{"version":1,"tasks":[...]}`; на JVM/Android — атомарная запись
-  файла `crowd_tasks.json` под `getAppFilesDirectory()` (temp + `Files.move`), на iOS/wasmJs —
+  файла `crowd/tasks.json` под `getAppFilesDirectory()` (temp + `Files.move`), на iOS/wasmJs —
   ключ настроек `crowd_tasks_json`. Старые завершённые задачи (>7 дней) вычищаются при
   загрузке; битые записи отбрасываются поштучно, битый файл не ломает загрузку. При рестарте
   `queued` остаются в очереди, `running` становятся `interrupted` (или `cancelled`, если
@@ -29,15 +29,30 @@
   ограничен настройкой) и кооперативная отмена с сохранением частичного текста; каждое
   изменение состояния пишется на диск до публикации; события `Queued/Started/Progress/Finished`
   для UI. Выключение режима — kill switch: очередь отменяется, запущенные отменяются
-  кооперативно.
+  кооперативно. Job запуска регистрируется в той же критической секции, что и переход в
+  `running`, поэтому принятая отмена не теряется на старте: задача, завершившаяся после
+  принятого `cancel`, финализируется как `cancelled` с сохранённым частичным текстом.
+  Изменение настроек при включённом режиме (например, рост `maxConcurrent`) сразу будит
+  очередь.
 - **Изолированный раннер** (`AgentRunner`, `AgentRunRequest`, `AgentRunOptions`,
   реализация `RepositoryAgentRunner` в `RemoteDataRepository`): собственный `History`
   (только brief + явный `context`), системный промпт = soul профиля + суб-промпт
-  (`SubagentPromptBuilder`) + ограничения, снимок профиля/модели на момент spawn, `depth=1`
-  (суб-агент не порождает суб-агентов), sandbox-контекст `subagent-<taskId>`, фиксированный
-  allowlist инструментов (исключены `spawn_subagent/list_subagents/cancel_subagent/
-  set_subagent_priority`, `potsik`, `camera_capture`, `vault_request_form/vault_form_fill/
-  vault_reveal`) и повторная проверка allowlist в `ToolExecutor` (`ToolAllowlistElement`).
+  (`SubagentPromptBuilder`) + секция персоны «Сисадмин» (если не активен её скилл) +
+  ограничения, снимок профиля/модели на момент spawn, `depth=1` (суб-агент не порождает
+  суб-агентов), sandbox-контекст `subagent-<taskId>`, `HeadlessRunElement` на весь прогон
+  (владельческие гейты `VaultGate`/`AdbGate`/`McpGate` отказывают сразу и не выставляют
+  подтверждение в UI чата). Снимок профиля применяется целиком: soul, `personaId`,
+  переключатели тулов и выбор MCP (`isToolEnabledFor`/`serversForProfile`), скиллы
+  (`enabledSkillIds` + `/skill-id` в brief — тело скилла попадает в промпт, иначе brief
+  остаётся как есть), `backend`. Выбор модели/провайдера глобален (профили его не хранят),
+  поэтому в снимок пишется инстанс активного чата. Профиль с `backend=HERMES` суб-агент не
+  исполняет (у Hermes своя серверная сессия в видимом чате) — задача падает со статусом
+  `failed` и кодом `subagent_backend_unsupported`, а не отвечает молча другим движком.
+  Фиксированный allowlist инструментов (исключены `spawn_subagent/list_subagents/
+  cancel_subagent/set_subagent_priority`, `potsik`, `camera_capture`, `vault_request_form/
+  vault_form_fill/vault_reveal` и администрирование MCP `mcp_list_servers/mcp_add_server/
+  mcp_remove_server/mcp_set_enabled/mcp_refresh/mcp_authorize`) и повторная проверка
+  allowlist в `ToolExecutor` (`ToolAllowlistElement`).
   Облачные запросы идут через общий путь `askWithService`/`runToolLoop` с лимитами и
   прогрессом; локальный LiteRT-движок один на приложение — все локальные запуски (чат,
   silent, суб-агент) сериализуются общим мьютексом `localEngineMutex`. Ошибки провайдера
@@ -46,8 +61,10 @@
   `cancel_subagent`, `set_subagent_priority` — регистрируются только при `crowd_enabled=true`,
   категория `CROWD`, `userToggleable=true`. `spawn_subagent` возвращает квитанцию сразу
   (`task_id`, `status`, `queue_position`, `deduplicated`) и никогда не ждёт завершения;
-  приоритет по умолчанию `normal`; `timeout_seconds` ограничен настройкой. Строки
-  name/description — в `strings.xml` и `values-ru/strings.xml`.
+  приоритет по умолчанию `normal`; `timeout_seconds` ограничен настройкой. `cancel_subagent`
+  для выполняющейся задачи возвращает её текущий статус и `cancel_requested:true`, так как
+  отмена кооперативная. Строки name/description — в `strings.xml` и
+  `values-ru/strings.xml`.
 - **Секция промпта**: `## Толпа` в `ChatSystemPromptBuilder` только при включённом режиме и
   наличии `spawn_subagent` в наборе инструментов; перечисляет профили для `profile_id`,
   требует полного задания в `task`, запрещает ждать результат в том же ответе и помечает
@@ -70,7 +87,9 @@
 Тесты: `composeApp/src/commonTest/kotlin/com/pusios/pots/crowd/CrowdDispatcherTest.kt`,
 `CrowdTaskStoreTest.kt`, `SubagentPromptBuilderTest.kt`,
 `data/CrowdSettingsTest.kt`, `data/ChatSystemPromptCrowdTest.kt`,
-`tools/CrowdToolsTest.kt`, `desktopTest/.../tools/SubagentToolAllowlistTest.kt`.
+`tools/CrowdToolsTest.kt`, `desktopTest/.../tools/SubagentToolAllowlistTest.kt`,
+`desktopTest/.../crowd/CrowdCoreRegressionTest.kt` (HeadlessRunElement, снимок профиля,
+Hermes `subagent_backend_unsupported`, отмена на старте задачи, MCP-выбор профиля).
 Запуск без полного `desktopTest`:
 
 ```

@@ -474,4 +474,25 @@ class CrowdDispatcherTest {
         assertTrue(result.success)
         assertTrue(elapsedMs < 100, "spawn took ${elapsedMs}ms")
     }
+
+    @Test
+    fun `a run that finishes after an accepted cancel is still finalized as cancelled`() = runTest {
+        lateinit var dispatcher: CrowdDispatcher
+        val runner = object : AgentRunner {
+            override suspend fun run(request: AgentRunRequest, onProgress: (AgentRunProgress) -> Unit): AgentRunResult {
+                // cancel() is accepted while the task is RUNNING, then the run returns anyway.
+                dispatcher.cancel(request.taskId)
+                return AgentRunResult(content = "finished anyway", iterations = 1)
+            }
+        }
+        dispatcher = buildDispatcher(runner)
+
+        val spawned = dispatcher.spawn(request("Stubborn"))
+        runCurrent()
+
+        val task = dispatcher.tasks.value.first { it.id == spawned.taskId }
+        assertEquals(CrowdTaskStatus.CANCELLED, task.status)
+        assertTrue(task.cancelRequested)
+        assertEquals(CrowdDispatcher.CANCEL_REQUESTED, task.error)
+    }
 }

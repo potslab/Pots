@@ -5,6 +5,7 @@ import com.pusios.pots.crowd.CrowdPriority
 import com.pusios.pots.crowd.CrowdSpawnRequest
 import com.pusios.pots.crowd.CrowdTask
 import com.pusios.pots.crowd.CrowdTaskStatus
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.currentConversationIdOrNull
 import com.pusios.pots.network.tools.ParameterSchema
@@ -81,11 +82,11 @@ object CrowdTools {
     }
 
     /** All four tools, filtered by the per-tool switches; callers gate on `crowd_enabled`. */
-    fun getCrowdTools(controller: CrowdController, appSettings: AppSettings): List<Tool> = buildList {
-        if (appSettings.isToolEnabled(SPAWN_ID, defaultEnabled = true)) add(spawnTool(controller, appSettings))
-        if (appSettings.isToolEnabled(LIST_ID, defaultEnabled = true)) add(listTool(controller))
-        if (appSettings.isToolEnabled(CANCEL_ID, defaultEnabled = true)) add(cancelTool(controller))
-        if (appSettings.isToolEnabled(SET_PRIORITY_ID, defaultEnabled = true)) add(setPriorityTool(controller))
+    fun getCrowdTools(controller: CrowdController, appSettings: AppSettings, profile: AgentProfile? = null): List<Tool> = buildList {
+        if (appSettings.isToolEnabledFor(profile, SPAWN_ID, defaultEnabled = true)) add(spawnTool(controller, appSettings))
+        if (appSettings.isToolEnabledFor(profile, LIST_ID, defaultEnabled = true)) add(listTool(controller))
+        if (appSettings.isToolEnabledFor(profile, CANCEL_ID, defaultEnabled = true)) add(cancelTool(controller))
+        if (appSettings.isToolEnabledFor(profile, SET_PRIORITY_ID, defaultEnabled = true)) add(setPriorityTool(controller))
     }
 
     fun spawnTool(controller: CrowdController, appSettings: AppSettings): Tool = object : Tool {
@@ -181,10 +182,16 @@ object CrowdTools {
         override suspend fun execute(args: Map<String, Any>): Any {
             val taskId = args.str("task_id") ?: return mapOf("success" to false, "error" to "Missing task_id")
             val cancelled = controller.cancelCrowdTask(taskId)
-            return if (cancelled) {
-                mapOf("success" to true, "task_id" to taskId, "status" to CrowdTaskStatus.CANCELLED.wire)
-            } else {
-                mapOf("success" to false, "task_id" to taskId, "error" to "Task not found or already finished")
+            if (!cancelled) return mapOf("success" to false, "task_id" to taskId, "error" to "Task not found or already finished")
+            // A running task stops on the next suspension point, so report the status the
+            // queue actually holds now plus the flag when the stop is still in flight.
+            val current = controller.listCrowdTasks(includeFinished = true).firstOrNull { it.id == taskId }
+            val status = current?.status ?: CrowdTaskStatus.CANCELLED
+            return buildMap {
+                put("success", true)
+                put("task_id", taskId)
+                put("status", status.wire)
+                if (current?.cancelRequested == true && !status.isTerminal) put("cancel_requested", true)
             }
         }
     }

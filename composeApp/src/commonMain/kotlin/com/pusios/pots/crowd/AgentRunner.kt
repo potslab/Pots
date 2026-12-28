@@ -45,3 +45,10 @@ data class AgentRunResult(
 interface AgentRunner {
     suspend fun run(request: AgentRunRequest, onProgress: (AgentRunProgress) -> Unit = {}): AgentRunResult
 }
+
+/**
+ * The profile's backend has no headless path a sub-agent could use (Hermes keeps its own
+ * server-side session and streams into the visible chat). The task fails with this code
+ * instead of silently running on a different engine than the profile asked for.
+ */
+class SubagentBackendUnsupportedException(val backend: com.pusios.pots.data.AgentBackend) : IllegalStateException("subagent_backend_unsupported: бэкенд ${backend.name} не поддерживается для суб-агентов")

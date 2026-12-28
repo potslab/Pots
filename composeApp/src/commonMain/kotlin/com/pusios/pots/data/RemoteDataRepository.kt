@@ -37,6 +37,7 @@ import com.pusios.pots.crowd.CrowdTask
 import com.pusios.pots.crowd.CrowdTaskPersistence
 import com.pusios.pots.crowd.CrowdTaskStatus
 import com.pusios.pots.crowd.CrowdTaskStore
+import com.pusios.pots.crowd.SubagentBackendUnsupportedException
 import com.pusios.pots.crowd.SubagentPromptBuilder
 import com.pusios.pots.crowd.createCrowdTaskPersistence
 import com.pusios.pots.currentPlatform
@@ -270,7 +271,8 @@ class RemoteDataRepository(
     private val cameraFrameInbox: CameraFrameInbox? = null,
     // The platform's tool set. Injected so a repository-level test can exercise the camera
     // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
-    private val availableTools: () -> List<Tool> = { getAvailableTools() },
+    // The argument selects whose profile switches/MCP selection gate the set (null = active).
+    private val availableTools: (AgentProfile?) -> List<Tool> = { profile -> getAvailableTools(profile) },
 ) : DataRepository {
 
     /**
@@ -335,7 +337,7 @@ class RemoteDataRepository(
      * [LocalToolSelection.MAX_TOOLS] with the chat-priority tools kept first.
      */
     private fun getLocalSafeTools(): List<Tool> {
-        val available = availableTools()
+        val available = availableTools(null)
         val mcpTools = available.filterIsInstance<McpTool>()
         val builtInTools = available.filterNot { it is McpTool }
         // The live camera tool is offered out of the box while the camera is on (its own
@@ -486,12 +488,10 @@ class RemoteDataRepository(
     override fun getCrowdSettings(): CrowdSettings = appSettings.getCrowdSettings()
 
     override fun setCrowdSettings(settings: CrowdSettings) {
-        val wasEnabled = appSettings.isCrowdEnabled()
         appSettings.setCrowdSettings(settings)
-        if (wasEnabled != settings.enabled) {
-            // Off is the kill switch: queued tasks cancel, running ones cancel cooperatively.
-            crowdScope.launch { crowdDispatcher.onSettingsChanged() }
-        }
+        // Every change can move the queue: off is the kill switch, a higher maxConcurrent
+        // unblocks waiting tasks — so always let the dispatcher re-read the settings.
+        crowdScope.launch { crowdDispatcher.onSettingsChanged() }
     }
 
     override fun resetCrowdSubPrompt() {
@@ -536,6 +536,11 @@ class RemoteDataRepository(
         crowdScope.launch { crowdDispatcher.start() }
     }
 
+    /**
+     * The model/instance captured with a profile snapshot. Profiles own character/tools/skills/
+     * MCP/backend; provider credentials and the model choice are global (see [AgentProfile]), so
+     * the active chat's instance is the one every profile answers with — frozen here at spawn.
+     */
     private fun activeChatModelSnapshot(): CrowdModelSnapshot? {
         val instance = getConfiguredServiceInstances().firstOrNull() ?: return null
         val service = Service.fromId(instance.serviceId) ?: return null
@@ -547,23 +552,42 @@ class RemoteDataRepository(
     }
 
     /**
+     * The isolated runner behind the crowd dispatcher, exposed for module tests (headless
+     * context, profile snapshot) without booting the dispatcher and its on-disk queue.
+     */
+    internal val repositoryAgentRunner: AgentRunner get() = RepositoryAgentRunner()
+
+    /**
      * Runs one crowd task through the same provider/local path the visible chat uses, but in
      * its own [History] (only the brief) and under a fixed tool allowlist. Nothing is written
      * to [chatHistory] and the paired cube is not told about background tool calls.
+     *
+     * The whole run executes inside [HeadlessRunElement], so the owner gates (vault, ADB, MCP)
+     * refuse at once instead of pushing a confirmation into the chat UI.
      */
     private inner class RepositoryAgentRunner : AgentRunner {
         override suspend fun run(request: AgentRunRequest, onProgress: (AgentRunProgress) -> Unit): AgentRunResult {
             val snapshot = request.profileSnapshot
+            // Hermes keeps its own server-side session and streams into the visible chat; running
+            // the profile on the native engine instead would silently answer with another model.
+            if (snapshot?.backend == AgentBackend.HERMES) throw SubagentBackendUnsupportedException(snapshot.backend)
+            val profile = snapshot?.toAgentProfile()
             val soul = snapshot?.soulText?.takeIf { it.isNotBlank() } ?: getString(Res.string.default_soul)
             val subPrompt = appSettings.getCrowdSettings().effectiveSubPrompt
-            val systemPrompt = SubagentPromptBuilder.build(soul = soul, subPrompt = subPrompt)
-            val allowedTools = subagentTools()
+            // `/skill-id` in the brief loads that skill's body when the profile allows the skill.
+            val skill = resolveSubagentSkill(profile, request.brief)
+            val brief = skill?.restBrief ?: request.brief
+            val systemPrompt = SubagentPromptBuilder.build(
+                soul = soul,
+                subPrompt = subPrompt,
+                skillBody = skill?.manifest?.body,
+                personaId = snapshot?.personaId,
+                activeSkillId = skill?.manifest?.id,
+            )
+            val allowedTools = subagentTools(snapshot)
             val allowlist = allowedTools.mapTo(mutableSetOf()) { it.schema.name }
 
-            val userContent = buildString {
-                append(request.brief)
-                request.context?.takeIf { it.isNotBlank() }?.let { append("\n\n## Контекст\n").append(it) }
-            }
+            val userContent = SubagentPromptBuilder.userMessage(brief, request.context)
             val history = MutableStateFlow(listOf(History(role = History.Role.USER, content = userContent)))
             val stats = AgentRunStats()
             var tokensIn = 0
@@ -585,7 +609,8 @@ class RemoteDataRepository(
             val entry = resolveSubagentEntry(snapshot?.model)
             val taskConversationId = SUBAGENT_CONVERSATION_PREFIX + request.taskId
             val turn = withContext(
-                ToolAllowlistElement(allowlist) +
+                HeadlessRunElement() +
+                    ToolAllowlistElement(allowlist) +
                     ConversationIdElement(taskConversationId),
             ) {
                 // askWithService sets ModelExecutionElement and dispatches local vs cloud; the
@@ -625,14 +650,30 @@ class RemoteDataRepository(
         }
     }
 
+    private data class ResolvedSubagentSkill(val manifest: SkillManifest, val restBrief: String)
+
     /**
-     * The sub-agent tool set: the user's enabled tools minus everything that cannot work
-     * without the visible UI or would break depth=1. Rebuilt on each run so a settings change
-     * applies to the next task.
+     * `/skill-id` in a sub-agent brief works like `/skill` in chat, but the frozen profile's
+     * skill selection decides whether the skill may load. Unknown or disabled → brief unchanged.
      */
-    private fun subagentTools(): List<Tool> {
+    private fun resolveSubagentSkill(profile: AgentProfile?, brief: String): ResolvedSubagentSkill? {
+        val (requestedId, rest) = SubagentPromptBuilder.splitSkillCommand(brief)
+        val id = requestedId ?: return null
+        val manifest = skillManager.getSkill(id)
+            ?: skillManager.getInstalled().firstOrNull { it.id.equals(id, ignoreCase = true) }
+            ?: return null
+        if (!appSettings.isSkillEnabledForProfile(profile, manifest.id)) return null
+        return ResolvedSubagentSkill(manifest, rest)
+    }
+
+    /**
+     * The sub-agent tool set: the frozen profile's own enabled tools (its switches, MCP selection
+     * and local selection) minus everything that cannot work without the visible UI, would break
+     * depth=1, or would let a background task administer the app's MCP configuration.
+     */
+    private fun subagentTools(snapshot: CrowdProfileSnapshot?): List<Tool> {
         val forbidden = CrowdTools.TOOL_NAMES + SUBAGENT_FORBIDDEN_TOOLS
-        return availableTools().filter { it.schema.name !in forbidden }
+        return availableTools(snapshot?.toAgentProfile()).filter { it.schema.name !in forbidden }
     }
 
     override fun addConfiguredService(serviceId: String): ServiceInstance {
@@ -1206,7 +1247,7 @@ class RemoteDataRepository(
      * `find_tools` / `describe_tool`, and a described tool is delivered in full from then on.
      */
     private suspend fun toolsForRequest(): List<Tool> {
-        val available = availableTools()
+        val available = availableTools(null)
         if (available.isEmpty()) return available
         val conversationId = activeConversationId()
         val plan = ToolDelivery.plan(available, ToolActivation.activatedNames(conversationId))
@@ -2781,7 +2822,7 @@ class RemoteDataRepository(
         // actually carry, so mirror the exact tool set here: remote uses the full set
         // (when the model supports tools), local uses the user's selection (when the
         // model can declare tools at all).
-        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools() else emptyList()
+        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools(null) else emptyList()
         val toolNames: Set<String> = when (variant) {
             SystemPromptVariant.CHAT_REMOTE -> remoteTools.mapTo(mutableSetOf()) { it.schema.name }
             SystemPromptVariant.CHAT_LOCAL -> if (localModelDeclaresTools(modelId)) getLocalSafeTools().mapTo(mutableSetOf()) { it.schema.name } else emptySet()
@@ -3534,6 +3575,14 @@ internal val SUBAGENT_FORBIDDEN_TOOLS: Set<String> = setOf(
     "list_subagents",
     "cancel_subagent",
     "set_subagent_priority",
+    // MCP administration changes the app-wide server list and asks the owner in the UI; a
+    // background sub-agent keeps the profile's MCP *tools*, never the controls over them.
+    "mcp_list_servers",
+    "mcp_add_server",
+    "mcp_remove_server",
+    "mcp_set_enabled",
+    "mcp_refresh",
+    "mcp_authorize",
 )
 
 /**

@@ -119,7 +119,7 @@ class RemoteDataRepositoryCameraTest {
         engine: FakeLocalInferenceEngine? = null,
         cameraController: HandsFreeCameraController? = null,
         cameraFrameInbox: CameraFrameInbox? = null,
-        tools: () -> List<Tool> = { emptyList() },
+        tools: (AgentProfile?) -> List<Tool> = { emptyList() },
     ): RemoteDataRepository {
         val memoryStore = MemoryStore(appSettings)
         val taskStore = TaskStore(appSettings)
@@ -130,7 +130,7 @@ class RemoteDataRepositoryCameraTest {
             requests = Requests(),
             appSettings = appSettings,
             conversationStorage = ConversationStorage(appSettings, MemoryConversationPersistence()),
-            toolExecutor = ToolExecutor { tools() },
+            toolExecutor = ToolExecutor { tools(null) },
             memoryStore = memoryStore,
             taskStore = taskStore,
             heartbeatManager = HeartbeatManager(appSettings, memoryStore, taskStore),
@@ -365,7 +365,7 @@ class RemoteDataRepositoryCameraTest {
             engine = engine,
             cameraController = controller,
             cameraFrameInbox = inbox,
-            tools = { listOf(cameraTool) },
+            tools = { listOf(cameraTool) }, // profile arg ignored: this test only supplies the camera tool
         )
         delivery = { repository.cameraDeliveryInfo() }
         inbox.add(frame)
