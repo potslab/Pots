@@ -5,23 +5,25 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.pusios.pots.PotsAppContext
+import com.pusios.pots.data.AppSettings
 import com.pusios.pots.speech.piper.PiperTts
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.koin.java.KoinJavaComponent.inject
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
  * Android is the only target with file synthesis (research §4.2): the system
- * engine via `synthesizeToFile` and the bundled Piper voice via the shared
- * `PiperTts` instance (the same engine Settings → Озвучивание uses, so no new
- * dependency). Piper depends on the app-wide sherpa-onnx + piper-phonemize
- * artifacts already present for the offline voice engine.
+ * engine via `synthesizeToFile` and the Piper voice selected in Settings via
+ * the shared `PiperTts` instance (the same engine Settings → Озвучивание uses,
+ * so no new dependency). Piper depends on the app-wide sherpa-onnx +
+ * piper-phonemize artifacts already present for the offline voice engine.
  */
 actual fun localTtsCatalog(): List<MediaModel> = listOf(
-    localTtsModel(LOCAL_TTS_PIPER_ID, "Офлайн-нейроголос «Ирина» · только русский"),
+    localTtsModel(LOCAL_TTS_PIPER_ID, "Офлайн-нейроголос Piper · русский"),
     localTtsModel(LOCAL_TTS_SYSTEM_ID, "Системный движок устройства"),
 )
 
@@ -37,10 +39,18 @@ actual fun createLocalTtsSynthesizer(modelId: String): LocalTtsSynthesizer? {
 /** Piper: PCM floats → 16-bit WAV via the common encoder. */
 private class PiperLocalTtsSynthesizer(private val context: Context) : LocalTtsSynthesizer {
     override suspend fun synthesizeToWav(text: String, speed: Float): ByteArray? = withContext(Dispatchers.IO) {
-        val engine = PiperTts.shared(context, DEFAULT_PIPER_VOICE_ID) ?: return@withContext null
+        val engine = PiperTts.shared(context, selectedPiperVoiceId()) ?: return@withContext null
         val pcm = runCatching { engine.synthesizeBlocking(text, speed) }.getOrNull() ?: return@withContext null
         val (samples, sampleRate) = pcm
         pcm16ToWav(floatSamplesToPcm16(samples), sampleRate)
+    }
+
+    /** The voice picked in Settings; the default when unset or Koin is not ready. */
+    private fun selectedPiperVoiceId(): String = try {
+        val settings: AppSettings by inject(AppSettings::class.java)
+        settings.getTtsPiperVoice().ifEmpty { DEFAULT_PIPER_VOICE_ID }
+    } catch (_: Exception) {
+        DEFAULT_PIPER_VOICE_ID
     }
 }
 

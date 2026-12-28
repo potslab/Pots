@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * The bundled offline Piper voice (sherpa-onnx runtime), Android only.
+ * An offline Piper voice (sherpa-onnx runtime), Android only.
  *
  * Text is phonemized with espeak-ng (piper-phonemize), synthesized by the VITS
  * model and streamed to an [AudioTrack] as it is produced, so [stop] can cut
@@ -30,6 +30,8 @@ import java.io.File
  * utterance and is released by [close], after which the next [say] simply
  * re-initializes it.
  *
+ * Works with the bundled voice (its files are copied from the APK assets once)
+ * and with downloaded voices (loaded straight from `files/piper/<id>/`).
  * Instances are shared per voice id through [PiperTts] so the chat, the
  * settings "test" button and the cube dialogue never load the model twice.
  */
@@ -58,7 +60,7 @@ class PiperTextToSpeech internal constructor(
     private var utteranceToken = 0
 
     override val isAvailable: Boolean
-        get() = PiperVoices.isBundled(context, voiceId)
+        get() = PiperVoices.isInstalled(context, voiceId)
 
     override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
         val trimmed = text.trim()
@@ -162,12 +164,21 @@ class PiperTextToSpeech internal constructor(
         }
     }
 
-    /** Loads the model on first use; null when the voice cannot be installed. */
+    /** Loads the model on first use; null when the voice is not installed. */
     private fun ensureEngine(): OfflineTts? {
         engine?.let { return it }
         synchronized(engineLock) {
             engine?.let { return it }
-            val voiceDir = PiperVoices.install(context, voiceId)
+            // Bundled voices still need their assets copied to a real path
+            // (sherpa-onnx is called with assetManager = null); downloaded
+            // voices are already files in files/piper/<id>/.
+            val voiceDir = if (PiperVoices.isBundled(context, voiceId)) {
+                PiperVoices.installBundled(context, voiceId)
+            } else if (PiperVoices.isInstalled(context, voiceId)) {
+                PiperVoices.dir(context, voiceId)
+            } else {
+                null
+            }
             if (voiceDir == null) {
                 Log.w(TAG, "piper voice not available: $voiceId")
                 return null
@@ -272,15 +283,24 @@ class PiperTextToSpeech internal constructor(
 internal object PiperTts {
     private val cache = HashMap<String, PiperTextToSpeech>()
 
-    /** The engine for [voiceId], or null when the voice is not bundled. */
+    /**
+     * The engine for [voiceId], or the built-in irina when the chosen voice is
+     * not installed; null only when no voice is available at all.
+     */
     fun shared(context: Context, voiceId: String): PiperTextToSpeech? {
         val appCtx = context.applicationContext
-        if (!PiperVoices.isBundled(appCtx, voiceId)) return null
+        val effectiveId = PiperVoices.effectiveVoiceId(appCtx, voiceId) ?: return null
         return synchronized(cache) {
-            cache.getOrPut(voiceId) {
-                PiperTextToSpeech(appCtx, voiceId, rateProvider = ::settingsRate)
+            cache.getOrPut(effectiveId) {
+                PiperTextToSpeech(appCtx, effectiveId, rateProvider = ::settingsRate)
             }
         }
+    }
+
+    /** Forgets a cached engine and releases its model (the voice was deleted). */
+    fun release(context: Context, voiceId: String) {
+        val engine = synchronized(cache) { cache.remove(voiceId) }
+        engine?.close()
     }
 
     private fun settingsRate(): Float = try {

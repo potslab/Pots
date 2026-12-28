@@ -70,11 +70,6 @@ import pots.composeapp.generated.resources.settings_tts_engine_native
 import pots.composeapp.generated.resources.settings_tts_engine_native_description
 import pots.composeapp.generated.resources.settings_tts_engine_piper
 import pots.composeapp.generated.resources.settings_tts_engine_piper_description
-import pots.composeapp.generated.resources.settings_tts_piper_status_bundled
-import pots.composeapp.generated.resources.settings_tts_piper_test
-import pots.composeapp.generated.resources.settings_tts_piper_testing
-import pots.composeapp.generated.resources.settings_tts_piper_voice
-import pots.composeapp.generated.resources.settings_tts_piper_voice_irina
 import pots.composeapp.generated.resources.settings_tts_pitch
 import pots.composeapp.generated.resources.settings_tts_rate
 import pots.composeapp.generated.resources.settings_tts_system_voice
@@ -344,38 +339,12 @@ internal fun TtsSection(uiState: SettingsUiState, actions: SettingsActions) {
                 onChangeVoice = actions.onChangeTtsSystemVoice,
             )
 
-            TtsEngine.Piper -> {
-                Text(
-                    text = stringResource(Res.string.settings_tts_piper_voice),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(Res.string.settings_tts_piper_voice_irina),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            text = stringResource(Res.string.settings_tts_piper_status_bundled),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TextButton(onClick = actions.onTestPiperVoice, enabled = !uiState.isTestingPiperVoice) {
-                        Text(
-                            stringResource(
-                                if (uiState.isTestingPiperVoice) {
-                                    Res.string.settings_tts_piper_testing
-                                } else {
-                                    Res.string.settings_tts_piper_test
-                                },
-                            ),
-                        )
-                    }
-                }
-            }
+            TtsEngine.Piper -> PiperVoiceSection(
+                selectedVoiceId = uiState.ttsPiperVoice,
+                isTestingPiperVoice = uiState.isTestingPiperVoice,
+                onChangeVoice = actions.onChangeTtsPiperVoice,
+                onTestVoice = actions.onTestPiperVoice,
+            )
 
             TtsEngine.Cloud -> CloudTtsSection(
                 providers = uiState.ttsCloudProviders,

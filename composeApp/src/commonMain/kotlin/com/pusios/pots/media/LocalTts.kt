@@ -13,8 +13,9 @@ package com.pusios.pots.media
  * instead of a disabled fake.
  *
  * Piper rationale: sherpa-onnx + piper-phonemize are already app
- * dependencies (the offline «Ирина» voice engine); the studio reuses the
- * shared `PiperTts` instance, so no new dependency is introduced.
+ * dependencies (the offline Piper voice engine); the studio reuses the
+ * shared `PiperTts` instance with the voice selected in Settings → Озвучивание,
+ * so no new dependency is introduced.
  *
  * Voice cloning lives exclusively in the cloud path (`/api/media/voices`);
  * the local group has no cloned voices by design.
@@ -53,7 +54,7 @@ fun localTtsModel(id: String, note: String): MediaModel = MediaModel(
 
 /** Human-friendly name for sheet rows and the journal meta line. */
 fun localTtsDisplayName(modelId: String): String = when (modelId) {
-    LOCAL_TTS_PIPER_ID -> "Piper «Ирина» (офлайн)"
+    LOCAL_TTS_PIPER_ID -> "Piper — офлайн-голос"
     LOCAL_TTS_SYSTEM_ID -> "Системный голос устройства"
     else -> "Локальный синтез"
 }

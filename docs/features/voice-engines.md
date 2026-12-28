@@ -1,11 +1,12 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-28 (3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
+**Last verified:** 2026-12-28 (3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; Piper voices — all five Russian voices in the catalog, per-voice download/verify/tokens, selection and fallback; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
-engines make that possible: **Piper** synthesizes the voice (a Russian voice,
-Ирина), and **Vosk** recognizes speech. A third recognition engine — the
-sherpa-onnx **neural** model (GigaAM v4), downloaded on first use — is the most
+engines make that possible: **Piper** synthesizes the voice (Ирина is built
+into the APK; four more Russian Piper voices are downloaded on demand), and
+**Vosk** recognizes speech. A third recognition engine — the sherpa-onnx
+**neural** model (GigaAM v4), downloaded on first use — is the most
 accurate of the three on Russian. The system engines remain available as
 alternatives in the settings.
 
@@ -15,6 +16,7 @@ Settings → General → Озвучивание offers three engines:
 
 - **Piper (офлайн)** — the bundled offline voice and the **default** engine:
   a fresh install (or an unreadable `tts_engine` value) speaks with Piper.
+  Ирина ships in the APK; four more Russian voices download on demand.
 - **Нативный (системный)** — the platform TTS through `nl.marc-apps:tts`,
   picked by hand in the settings.
 - **Облачный (TTS)** — a cloud voice from a configured media service that
@@ -26,17 +28,89 @@ A saved engine choice (`tts_engine`: `Native` / `Piper` / `Cloud`) is kept
 across restarts exactly as the user left it; only a missing or unknown value
 falls back to Piper.
 
-### The bundled voice: Ирина
+### Piper voices: five Russian voices, Irina built in
 
-The Piper voice `ru_RU-irina-medium` (a medium-quality Russian VITS voice,
-22 050 Hz, trained on RHVoice material) ships inside the APK. On first use
-the voice files are copied once from the assets into the app's files
-directory, where the runtime loads them by path. The model then loads lazily
-on the first utterance and stays in memory; every consumer — the chat speech
-output, the Settings test button, the hands-free loop and the cube dialogue —
-shares the same instance, so the model is never loaded twice. Switching the
-engine in the settings releases the model; the next utterance re-initializes
-it.
+`PiperVoiceCatalog` (`commonMain/.../speech/piper/PiperVoice.kt`) is the
+single source of truth for the Russian voices. All five are medium-quality
+22 050 Hz VITS voices from `rhasspy/piper-voices` on Hugging Face:
+
+| id | UI name | onnx bytes | json bytes | onnx SHA-256 | json SHA-256 |
+|---|---|---|---|---|---|
+| `ru_RU-denis-medium` | Денис / Denis | 63 221 984 | 6 196 | `a75aaa81…feff877` | `5891b945…d99b9eb` |
+| `ru_RU-dmitri-medium` | Дмитрий / Dmitri | 63 221 984 | 6 197 | `d992435c…7dfa0a4125` | `c3741c9c…bd3fbe09` |
+| `ru_RU-irina-medium` (bundled) | Ирина / Irina | 63 221 984 (upstream) | 6 142 (upstream) | `18b3250b…226b1b122` | `f525573f…10d491f` |
+| `ru_RU-natasha-medium` | Наташа / Natasha | 63 221 984 | 6 205 | `f00efd2c…cce9fe3732` | `f3d57933…6e64c` |
+| `ru_RU-ruslan-medium` | Руслан / Ruslan | 63 221 984 | 6 216 | `a4e99c78…5cd727c4c` | `430d08eb…b13de1` |
+
+The full digests live in the catalog (pinned). Each voice's URLs follow
+`https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/<slug>/medium/<id>.onnx`
+and `<id>.onnx.json`; the catalog tests assert the exact URLs, sizes and
+SHA-256 values, and that only irina is `bundled`.
+
+**Irina stays the default and is never downloaded or overwritten.** The
+copy inside the APK (`androidApp/src/main/assets/piper/ru_RU-irina-medium/`,
+onnx 63 149 192 B, json 4 765 B, tokens 899 B) is an older export than the
+current upstream one: it has a 151-symbol `phoneme_id_map` with a bundled
+`tokens.txt`, while the current upstream files have 166 symbols. A stored
+`ttsPiperVoice` that is empty, unknown or not installed falls back to irina
+(`PiperVoiceCatalog.effectiveVoiceId`), so the app never goes mute because
+of a missing voice.
+
+The other four voices are **never downloaded automatically**. Only an explicit
+tap on «Загрузить» in Settings → General → Озвучивание starts a download
+(`downloadPiperVoice` runs it on a dedicated thread; the card polls the state
+like the STT model card, so no frame is blocked). `PiperVoiceDownloader`
+(`jvmShared/.../speech/piper/PiperVoiceFiles.kt`) mirrors the STT downloader:
+connect/read timeouts, up to three attempts, a `.part` file resumed with an
+HTTP `Range` request from the byte it stopped at, a server that ignores Range
+(answers 200) restarts the part, and both `Content-Length` and the pinned
+SHA-256 are checked before the part is renamed into place. Cancel removes the
+temporary install; a failed attempt keeps the `.part` so «Повторить» resumes.
+Before the download starts, free space on the app's files volume must cover
+the model plus json plus an 8 MB reserve.
+
+Downloaded files live in `filesDir/piper/<voice-id>/` (on this device that is
+the app's private files directory under `files/piper/<id>`): `<id>.onnx`,
+`<id>.onnx.json`, generated `tokens.txt` and the `.verified` marker — which is
+written **last**, after both digests matched, so a half-downloaded or
+cancelled voice is never considered installed. `isInstalled` accepts a
+downloaded voice only when the marker names the pinned digests and the model,
+json and tokens are present at the expected sizes; the marker is cheap to
+check from composition.
+
+Upstream ships **no `tokens.txt`** for the voices, and sherpa-onnx needs one
+to map phoneme ids. The app generates it from the downloaded `onnx.json`:
+`PiperVoiceCatalog.tokensFromPhonemeIdMap` writes `<symbol><space><id>` per
+line in `phoneme_id_map` order (the separator is a single **space**, not a
+tab — the space symbol's line therefore begins with two spaces). Running the
+same generator over the bundled irina json reproduces its `tokens.txt` byte
+for byte (verified by `PiperBundledTokensTest`), which is how the format was
+pinned. The 166-entry maps of the upstream voices need their own tokens, not
+irina's.
+
+`PiperTts.shared(context, voiceId)` resolves the effective voice (chosen if
+installed, otherwise irina) and caches one engine per voice id. The engine
+loads on the first utterance: bundled assets are copied once into the files
+dir (sherpa-onnx is called with `assetManager = null`, so it needs real
+paths), downloaded voices are read straight from `files/piper/<id>/` with no
+copy. Switching the voice in the settings closes the previous engine; a
+deleted voice also drops its cached engine. Every consumer speaks with the
+selected voice — chat, hands-free loop, overlay pill, cube dialogue
+(`CoPhoneTts`), the settings «Прослушать голос» test, and the media studio's
+local Piper synthesizer (`LocalTts.android.kt`), which used to be pinned to
+irina.
+
+Deleting a downloaded voice is offered only for downloaded voices (never for
+bundled irina) and releases its cached engine; deleting the **active** voice
+first switches the setting back to irina (`piperSelectionAfterDelete`), so the
+selection never points at missing files. While a voice is downloading it is
+not selectable and cannot be deleted (only «Отмена»). The settings card shows
+all five voices with their name, status («Встроенный», «Загружен», «Не
+загружен · ~60 МБ»), progress 0–100 with «Отмена», a clear error («Не удалось
+скачать — проверьте соединение и повторите» or «Недостаточно места») with
+«Повторить», and the actions of the current status. The «Прослушать голос»
+button belongs to the voice that will actually sound; if the chosen voice is
+not installed the card says «Выбранный голос не загружен — звучит Ирина».
 
 Text is phonemized with espeak-ng (the `piper-phonemize` library) and
 synthesized by the sherpa-onnx runtime, streaming audio as it is produced, so
@@ -47,10 +121,6 @@ sherpa-onnx JNI finds it with `GetMethodID(cls, "invoke",
 "([F)Ljava/lang/Integer;")` on the callback's own class, and R8 strips that
 specialized method from lambdas, which aborts the process. A keep rule in
 `composeApp/proguard-rules.pro` protects it in release builds.
-
-The Settings card shows the voice (Ирина, русский), notes that it is bundled
-and works without internet, and offers a test button that speaks a short
-phrase through exactly the same engine the chat uses.
 
 ### The cloud voice (3.27)
 
@@ -123,14 +193,25 @@ card.
 
 ### Scope and fallback
 
-Piper is Android-only in this phase. Everywhere else, and whenever the bundled
-voice cannot be loaded, the app silently falls back to the system voice — a
-Piper setting never leaves the app mute, so the default Piper engine speaks
-with the platform voice on desktop and iOS. When Piper is the chosen engine,
-the cube dialogue (`audio_down` packets for the companion device) is
-synthesized with Piper as well, falling back to the system engine if Piper
-fails. Cloud is deliberately different: an unconfigured or failed cloud voice
-is **not** replaced by another voice.
+Piper is Android-only in this phase. Everywhere else, and whenever no Piper
+voice (not even the built-in irina) can be loaded, the app silently falls
+back to the system voice — a Piper setting never leaves the app mute, so the
+default Piper engine speaks with the platform voice on desktop and iOS. When
+Piper is the chosen engine, the cube dialogue (`audio_down` packets for the
+companion device) is synthesized with Piper as well, falling back to the
+system engine if Piper fails. Cloud is deliberately different: an unconfigured
+or failed cloud voice is **not** replaced by another voice.
+
+**Not verified on a physical device in 3.27:** downloading a real 63 MB voice
+from Hugging Face over HTTPS, loading a downloaded voice through sherpa-onnx
+on Android, and hearing the synthesized audio are covered by unit tests with a
+local test server and by the Kotlin compile/APK build only. The pinned
+upstream json sizes and SHA-256 values were verified against Hugging Face on
+2026-12-28 (the five json files fetched and hashed), and the onnx sizes by
+`Content-Length`/`x-linked-size`; the onnx digests were taken from the task's
+verified catalog. The format of generated tokens matches the bundled file
+byte for byte, but the first real device download remains the acceptance
+step.
 
 ## Speech recognition (STT)
 
@@ -273,7 +354,10 @@ links, and the model itself is a download.
 |---|---|---|
 | sherpa-onnx runtime (vendored AAR, `composeApp/libs/`) | 2.0.4 | Apache 2.0 |
 | piper-phonemize (JitPack `com.github.csukuangfj.piper-phonemize`) | v1.5.9 | **GPL v3.0** |
-| Piper voice `ru_RU-irina-medium` | — | MIT (Piper voice; dataset RHVoice-derived) |
+| Piper voice `ru_RU-irina-medium` | — | MIT (Piper voice; dataset RHVoice — license marked unknown in its model card) |
+| Piper voices `ru_RU-denis-medium`, `ru_RU-dmitri-medium` (downloaded, not in APK) | upstream 2026-12-28 | Piper voice; dataset OHF-Voice/voice-datasets, CC0 |
+| Piper voice `ru_RU-natasha-medium` (downloaded, not in APK) | upstream 2026-12-28 | Piper voice; dataset SOVA TTS, CC BY 4.0 |
+| Piper voice `ru_RU-ruslan-medium` (downloaded, not in APK) | upstream 2026-12-28 | Piper voice; dataset Ruslan corpus, CC BY-NC-SA 4.0 (**non-commercial**) |
 | vosk-android | 0.3.47 | Apache 2.0 |
 | Vosk models | 0.22 / 0.15 / 0.42 | Apache 2.0 |
 | GigaAM v4 transducer model (downloaded on first use, not in the APK) | 2026-11-28 | MIT |
@@ -295,11 +379,16 @@ redistribution of the Android build.
 | `composeApp/src/commonMain/.../ui/settings/CloudTtsSettings.kt` | Cloud TTS settings UI: provider/model/voice pickers, load/test buttons, statuses |
 | `composeApp/src/commonMain/.../media/MediaServiceResolver.kt` | `ttsServiceChoices` / `activeTtsService` / `pickTtsService` — provider selected by `supportsTts` |
 | `composeApp/src/commonMain/.../App.kt` | Rebuilds the cloud engine when the engine/provider/model/voice settings or the configured service list revision (`AppSettings.configuredServicesRevisionFlow`) change |
-| `composeApp/src/androidMain/.../speech/piper/PiperTextToSpeech.kt` | Piper engine: sherpa-onnx + phonemizer + audio streaming (`StreamingCallback` must stay an explicit class for JNI) |
-| `composeApp/src/androidMain/.../speech/piper/PiperVoices.kt` | Asset install and location of bundled Piper voices |
+| `composeApp/src/androidMain/.../speech/piper/PiperTextToSpeech.kt` | Piper engine: sherpa-onnx + phonemizer + audio streaming (`StreamingCallback` must stay an explicit class for JNI), shared per voice id with fallback |
+| `composeApp/src/androidMain/.../speech/piper/PiperVoices.kt` | Device owner of Piper voices: bundled assets copy, installed check, download state, delete |
+| `composeApp/src/commonMain/.../speech/piper/PiperVoice.kt` | Catalog of the five Russian voices (pinned URLs/sizes/SHA-256), `tokens.txt` generator, effective-voice fallback |
+| `composeApp/src/jvmShared/.../speech/piper/PiperVoiceFiles.kt` | Resumable downloader + atomic verified install (`.part` → sha256 → rename, marker last, tokens from json) |
+| `composeApp/src/commonMain/.../ui/settings/PiperVoiceSection.kt` | Piper voice list UI (statuses, download/cancel/retry/delete, test, fallback notice) + expect hooks |
+| `composeApp/src/androidMain/.../ui/settings/PiperVoiceSection.android.kt` | Android actuals: options from disk, download on a background thread, cancel, delete |
 | `composeApp/proguard-rules.pro` | Keep rules for sherpa-onnx, piper-phonemize and the streaming callback |
 | `composeApp/src/commonMain/.../ui/settings/PiperVoiceTest.kt` | The Settings "test the voice" button backend |
-| `composeApp/src/commonMain/.../ui/settings/GeneralSettings.kt` | Engine cards, voice row and test button UI |
+| `composeApp/src/commonMain/.../ui/settings/GeneralSettings.kt` | Engine cards and TtsSection wiring |
+| `composeApp/src/androidMain/.../media/LocalTts.android.kt` | Media studio local Piper synthesis with the selected voice |
 | `composeApp/src/androidMain/.../speech/vosk/VoskModels.kt` | Vosk model registry, asset install and download |
 | `composeApp/src/androidMain/.../speech/sherpa/SherpaSttModels.kt` | Neural model registry (pinned URL/size/SHA-256), resumable download, verified install, recognizer cache, config builder |
 | `composeApp/src/commonMain/.../speech/SherpaSttConfig.kt` | Pure-Kotlin sherpa recognizer parameters (A/B-chosen: 64 mel, beam 2, 2 threads, zero penalties) |
