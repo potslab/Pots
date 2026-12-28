@@ -848,7 +848,10 @@ engine (branch `feat/3.27-cloud-tts`, card `t_45eddb20`).
   `true` on PlusVibe, PlusVibeReserve, Gptunnel); `ttsServiceChoices`,
   `activeTtsService`, `pickTtsService` in `MediaServiceResolver.kt`. 0 → hint
   «Добавьте сервис с TTS в Настройки → Сервисы», 1 → used automatically,
-  >1 → dropdown, removed saved instance → first suitable one.
+  >1 → dropdown, removed saved instance → first suitable one. The settings card
+  recomputes the provider list and the effective choice on every service-list
+  refresh (add/remove/reorder), so a service edited in Настройки → Сервисы
+  appears without an app restart.
 - **Catalogs on demand** (`media/CloudTtsCatalog.kt`): `cloudTtsModels` keeps
   `kind == Audio`, `task = tts` (case-insensitive), `generationAvailable != false`
   and at least one selectable voice parameter with options (text `voice_id`
@@ -867,7 +870,9 @@ engine (branch `feat/3.27-cloud-tts`, card `t_45eddb20`).
   logged, never thrown. `stop()` bumps `stopGeneration`, cancels the job and
   pauses playback; `close()` releases and clears the catalog cache. The
   catalog is cached per `instance:model` per engine instance; `App.kt`
-  rebuilds the engine when engine/provider/model/voice settings change.
+  rebuilds the engine when engine/provider/model/voice settings change or the
+  configured service list changes (`AppSettings.configuredServicesRevisionFlow`,
+  bumped on every service add/remove/reorder/import).
 - **No silent fallback**: `resolveTextToSpeech(engine, piper, native, cloud)`
   returns `cloud()` for Cloud with no fallback; unconfigured → `null`, chat
   read-aloud calls are no-ops; the card says «Выберите модель и голос…».

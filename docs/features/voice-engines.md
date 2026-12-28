@@ -56,7 +56,10 @@ PlusVibeReserve and Gptunnel, and `ttsServiceChoices` keeps only configured
 service instances whose provider reports it. Zero candidates → the card says
 «Добавьте сервис с TTS в Настройки → Сервисы»; one → it is shown and used
 automatically; several → a dropdown. A saved instance that no longer exists
-falls back to the first suitable one.
+falls back to the first suitable one. The provider list and the effective
+choice are recomputed whenever the service list changes (add/remove/reorder in
+Настройки → Сервисы), so edits there reach the card without a restart; the
+saved model and voice are dropped when the effective provider changes.
 
 Catalogs are **not** fetched when the screen opens. `Загрузить модели` calls
 `provider.listModels(apiKey)` and keeps models where `kind == Audio`,
@@ -74,7 +77,9 @@ model resets the voice and its list.
 
 Synthesis (`ui/tts/CloudTextToSpeech.kt`) re-reads the target on every call,
 caches the provider catalog per `instance:model` for the lifetime of the engine
-(`App` recreates it when engine/provider/model/voice change), builds a
+(`App` recreates it when engine/provider/model/voice change or the configured
+service list revision bumps, so a service added or removed mid-session takes
+effect at once), builds a
 `MediaJobRequest` with the voice under its own key verbatim and
 `response_format = mp3` when the model offers an mp3 option (otherwise the
 provider default), then runs the same quote-then-submit path as the media
@@ -272,7 +277,7 @@ redistribution of the Android build.
 | `composeApp/src/commonMain/.../media/MediaJobRunner.kt` | Shared quote-before-submit helper and `runMediaJob` poll loop for the media studio and cloud TTS |
 | `composeApp/src/commonMain/.../ui/settings/CloudTtsSettings.kt` | Cloud TTS settings UI: provider/model/voice pickers, load/test buttons, statuses |
 | `composeApp/src/commonMain/.../media/MediaServiceResolver.kt` | `ttsServiceChoices` / `activeTtsService` / `pickTtsService` — provider selected by `supportsTts` |
-| `composeApp/src/commonMain/.../App.kt` | Rebuilds the cloud engine when the engine/provider/model/voice settings change |
+| `composeApp/src/commonMain/.../App.kt` | Rebuilds the cloud engine when the engine/provider/model/voice settings or the configured service list revision (`AppSettings.configuredServicesRevisionFlow`) change |
 | `composeApp/src/androidMain/.../speech/piper/PiperTextToSpeech.kt` | Piper engine: sherpa-onnx + phonemizer + audio streaming (`StreamingCallback` must stay an explicit class for JNI) |
 | `composeApp/src/androidMain/.../speech/piper/PiperVoices.kt` | Asset install and location of bundled Piper voices |
 | `composeApp/proguard-rules.pro` | Keep rules for sherpa-onnx, piper-phonemize and the streaming callback |

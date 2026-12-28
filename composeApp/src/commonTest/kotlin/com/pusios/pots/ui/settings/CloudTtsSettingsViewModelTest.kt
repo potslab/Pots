@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.settings
 
+import app.cash.turbine.Event
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import com.pusios.pots.DaemonController
@@ -548,6 +549,87 @@ class CloudTtsSettingsViewModelTest {
             assertEquals(listOf("plusvibe"), state.ttsCloudProviders.map { it.instanceId })
             assertTrue(provider.listModelsCalls.isEmpty(), "catalogs load only on a button press")
             cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // Same-session service edits (Настройки → Сервисы) must reach the Cloud TTS
+    // card without an app restart: the provider list and the effective choice
+    // are recomputed on every service-list refresh.
+
+    private suspend fun ReceiveTurbine<SettingsUiState>.lastAfterIdle(): SettingsUiState {
+        val last = cancelAndConsumeRemainingEvents()
+            .filterIsInstance<Event.Item<SettingsUiState>>()
+            .lastOrNull()?.value
+        return requireNotNull(last) { "expected at least one state emission" }
+    }
+
+    @Test
+    fun addingATtsServiceInTheSameSessionPutsItIntoTheProviderList() = runTest {
+        val vm = viewModel()
+
+        vm.state.test {
+            val initial = awaitItem()
+            assertTrue(initial.ttsCloudProviders.isEmpty())
+            assertEquals("", initial.ttsCloudProviderId)
+
+            vm.actions.onAddService(Service.PlusVibe)
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = lastAfterIdle()
+
+            assertEquals(listOf("plusvibe"), state.ttsCloudProviders.map { it.instanceId })
+            assertEquals("PlusVibeAPI", state.ttsCloudProviders.single().title)
+            assertEquals("plusvibe", state.ttsCloudProviderId)
+        }
+    }
+
+    @Test
+    fun removingTheChosenProviderInTheSameSessionFallsBackToAnotherTtsService() = runTest {
+        repository.setConfiguredServices(Service.PlusVibe, Service.Gptunnel)
+        repository.setTtsCloudServiceInstanceId("gptunnel")
+        val vm = viewModel()
+
+        vm.state.test {
+            val initial = awaitItem()
+            assertEquals(listOf("plusvibe", "gptunnel"), initial.ttsCloudProviders.map { it.instanceId })
+            assertEquals("gptunnel", initial.ttsCloudProviderId)
+
+            vm.actions.onRemoveService("gptunnel")
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = lastAfterIdle()
+
+            assertEquals(listOf("plusvibe"), state.ttsCloudProviders.map { it.instanceId })
+            assertEquals("plusvibe", state.ttsCloudProviderId)
+        }
+    }
+
+    @Test
+    fun removingTheLastProviderLeavesNoChoiceAndDropsItsCatalog() = runTest {
+        repository.setConfiguredServices(Service.PlusVibe, Service.Gptunnel)
+        repository.setTtsCloudServiceInstanceId("gptunnel")
+        repository.setTtsCloudModel("gpt-4o-mini-tts")
+        repository.setTtsCloudVoice("nova")
+        provider.catalog = catalog()
+        val vm = viewModel()
+
+        vm.state.test {
+            awaitItem()
+            vm.actions.onLoadCloudTtsModels()
+            testDispatcher.scheduler.advanceUntilIdle()
+            awaitWhere { it.ttsCloudModelsLoaded }
+
+            vm.actions.onRemoveService("gptunnel")
+            vm.actions.onRemoveService("plusvibe")
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = lastAfterIdle()
+
+            assertTrue(state.ttsCloudProviders.isEmpty())
+            assertEquals("", state.ttsCloudProviderId)
+            assertTrue(state.ttsCloudModels.isEmpty())
+            assertFalse(state.ttsCloudModelsLoaded)
+            assertEquals("", state.ttsCloudModel)
+            assertEquals("", state.ttsCloudVoice)
+            assertEquals("", repository.getTtsCloudModel())
+            assertEquals("", repository.getTtsCloudVoice())
         }
     }
 }

@@ -189,6 +189,25 @@ class CloudTtsCatalogTest {
     }
 
     @Test
+    fun configuredServicesRevisionAdvancesOnlyWhenTheServiceListChanges() {
+        val settings = AppSettings(MapSettings())
+        val initial = settings.configuredServicesRevisionFlow.value
+
+        settings.setConfiguredServiceInstances(listOf(ServiceInstance("plusvibe", Service.PlusVibe.id)))
+        val afterFirstWrite = settings.configuredServicesRevisionFlow.value
+        assertTrue(afterFirstWrite > initial, "adding a service bumps the revision")
+
+        // Unrelated settings writes (model/voice, TTS keys) are not service-list changes.
+        settings.setTtsCloudServiceInstanceId("plusvibe")
+        settings.setTtsCloudModel("gpt-4o-mini-tts")
+        settings.setTtsCloudVoice("alloy")
+        assertEquals(afterFirstWrite, settings.configuredServicesRevisionFlow.value)
+
+        settings.setConfiguredServiceInstances(emptyList())
+        assertTrue(settings.configuredServicesRevisionFlow.value > afterFirstWrite, "removing a service bumps the revision")
+    }
+
+    @Test
     fun cloudSettingsPersistAcrossAppSettingsInstances() {
         val storage = MapSettings()
         val first = AppSettings(storage)

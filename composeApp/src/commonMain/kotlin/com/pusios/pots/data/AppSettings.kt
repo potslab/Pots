@@ -936,6 +936,19 @@ class AppSettings(internal val settings: Settings) {
         _ttsPitchFlow.value = pitch.coerceIn(0.5f, 2.0f)
     }
 
+    /**
+     * Advances every time the configured service list is written. The engine in
+     * the composition root resolves its provider from that list, so it keys its
+     * `remember` on this revision — adding or removing a service in
+     * Настройки → Сервисы must take effect within the same session.
+     */
+    private val _configuredServicesRevisionFlow = MutableStateFlow(0L)
+    val configuredServicesRevisionFlow: StateFlow<Long> = _configuredServicesRevisionFlow
+
+    internal fun bumpConfiguredServicesRevision() {
+        _configuredServicesRevisionFlow.value = _configuredServicesRevisionFlow.value + 1
+    }
+
     // Cloud TTS: the configured service instance, the model and the voice it speaks with.
     private val _ttsCloudServiceInstanceIdFlow = MutableStateFlow(settings.getString(KEY_TTS_CLOUD_SERVICE_INSTANCE_ID, ""))
     val ttsCloudServiceInstanceIdFlow: StateFlow<String> = _ttsCloudServiceInstanceIdFlow

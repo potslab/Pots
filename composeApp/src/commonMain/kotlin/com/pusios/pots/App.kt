@@ -205,7 +205,19 @@ private fun AppContent(
     val ttsCloudInstanceId by appSettings.ttsCloudServiceInstanceIdFlow.collectAsStateWithLifecycle()
     val ttsCloudModel by appSettings.ttsCloudModelFlow.collectAsStateWithLifecycle()
     val ttsCloudVoice by appSettings.ttsCloudVoiceFlow.collectAsStateWithLifecycle()
-    val potsTextToSpeech: PotsTextToSpeech? = remember(textToSpeech, ttsEngine, ttsPiperVoice, ttsCloudInstanceId, ttsCloudModel, ttsCloudVoice) {
+    // The cloud target resolves its provider from the configured service list, so
+    // the engine must be rebuilt when that list changes (add/remove/import) —
+    // otherwise a service only added after launch would never reach the voice.
+    val configuredServicesRevision by appSettings.configuredServicesRevisionFlow.collectAsStateWithLifecycle()
+    val potsTextToSpeech: PotsTextToSpeech? = remember(
+        textToSpeech,
+        ttsEngine,
+        ttsPiperVoice,
+        ttsCloudInstanceId,
+        ttsCloudModel,
+        ttsCloudVoice,
+        configuredServicesRevision,
+    ) {
         resolveTextToSpeech(
             engine = ttsEngine,
             piper = { createPiperTextToSpeech(ttsPiperVoice.ifEmpty { DEFAULT_PIPER_VOICE_ID }) },

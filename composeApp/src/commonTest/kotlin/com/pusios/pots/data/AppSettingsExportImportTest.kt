@@ -273,6 +273,21 @@ class AppSettingsExportImportTest {
         assertFalse(target.isMemoryEnabled())
     }
 
+    @Test
+    fun `importing the services section bumps the configured services revision`() {
+        val source = createAppSettings()
+        source.setConfiguredServiceInstances(listOf(ServiceInstance("gptunnel", Service.Gptunnel.id)))
+        val json = source.exportToJson(toolIds)
+
+        val target = createAppSettings()
+        val before = target.configuredServicesRevisionFlow.value
+        val errors = target.importFromJson(json, toolIds, sections = setOf(ImportSection.SERVICES))
+
+        assertEquals(0, errors)
+        assertEquals(listOf("gptunnel"), target.getConfiguredServiceInstances().map { it.instanceId })
+        assertTrue(target.configuredServicesRevisionFlow.value > before)
+    }
+
     /**
      * Snapshot test: this JSON represents a v1 export. If the export format changes,
      * this test ensures we can still import old exports correctly.

@@ -149,6 +149,7 @@ class SettingsViewModel(
         if (savedHeartbeatFallbackId != null && validHeartbeatFallbackId == null) {
             dataRepository.setHeartbeatFallbackInstanceId(null)
         }
+        val (cloudTtsProviders, cloudTtsProviderId) = cloudTtsProviderState()
         return SettingsUiState(
             configuredServices = buildConfiguredServiceEntries().toImmutableList(),
             availableServicesToAdd = computeAvailableServices().toImmutableList(),
@@ -211,8 +212,8 @@ class SettingsViewModel(
             ttsPiperVoice = dataRepository.getTtsPiperVoice(),
             ttsRate = dataRepository.getTtsRate(),
             ttsPitch = dataRepository.getTtsPitch(),
-            ttsCloudProviders = cloudTtsChoices().map { CloudTtsProviderOption(it.instanceId, it.service.displayName) }.toImmutableList(),
-            ttsCloudProviderId = pickTtsService(cloudTtsChoices(), dataRepository.getTtsCloudServiceInstanceId())?.instanceId.orEmpty(),
+            ttsCloudProviders = cloudTtsProviders.toImmutableList(),
+            ttsCloudProviderId = cloudTtsProviderId,
             ttsCloudModel = dataRepository.getTtsCloudModel(),
             ttsCloudVoice = dataRepository.getTtsCloudVoice(),
             sttEngine = dataRepository.getSttEngine(),
@@ -636,16 +637,29 @@ class SettingsViewModel(
     }
 
     private fun refreshServiceList() {
+        // The Cloud TTS picker is derived from the configured services: recompute
+        // both the list and the effective choice so a service added or removed in
+        // Настройки → Сервисы reaches the card without an app restart.
+        val (providers, effectiveProviderId) = cloudTtsProviderState()
+        val providerChanged = _state.value.ttsCloudProviderId != effectiveProviderId
+        if (providerChanged) {
+            // The saved model/voice belonged to the previous provider; drop them
+            // instead of sending them to the fallback instance.
+            dataRepository.setTtsCloudModel("")
+            dataRepository.setTtsCloudVoice("")
+        }
         _state.update { current ->
             val existingStatuses = current.configuredServices.associate { it.instanceId to it.connectionStatus }
             val newEntries = buildConfiguredServiceEntries().map { entry ->
                 val preservedStatus = existingStatuses[entry.instanceId]
                 if (preservedStatus != null) entry.copy(connectionStatus = preservedStatus) else entry
             }
-            current.copy(
+            val refreshed = current.copy(
                 configuredServices = newEntries.toImmutableList(),
                 availableServicesToAdd = computeAvailableServices().toImmutableList(),
+                ttsCloudProviders = providers.toImmutableList(),
             )
+            if (providerChanged) refreshed.withCloudTtsProvider(effectiveProviderId) else refreshed
         }
     }
 
@@ -1372,24 +1386,33 @@ class SettingsViewModel(
         apiKeyFor = { dataRepository.getInstanceApiKey(it) },
     )
 
+    /** The TTS-capable configured instances and the effective provider id (saved while valid, else first). */
+    private fun cloudTtsProviderState(): Pair<List<CloudTtsProviderOption>, String> {
+        val choices = cloudTtsChoices()
+        val providers = choices.map { CloudTtsProviderOption(it.instanceId, it.service.displayName) }
+        val effectiveId = pickTtsService(choices, dataRepository.getTtsCloudServiceInstanceId())?.instanceId.orEmpty()
+        return providers to effectiveId
+    }
+
+    /** Switches the Cloud TTS card to [providerId] and forgets the previous provider's transient catalog. */
+    private fun SettingsUiState.withCloudTtsProvider(providerId: String): SettingsUiState = copy(
+        ttsCloudProviderId = providerId,
+        ttsCloudModels = persistentListOf(),
+        ttsCloudModelsLoaded = false,
+        ttsCloudModelsError = false,
+        ttsCloudModel = "",
+        ttsCloudVoices = persistentListOf(),
+        ttsCloudVoicesLoaded = false,
+        ttsCloudVoicesError = false,
+        ttsCloudVoice = "",
+        cloudTtsTestError = false,
+    )
+
     private fun onChangeTtsCloudProvider(instanceId: String) {
         dataRepository.setTtsCloudServiceInstanceId(instanceId)
         dataRepository.setTtsCloudModel("")
         dataRepository.setTtsCloudVoice("")
-        _state.update {
-            it.copy(
-                ttsCloudProviderId = instanceId,
-                ttsCloudModels = persistentListOf(),
-                ttsCloudModelsLoaded = false,
-                ttsCloudModelsError = false,
-                ttsCloudModel = "",
-                ttsCloudVoices = persistentListOf(),
-                ttsCloudVoicesLoaded = false,
-                ttsCloudVoicesError = false,
-                ttsCloudVoice = "",
-                cloudTtsTestError = false,
-            )
-        }
+        _state.update { it.withCloudTtsProvider(instanceId) }
     }
 
     private fun onLoadCloudTtsModels() {
