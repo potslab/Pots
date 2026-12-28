@@ -335,26 +335,31 @@ class CrowdDispatcher(
     /** Finalizes a task whose job ended without reaching [finalize] (cancelled before start, crash). */
     private suspend fun finalizeLostRun(taskId: String, cause: Throwable?) {
         var finished: CrowdTask? = null
-        mutex.withLock {
-            val task = _tasks.value.firstOrNull { it.id == taskId } ?: return@withLock
-            if (task.status.isTerminal) return@withLock
-            val cancelled = task.cancelRequested || cause is CancellationException
-            val updated = task.copy(
-                status = if (cancelled) CrowdTaskStatus.CANCELLED else CrowdTaskStatus.FAILED,
-                finishedAt = clock(),
-                error = if (cancelled) {
-                    cause?.message?.takeIf { it.isNotBlank() && it != CANCEL_REQUESTED } ?: CANCEL_REQUESTED
-                } else {
-                    cause?.message?.takeIf { it.isNotBlank() } ?: LOST_RUN_ERROR
-                },
-                resultDelivered = false,
-            )
-            jobs.remove(taskId)
-            commit(_tasks.value.map { if (it.id == taskId) updated else it })
-            finished = updated
-            _events.tryEmit(CrowdEvent.Finished(updated))
+        withContext(NonCancellable) {
+            mutex.withLock {
+                val task = _tasks.value.firstOrNull { it.id == taskId } ?: return@withLock
+                if (task.status.isTerminal) return@withLock
+                val cancelled = task.cancelRequested || cause is CancellationException
+                val updated = task.copy(
+                    status = if (cancelled) CrowdTaskStatus.CANCELLED else CrowdTaskStatus.FAILED,
+                    finishedAt = clock(),
+                    error = if (cancelled) {
+                        cause?.message?.takeIf { it.isNotBlank() && it != CANCEL_REQUESTED } ?: CANCEL_REQUESTED
+                    } else {
+                        cause?.message?.takeIf { it.isNotBlank() } ?: LOST_RUN_ERROR
+                    },
+                    resultDelivered = false,
+                )
+                jobs.remove(taskId)
+                commit(_tasks.value.map { if (it.id == taskId) updated else it })
+                finished = updated
+                _events.tryEmit(CrowdEvent.Finished(updated))
+            }
+            // Waking the queue must not die with the cancelled coroutine: a run cancelled via
+            // job.cancel() would otherwise take its CancellationException into dispatch() and
+            // leave every queued task waiting for an unrelated event.
+            if (finished != null) dispatch()
         }
-        if (finished != null) dispatch()
     }
 
     private suspend fun runTask(task: CrowdTask) {
@@ -445,8 +450,11 @@ class CrowdDispatcher(
                 finished = updated
                 _events.tryEmit(CrowdEvent.Finished(updated))
             }
+            // Inside NonCancellable on purpose: on the cancellation path this coroutine is
+            // already cancelled, and dispatch() → commit() would throw on entering withContext,
+            // leaving the freed slot unused and the queue asleep.
+            if (finished != null) dispatch()
         }
-        if (finished != null) dispatch()
     }
 
     private fun summarize(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_SUMMARY_CHARS)

@@ -84,7 +84,18 @@ class CrowdToolsTest {
         override fun listCrowdTasks(includeFinished: Boolean): List<CrowdTask> = taskFlow.value.filter { includeFinished || !it.isFinished }
 
         override suspend fun cancelCrowdTask(taskId: String): Boolean = mutate(taskId) { task ->
-            if (task.isFinished) null else task.copy(status = CrowdTaskStatus.CANCELLED, finishedAt = now + 5)
+            when {
+                task.isFinished -> null
+
+                // Cooperative cancel: a running task keeps RUNNING until its run unwinds.
+                task.status == CrowdTaskStatus.RUNNING -> task.copy(cancelRequested = true)
+
+                else -> task.copy(status = CrowdTaskStatus.CANCELLED, finishedAt = now + 5)
+            }
+        }
+
+        fun markRunning(taskId: String) {
+            mutate(taskId) { it.copy(status = CrowdTaskStatus.RUNNING, startedAt = now + 1) }
         }
 
         override suspend fun setCrowdTaskPriority(taskId: String, priority: CrowdPriority): Boolean = mutate(taskId) { task ->
@@ -274,5 +285,20 @@ class CrowdToolsTest {
         assertEquals(false, missing["success"])
         val invalid = priority.execute(mapOf("task_id" to "task-1", "priority" to "warp")) as Map<*, *>
         assertEquals(false, invalid["success"])
+    }
+
+    @Test
+    fun `cancel of a running task reports the current status and the cancel flag`() = runTest {
+        val controller = FakeCrowdController()
+        tool(controller, CrowdTools.SPAWN_ID).execute(mapOf("title" to "T", "task" to "B"))
+        controller.markRunning("task-1")
+
+        val cancelled = tool(controller, CrowdTools.CANCEL_ID).execute(mapOf("task_id" to "task-1")) as Map<*, *>
+
+        assertEquals(true, cancelled["success"])
+        assertEquals("task-1", cancelled["task_id"])
+        assertEquals("running", cancelled["status"], "the run unwinds later, so the task is still running now")
+        assertEquals(true, cancelled["cancel_requested"])
+        assertEquals(true, controller.listCrowdTasks(includeFinished = true).single().cancelRequested)
     }
 }

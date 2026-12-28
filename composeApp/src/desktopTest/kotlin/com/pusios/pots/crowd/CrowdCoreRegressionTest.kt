@@ -54,6 +54,7 @@ import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -438,6 +439,43 @@ class CrowdCoreRegressionTest {
             }
             this.raw = raw
         }
+    }
+
+    @Test
+    fun `cancelling a running task starts the next queued task at maxConcurrent one`() = runBlocking<Unit> {
+        val runner = object : AgentRunner {
+            override suspend fun run(request: AgentRunRequest, onProgress: (AgentRunProgress) -> Unit): AgentRunResult = awaitCancellation()
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dispatcher = CrowdDispatcher(
+            store = CrowdTaskStore(FakePersistence(), clock = { 1_000L }),
+            runner = runner,
+            settings = { CrowdSettings(enabled = true, maxConcurrent = 1) },
+            scope = scope,
+            clock = { 1_000L },
+            persistenceDispatcher = Dispatchers.IO,
+        )
+        val a = dispatcher.spawn(CrowdSpawnRequest(title = "A", task = "brief", parentConversationId = "chat-1")).taskId!!
+        val b = dispatcher.spawn(CrowdSpawnRequest(title = "B", task = "brief", parentConversationId = "chat-1")).taskId!!
+        withTimeout(5_000) {
+            while (dispatcher.tasks.value.first { it.id == a }.status != CrowdTaskStatus.RUNNING) delay(10)
+        }
+
+        assertTrue(dispatcher.cancel(a))
+
+        val tasks = withTimeout(5_000) {
+            var taskA = dispatcher.tasks.value.first { it.id == a }
+            var taskB = dispatcher.tasks.value.first { it.id == b }
+            while (taskA.status != CrowdTaskStatus.CANCELLED || taskB.status != CrowdTaskStatus.RUNNING) {
+                delay(10)
+                taskA = dispatcher.tasks.value.first { it.id == a }
+                taskB = dispatcher.tasks.value.first { it.id == b }
+            }
+            taskA to taskB
+        }
+        assertEquals(CrowdTaskStatus.CANCELLED, tasks.first.status)
+        assertEquals(CrowdTaskStatus.RUNNING, tasks.second.status, "a cancelled run must wake the queue for the next task")
+        dispatcher.cancel(b)
     }
 
     @Test

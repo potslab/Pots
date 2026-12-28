@@ -207,6 +207,34 @@ class CrowdDispatcherTest {
     }
 
     @Test
+    fun `cancel of a running task wakes the queue for the next waiting task`() = runTest {
+        val runner = GateRunner()
+        val dispatcher = buildDispatcher(runner, settings = MutableStateFlow(CrowdSettings(enabled = true, maxConcurrent = 1)))
+
+        val first = dispatcher.spawn(request("First"))
+        runCurrent()
+        val second = dispatcher.spawn(request("Second"))
+        runCurrent()
+        assertEquals(listOf(first.taskId), runner.started)
+
+        assertTrue(dispatcher.cancel(first.taskId!!))
+        runCurrent()
+
+        val byId = dispatcher.tasks.value.associateBy { it.id }
+        assertEquals(CrowdTaskStatus.CANCELLED, byId.getValue(first.taskId!!).status)
+        assertEquals(
+            CrowdTaskStatus.RUNNING,
+            byId.getValue(second.taskId!!).status,
+            "the slot freed by a cancelled run must start the waiting task",
+        )
+        assertEquals(listOf(first.taskId, second.taskId), runner.started)
+
+        runner.gate(second.taskId!!).complete(AgentRunResult(content = "done second"))
+        runCurrent()
+        assertEquals(CrowdTaskStatus.COMPLETED, dispatcher.tasks.value.first { it.id == second.taskId }.status)
+    }
+
+    @Test
     fun `cancel of a queued task finishes it without ever starting it`() = runTest {
         val runner = GateRunner()
         val dispatcher = buildDispatcher(runner, settings = MutableStateFlow(CrowdSettings(enabled = true, maxConcurrent = 1)))
@@ -315,6 +343,18 @@ class CrowdDispatcherTest {
         assertEquals(CrowdTaskStatus.CANCELLED, tasks.getValue(waiting.taskId!!).status)
         assertTrue(running.taskId in runner.cancelled)
         assertFalse(dispatcher.spawn(request("After off")).success)
+
+        // The kill switch cancels through the same cancellation path as cancel(): the queue
+        // must stay alive, so enabling again runs new work.
+        settings.value = CrowdSettings(enabled = true, maxConcurrent = 1)
+        dispatcher.onSettingsChanged()
+        runCurrent()
+        val revived = dispatcher.spawn(request("After on"))
+        runCurrent()
+        assertEquals(CrowdTaskStatus.RUNNING, dispatcher.tasks.value.first { it.id == revived.taskId }.status)
+        runner.gate(revived.taskId!!).complete(AgentRunResult(content = "done"))
+        runCurrent()
+        assertEquals(CrowdTaskStatus.COMPLETED, dispatcher.tasks.value.first { it.id == revived.taskId }.status)
     }
 
     @Test
