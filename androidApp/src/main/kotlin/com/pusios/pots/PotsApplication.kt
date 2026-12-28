@@ -5,7 +5,10 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Bundle
+import com.pusios.pots.adb.ADB_DIRECTORY
 import com.pusios.pots.adb.AdbMasterSwitch
+import com.pusios.pots.adb.FileAdbLogMirror
+import com.pusios.pots.adb.PotsAdbLog
 import com.pusios.pots.adb.adbModule
 import com.pusios.pots.data.TaskScheduler
 import com.pusios.pots.overlay.PotsAppForeground
@@ -57,6 +60,10 @@ class PotsApplication : Application() {
             androidContext(this@PotsApplication)
             modules(appModule, sandboxModule, adbModule)
         }
+        // The ADB step log survives a process restart in filesDir/adb/adb-log.txt: the in-memory
+        // ring alone is gone when Android kills the app, which is exactly the session an owner
+        // wants to read after a failed TV connection.
+        PotsAdbLog.attachMirror(FileAdbLogMirror(java.io.File(filesDir, "$ADB_DIRECTORY/adb-log.txt")))
         // The pet's notification channel is made here, up front, never inside
         // onStartCommand: a channel built late is exactly how a foreground
         // service gets killed with ForegroundServiceDidNotStartInTime.

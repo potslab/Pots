@@ -18,6 +18,8 @@ data class ChatActions(
     val cancel: () -> Unit,
     /** Answers a backend's tool approval; the dialog closes as soon as this is called. */
     val respondBackendApproval: (requestId: String, choice: String) -> Unit,
+    /** Answers ADB's per-action confirmation; the waiting tool is released with this answer. */
+    val respondAdbConfirm: (requestId: String, allowed: Boolean) -> Unit,
     val selectService: (String) -> Unit,
     val activateAgentProfile: (String) -> Unit,
     val loadConversation: (String) -> Unit,

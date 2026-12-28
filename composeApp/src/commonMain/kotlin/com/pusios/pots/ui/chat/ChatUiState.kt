@@ -3,6 +3,7 @@
 package com.pusios.pots.ui.chat
 
 import androidx.compose.runtime.Immutable
+import com.pusios.pots.adb.AdbConfirmRequest
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.Attachment
 import com.pusios.pots.data.BackendApprovalRequest
@@ -106,6 +107,11 @@ data class ChatUiState(
      * an engine that never asks (Pots) leaves it null, so nothing changes for the native path.
      */
     val pendingBackendApproval: BackendApprovalRequest? = null,
+    /**
+     * An ADB action waiting for the owner's word: the gate publishes it and blocks the tool until
+     * this dialog answers. Null everywhere the ADB gate is not registered (desktop, previews).
+     */
+    val pendingAdbConfirm: AdbConfirmRequest? = null,
     val installedSkills: ImmutableList<com.pusios.pots.skills.SkillManifest> = persistentListOf(),
     val agentProfiles: ImmutableList<AgentProfile> = persistentListOf(),
     val activeAgentProfileId: String = "default",

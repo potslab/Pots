@@ -5,10 +5,12 @@ import kotlinx.serialization.Serializable
 /**
  * One ADB endpoint the user has added, as persisted in `filesDir/adb/devices.json`.
  *
- * [trusted] records how the device got here, and it is a security boundary, not a hint: a device
- * that was paired with its six-digit code is trusted and may be driven with any command, while a
- * device that was merely connected by `host:port` (a TV or an old phone with `adb tcpip`) is not,
- * and the agent may only run read-only commands on it.
+ * [trusted] records whether this device accepted our key, and it is a security boundary, not a
+ * hint: a device that was paired with its six-digit code, or that accepted our key on a successful
+ * connect (the owner tapped «Allow» on a TV over legacy `host:port` or the device already knew the
+ * key), is trusted and may be driven with changing commands after the per-action confirmation. A
+ * device that has never accepted our key — or whose «Trust» switch the owner turned off — is
+ * untrusted and the agent may only run read-only commands on it.
  */
 @Serializable
 data class AdbDevice(
@@ -20,7 +22,7 @@ data class AdbDevice(
     val port: Int,
     /** True when the endpoint speaks the wireless-debugging TLS protocol rather than legacy TCP. */
     val tls: Boolean,
-    /** True only when the key was exchanged through pairing (see the class doc). */
+    /** True when the device accepted our key — through pairing or a successful connect (see the class doc). */
     val trusted: Boolean,
     /** `ro.product.model` of the device, filled in after the first successful connection. */
     val lastModel: String? = null,

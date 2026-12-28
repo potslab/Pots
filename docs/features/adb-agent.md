@@ -1,6 +1,6 @@
 # ADB Agent
 
-**Last verified:** 2026-11-26
+**Last verified:** 2026-12-28
 
 Pots can drive Android devices in the local network over ADB: run shell
 commands, install and uninstall APKs. It works without root, without a bundled
@@ -32,6 +32,18 @@ is no pairing at all: connect it once over USB from a computer and run
 add it in Pots by `host:5555` and press «Подключить». Old OS versions that
 cannot do this are not supported — there is no fallback path.
 
+Two different «trust» switches exist and must not be confused:
+
+- **«Всегда разрешать с этого компьютера» on the TV** is the TV's own adbd
+  accepting this phone's host key. It is answered on the TV and only means the
+  TV will not ask again for this key.
+- **The «Доверять» switch in Settings → ADB devices** is Pots' flag for whether
+  the device may receive changing commands (after the per-action chat
+  confirmation). A successful connect — the device accepted our key, by the TV
+  «Allow» button or because it already knew the key — sets that flag to trusted
+  automatically. A failed connect leaves it untrusted. The switch stays for
+  revoking or granting trust by hand.
+
 ## What happens on «Подключить»
 
 Every attempt starts with a probe: one `CNXN` on a throwaway socket, three seconds.
@@ -55,8 +67,22 @@ One attempt at a time, and no automatic retry: AOSP keeps a single prompt in
 flight and queues the rest, so a retry while the first dialog is still up only
 gives the owner two dialogs to dismiss.
 
+A successful connect records the device as **trusted** (the device accepted this
+phone's key: the owner pressed «Allow» on the TV, or it already knew the key); a
+failed connect leaves the flag as it was. That is what lets a legacy TV move
+from read-only to gated changing commands without flipping the «Доверять» switch
+by hand.
+
 `PotsAdb` is the logcat tag (`adb logcat -s PotsAdb`), and the same lines are kept
-in a 200-entry ring buffer shown at the bottom of Settings → ADB devices.
+in a 200-entry ring buffer shown at the bottom of Settings → ADB devices. The
+ring is mirrored to `filesDir/adb/adb-log.txt` (last 200 lines, temp-file
+rename) and restored at process start, so the previous session stays readable
+after a restart or a logcat ring wrap. The log covers the gate too: `confirm
+requested` (tool + masked summary), `confirm allowed/denied/timeout/headless`,
+`untrusted refusal` and the connect result (`authorized; trusted=true`). Secrets
+and pairing codes are never written to it. To collect it: Settings → ADB devices
+→ «Лог ADB», `adb_diagnose`, `adb logcat -s PotsAdb`, or pull
+`files/adb/adb-log.txt` from the app's private storage.
 
 ## Finding a device on the LAN
 
@@ -73,7 +99,7 @@ random service on 5555 is not offered as a device.
 | --- | --- | --- |
 | `adb_list_devices` | Known devices, address, trusted flag, last seen. No network scan. | — |
 | `adb_diagnose` | One `CNXN` probe of a device or any `host:port` plus the last ADB log lines: tells «nothing listens», «not ADB», «waits for the owner», «already trusted» apart. | — |
-| `adb_connect` | Connect by `device_id` or add a new `host:port` (private LAN only). | Adding a new address |
+| `adb_connect` | Connect by `device_id`, or by `endpoint` (`host:port`, private LAN only) — an address already in the list reuses that device as it is (id, model, trust), a new one is stored untrusted and becomes trusted once the device accepts the key. | Adding a new address |
 | `adb_disconnect` | Close the connection; the device stays in the list. | — |
 | `adb_shell` | One shell command, 30 s deadline, last 8 KB of output. | Any non-read-only command |
 | `adb_install` | APK from an http(s) URL (downloaded to the app cache, pushed, `pm install -r`) or a path already on the device. | Always |
@@ -90,11 +116,15 @@ There is no pairing tool, no screenshot tool and no port forwarding in 3.21.
   172.16/12, 192.168/16, fc00::/7 and loopback; there is no internet relay.
 - **Foreground only.** There is no foreground service for ADB: sessions live
   while the app process lives, and nothing runs in the background.
-- **Untrusted devices are read-only.** A device added by `host:port` without
-  pairing accepts only commands that pass the read-only allowlist
-  (`getprop`, `dumpsys`, `ls`, `cat`, `ps`, `id`, `pm list`, `settings get`,
-  `date`, `logcat -d`). Anything else is refused before a byte reaches the
-  device.
+- **Untrusted devices are read-only.** A device whose key was never accepted (a
+  new `host:port` before its first successful connect, or one the owner turned
+  the «Доверять» switch off for) accepts only commands that pass the read-only
+  allowlist (`getprop`, `dumpsys`, `ls`, `cat`, `ps`, `id`, `pm list`,
+  `settings get`, `date`, `logcat -d`). Anything else is refused before a byte
+  reaches the device, and the refusal is logged. After a successful connect on
+  a legacy TV (the owner pressed «Allow» on the TV) the device is trusted, so a
+  changing command reaches the chat confirmation instead of the read-only
+  refusal.
 - **Output is cut to the last 8 KB**, with an explicit marker; the model is told
   what it is missing.
 - **The mDNS search is not the agent's.** «Найти в сети» asks for the local
@@ -103,11 +133,16 @@ There is no pairing tool, no screenshot tool and no port forwarding in 3.21.
   other address is added by `host:port`.
 - **Switching the master toggle off drops every open session** — the tools
   disappear from the agent's set on the next request.
-- **The confirmation dialog is not wired into the chat yet.** `AdbGate`
-  publishes the request and waits up to 120 s, but no chat screen collects it in
-  3.21, so a gated action currently ends with «denied by user». Wiring one dialog
-  for both Vault and ADB is a separate task; the gate itself (window, masking,
-  headless refusal) is already in place and tested.
+- **The confirmation is a dialog in the chat.** `AdbGate` publishes the request
+  (`AdbGate.pending`), `ChatViewModel` follows it into `pendingAdbConfirm`, and
+  the chat screen renders `AdbConfirmDialog`: the tool name, the one-line summary
+  with credential-looking values masked, «Разрешить» / «Отклонить». The tool is
+  blocked for up to 120 s; «Разрешить» lets it reach the backend, «Отклонить»
+  and closing the dialog (back / outside tap) return `denied by user` at once.
+  The dialog works in the regular chat and in the Hands-Free/ADB chat mode,
+  because they are the same screen. The gate is registered on Android only
+  (Koin `adbModule`), so desktop and previews never show it. Headless runs
+  (heartbeat, scheduled task) are still refused without a dialog.
 
 ## Security notes
 
@@ -116,7 +151,11 @@ There is no pairing tool, no screenshot tool and no port forwarding in 3.21.
   is a key an attacker can inherit.
 - The pairing code and the key are never printed in a chat reply; the
   confirmation dialog masks credential-looking values (`token=…`,
-  `password: …`) in the command it shows.
+  `password: …`) in the command it shows, and the gate masks the summary again
+  before it is written to the persistent ADB log.
+- `filesDir/adb/adb-log.txt` holds only step lines (endpoints, verdicts, gate
+  outcomes) — no commands with secrets, no pairing codes — and lives in the same
+  backup-excluded `adb/` directory as the host key.
 - Headless runs (heartbeat, scheduled task) cannot confirm anything, so every
   gated action fails there by design.
 
@@ -138,4 +177,22 @@ There is no pairing tool, no screenshot tool and no port forwarding in 3.21.
 7. On a TV over legacy 5555: press «Подключить» once and leave the phone alone.
    The row must say «Ждём подтверждения на устройстве»; after «Разрешить» (with
    «Всегда разрешать с этого компьютера» ticked) it must switch to «Подключено»
-   within a few seconds, and a second connect must not ask again.
+   within a few seconds, the device must show as trusted (its «Доверять» switch
+   on), and a second connect must not ask again.
+8. With that TV connected and trusted, ask the agent for a changing command (for
+   example `adb_shell settings put global window_animation_scale 0.5`). The chat
+   must show the ADB confirmation dialog with «Разрешить» / «Отклонить».
+   «Разрешить» must run the command on the TV and return its output;
+   «Отклонить» (or closing the dialog) must return `denied by user` right away,
+   not after two minutes. The same command on an untrusted device must still be
+   refused as read-only.
+9. Ask the agent for `adb_connect` with the endpoint of that TV
+   (`endpoint="<tv-ip>:5555"`): there must be no «add a new device»
+   confirmation, the device must stay trusted, and no duplicate entry appears in
+   Settings → ADB devices.
+10. After a failed connection attempt or a denied/confirmed dialog, open
+    Settings → ADB devices → «Лог ADB»: the lines `confirm requested`,
+    `confirm allowed` / `confirm denied` / `confirm timeout`, `untrusted
+    refusal` and `authorized; trusted=true` must be there. Kill and reopen the
+    app: the previous session's lines must still be shown; `adb logcat -s
+    PotsAdb` must show the same lines while the app runs.

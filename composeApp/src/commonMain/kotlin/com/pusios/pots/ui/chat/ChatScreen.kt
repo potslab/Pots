@@ -109,6 +109,7 @@ import com.pusios.pots.onDragAndDropEventDropped
 import com.pusios.pots.permissionQualifier
 import com.pusios.pots.ui.background.screenBackground
 import com.pusios.pots.ui.build.PotsBuildScreen
+import com.pusios.pots.ui.chat.composables.AdbConfirmDialog
 import com.pusios.pots.ui.chat.composables.AgentProfileHandoffOverlay
 import com.pusios.pots.ui.chat.composables.AgentProfilesToolbar
 import com.pusios.pots.ui.chat.composables.BackendApprovalDialog
@@ -2067,6 +2068,15 @@ private fun ChatModeScreen(
         BackendApprovalDialog(
             request = request,
             onRespond = uiState.actions.respondBackendApproval,
+        )
+    }
+
+    // An ADB action waiting for the owner. The gate is registered on Android only, so the state
+    // stays null on desktop and in previews and this block draws nothing there.
+    uiState.pendingAdbConfirm?.let { request ->
+        AdbConfirmDialog(
+            request = request,
+            onRespond = uiState.actions.respondAdbConfirm,
         )
     }
 }

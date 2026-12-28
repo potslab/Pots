@@ -107,7 +107,9 @@ class AdbSettingsViewModelTest {
     }
 
     @Test
-    fun connectingAnUnknownDeviceStoresItUntrusted() = runTest {
+    fun connectingAnUnknownDeviceThatAcceptedTheKeyStoresItTrusted() = runTest {
+        // The TV on 5555 accepted this phone's key (the owner pressed «Allow» on it): the app
+        // records that as trusted, so changing commands are gated instead of refused as read-only.
         val backend = FakeAdbBackend()
         val store = FakeAdbStore(emptyList())
         val model = model(this, backend, store)
@@ -116,9 +118,26 @@ class AdbSettingsViewModelTest {
         advanceUntilIdle()
 
         val stored = store.all().single()
-        assertFalse(stored.trusted)
+        assertTrue(stored.trusted)
         assertFalse(stored.tls)
         assertTrue(model.state.value.notice is AdbNotice.Connected)
+        assertTrue(model.state.value.devices.single().trusted)
+    }
+
+    @Test
+    fun connectingAnUnknownDeviceThatNeverAcceptedTheKeyLeavesItUntrusted() = runTest {
+        val backend = FakeAdbBackend().apply {
+            connectFailure = AdbException(AdbErrorKind.TIMEOUT, "the device did not confirm the connection within 120s")
+        }
+        val store = FakeAdbStore(emptyList())
+        val model = model(this, backend, store)
+        model.onEndpointChange("192.168.1.77:5555")
+        model.onConnect()
+        advanceUntilIdle()
+
+        val stored = store.all().single()
+        assertFalse(stored.trusted)
+        assertTrue(model.state.value.notice is AdbNotice.DeviceDidNotConfirm)
     }
 
     @Test

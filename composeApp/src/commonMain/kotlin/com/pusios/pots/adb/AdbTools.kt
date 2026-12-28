@@ -315,11 +315,13 @@ object AdbTools {
         override val schema = ToolSchema(
             name = "adb_connect",
             description = "Connect to an ADB device on the local network. Pass device_id for a device " +
-                "the owner already added, or endpoint (\"host:port\") for a new one — only private LAN " +
-                "and loopback addresses are accepted, and a new device is stored as untrusted, so only " +
-                "read-only shell commands work on it. Legacy TCP daemons (TVs, Fire TV, Android 10 and " +
-                "older after `adb tcpip 5555`) are added this way. The owner is asked to confirm adding " +
-                "a new address.",
+                "the owner already added, or endpoint (\"host:port\") — only private LAN and loopback " +
+                "addresses are accepted. An address of a device that is already in the list reuses that " +
+                "device as it is (its trust is kept); a new address is stored as untrusted and only " +
+                "read-only shell commands work on it until the device accepts this phone's key (on a TV " +
+                "the owner taps «Allow»), after which it is marked trusted. Legacy TCP daemons (TVs, " +
+                "Fire TV, Android 10 and older after `adb tcpip 5555`) are added this way. The owner is " +
+                "asked to confirm adding a new address.",
             parameters = mapOf(
                 "device_id" to ParameterSchema("string", "Device id from adb_list_devices", required = false),
                 "endpoint" to ParameterSchema(
@@ -343,13 +345,25 @@ object AdbTools {
                     "to add a device by address, pass endpoint=\"host:port\" instead",
                 )
             }
-            val isNew = existing == null
-            val device = existing ?: run {
+            var newEndpoint: AdbEndpoint? = null
+            val knownByEndpoint = if (existing == null) {
                 val endpoint = parseAdbEndpoint(endpointText!!)
                     ?: return error("endpoint must be host:port, e.g. 192.168.1.50:5555")
                 if (!isPrivateAdbHost(endpoint.host)) {
                     return error("only private/LAN addresses are allowed: ${endpoint.host}")
                 }
+                // The same endpoint passed by address is the device the owner already added, not
+                // a new one: reuse its id, model and trust instead of overwriting them untrusted.
+                deps.store.byId(adbDeviceId(endpoint.host, endpoint.port)).also { known ->
+                    if (known == null) newEndpoint = endpoint
+                }
+            } else {
+                null
+            }
+            val existingDevice = existing ?: knownByEndpoint
+            val isNew = existingDevice == null
+            val device = existingDevice ?: run {
+                val endpoint = newEndpoint!!
                 AdbDevice(
                     id = adbDeviceId(endpoint.host, endpoint.port),
                     label = "${endpoint.host}:${endpoint.port}",
@@ -369,8 +383,8 @@ object AdbTools {
             }
             return try {
                 // firstContact widens the window for a device that does not hold our key: a TV on
-                // 5555 shows its dialog every time (it never persists the key), and the owner needs
-                // more than fifteen seconds to reach the remote.
+                // 5555 shows its dialog every time, and the owner needs more than fifteen seconds
+                // to reach the remote.
                 val connected = deps.backend.connect(
                     device.host,
                     device.port,
@@ -386,16 +400,21 @@ object AdbTools {
                         adbProbeSummary(probe),
                     )
                 } else {
+                    // A successful connect means the device accepted this phone's key — the owner
+                    // tapped «Allow» on a TV, or the device already knew it. That is what makes a
+                    // legacy device trusted; a failed connect leaves the flag untouched.
+                    deps.store.setTrusted(device.id, true)
                     deps.store.touch(
                         device.id,
                         lastModel = deps.backend.readProductModelOrNull(device.host, device.port),
                         lastSeenEpochMs = Clock.System.now().toEpochMilliseconds(),
                     )
+                    PotsAdbLog.step("connect", "${device.endpoint} authorized; trusted=true")
                     mapOf(
                         "success" to true,
                         "device_id" to device.id,
                         "address" to device.endpoint,
-                        "trusted" to device.trusted,
+                        "trusted" to true,
                     )
                 }
             } catch (failure: AdbException) {
@@ -462,6 +481,7 @@ object AdbTools {
             val command = str(args, "command") ?: return error("command is required")
             val readOnly = isAdbShellCommandReadOnly(command)
             if (!device.trusted && !readOnly) {
+                PotsAdbLog.step("gate", "untrusted refusal: ${device.id} (non-read-only adb_shell command)")
                 return error(
                     "read-only commands only on an untrusted device",
                     "trust the device in Settings → ADB devices first, or use a read-only command " +

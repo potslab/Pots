@@ -1,5 +1,6 @@
 package com.pusios.pots
 
+import com.pusios.pots.adb.AdbGate
 import com.pusios.pots.camera.CameraFrameInbox
 import com.pusios.pots.camera.HandsFreeCameraController
 import com.pusios.pots.data.AppSettings
@@ -282,7 +283,9 @@ val appModule = module {
     viewModel(POTS_BUILD_FILES) { SandboxFileBrowserViewModel(get<PotsBuildController>().files) }
     viewModel { SplinterlandsViewModel(get<DataRepository>(), get(), get(), get<SplinterlandsApi>()) }
     viewModel { MiniAppServerViewModel(get(), get(), get(), get()) }
-    viewModel { ChatViewModel(get<DataRepository>(), get<TaskScheduler>(), localNetworkPermissionController = get(permissionQualifier(AppPermission.LOCAL_NETWORK)), miniAppRepository = get(), taskStore = get(), cameraController = get()) }
+    // The ADB confirmation gate is an Android-only singleton (adbModule); getOrNull keeps desktop
+    // and other platforms, where the bean is not registered, free of an ADB dialog.
+    viewModel { ChatViewModel(get<DataRepository>(), get<TaskScheduler>(), localNetworkPermissionController = get(permissionQualifier(AppPermission.LOCAL_NETWORK)), miniAppRepository = get(), taskStore = get(), cameraController = get(), adbGate = getOrNull<AdbGate>()) }
     single<com.pusios.pots.media.MediaProvider> { com.pusios.pots.media.ActiveMediaProvider(get()) }
     single<com.pusios.pots.media.MediaGenerationRepository> {
         com.pusios.pots.media.MediaGenerationRepository(get(), kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default))
