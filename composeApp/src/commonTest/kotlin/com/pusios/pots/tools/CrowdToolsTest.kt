@@ -45,6 +45,7 @@ class CrowdToolsTest {
 
         override fun setCrowdSettings(settings: CrowdSettings) {
             this.settings = settings
+            enabledFlow.value = settings.enabled
         }
 
         override fun resetCrowdSubPrompt() {
@@ -52,6 +53,9 @@ class CrowdToolsTest {
         }
 
         override val crowdTasks: StateFlow<List<CrowdTask>> = taskFlow
+
+        private val enabledFlow = MutableStateFlow(settings.enabled)
+        override val crowdEnabled: StateFlow<Boolean> = enabledFlow
 
         override val crowdEvents: SharedFlow<CrowdEvent> = eventFlow
 

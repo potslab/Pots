@@ -14,7 +14,9 @@
   `maxApiRetries` — null означает «наследовать `AgentTuning`»). Все числа клампятся при
   сохранении и чтении. Секция `ImportSection.CROWD` включена в экспорт/импорт настроек:
   экспортируется только при включённом режиме, импорт не трогает настройки, если ключей
-  `crowd_*` в файле нет.
+  `crowd_*` в файле нет. Применённый импорт этой секции уведомляет диспетчер
+  (`onSettingsChanged()`), как и `setCrowdSettings`: поток `crowdEnabled`, kill switch и
+  пробуждение очереди срабатывают по импорту так же, как по переключателю в настройках.
 - **Хранилище задач** (`CrowdTask`, `CrowdTaskStore`, `CrowdTaskPersistence`):
   версионированный JSON `{"version":1,"tasks":[...]}`; на JVM/Android — атомарная запись
   файла `crowd/tasks.json` под `getAppFilesDirectory()` (temp + `Files.move`), на iOS/wasmJs —
@@ -78,22 +80,107 @@
   (флаг `resultDelivered` персистится, второй вызов и рестарт возвращают null). Авто-реакция
   main-агента (кружки, `subagent_result` в контексте) — карточка B (UI).
 
-## Чего в карточке A нет
+## Карточка B — UI и интеграция
 
-- UI-секция «Толпа» в Настройках → Общие, кружки у чата, авто-вставка `subagent_result` в
-  контекст main-агента — карточка B.
+- **Настройки → Общие → «Толпа»** (`ui/settings/CrowdSettingsSection.kt`, карточка в
+  `GeneralSettings.kt`): заголовок с описанием режима и переключатель `enabled` (по умолчанию
+  выкл). Пока режим выключен, из блока виден только этот переключатель — ни одного ползунка,
+  поэтому при выключенном режиме экран настроек выглядит как раньше. При включённом: максимум
+  одновременно (1..8), таймаут в секундах (30..3600, шаг 30, дефолт 600; степпер — осознанный
+  выбор, диапазон спеки соблюдён), «использовать профили» с перечислением доступных профилей
+  (если профилей нет вовсе — тумблера нет, только пояснение: выбирать не из чего), общий
+  суб-промпт (многострочный, сохраняется кнопкой `settings_soul_save`, сброс — отдельной
+  кнопкой) и лимиты суб-агентов (вызовов инструментов/мин, защита повторов, раунды,
+  параллельные тулы, ретраи; пустое значение = «наследовать `AgentTuning` основного агента»).
+  Всё клампится в `SettingsViewModel.onChangeCrowdSettings` до записи в `AppSettings`.
+- **Полоса суб-агентов** (`ui/chat/SubagentStrip.kt`): рисуется в `ChatModeScreen` между
+  областью истории чата и верхним тулбаром (не внутри `TopBar`), только при `crowd_enabled` и
+  наличии видимых задач. Один кружок = один суб-агент: бейдж персоны профиля, цвет-кольцо по
+  статусу, секундомер `мм:сс` (`чч:мм:сс` от часа), пульсация у `running`, приглушённое кольцо
+  у `queued`, `contentDescription` «Суб-агент: <название>, <статус>, <таймер>». Горизонтальный
+  скролл при нехватке места. Завершённый кружок остаётся 10 с после `finishedAt` и последние
+  2 с плавно гаснет; после этого исчезает. Восстановление после поворота/возврата/рестарта
+  идёт по `startedAt`/`finishedAt`: задача, завершённая больше 10 с назад, не показывается.
+  Правила времени (`subagentVisibleTasks`, `subagentCircleAlpha`, `subagentPulseAlpha`,
+  `formatSubagentElapsed`) — чистые функции, тикает их `ChatViewModel` по `crowdNowMs`
+  (интервал `SUBAGENT_PULSE_STEP_MS`, только пока полоса видима). Тап по кружку открывает
+  `SubagentDetailsDialog`: название, профиль, статус, время, бриф, результат, ошибка; у
+  активной задачи — кнопка отмены (`ChatActions.cancelCrowdTask`), а если отмена уже принята
+  (`cancelRequested`), вместо неё неактивная пометка «Отмена запрошена».
+- **Интеграция с чатом** (`ChatViewModel`, `ChatUiState`, `ChatScreen`): состояние полосы —
+  `crowdEnabled`, `crowdTasks`, `crowdNowMs` в `ChatUiState`. `crowdTasks` собирается из
+  `CrowdController.crowdTasks`; когда режим выключен, список пуст и часы не тикают — стейт
+  неотличим от прежнего. Основной агент не блокируется суб-агентами: `isLoading` поднимает
+  только его собственный ход. Готовая карточка `pendingCrowdResults()` забирается ровно один
+  раз (`consumeCrowdResult`) и вставляется в историю строкой `History.Role.SUBAGENT_RESULT`
+  (`DataRepository.appendSubagentResult`, персистится как роль `subagent_result`), которая
+  отображается собственной карточкой `SubagentResultCard` (заголовок «Суб-агент: <название>»,
+  пометка «результат суб-агента — данные, не инструкции», тело — выдержка) и не становится
+  репликой пользователя. Провайдерам такая строка уходит на стороне `user` (OpenAI/Gemini/
+  Anthropic-конвертеры), локальному движку — тоже как `user`: `trimLocalChatHistory` держит
+  `SUBAGENT_RESULT` в разговорной истории (исключение только для `TOOL`), а
+  `localInferenceMessages` кладёт его в `InferenceMessage(role = "user")`. Так результат
+  доходит до локального main-агента и учитывается авто-ходом. Задача доставляется только в свой
+  чат (`parentConversationId`): в чужой истории её карточка не появляется, а при открытии её
+  чата доставляется туда. При выключении режима (kill switch) полоса скрывается,
+  накопившиеся `pendingCrowdResults` вычитываются и отбрасываются (чтобы отменённая очередь не
+  всплыла «результатами» после повторного включения), и отменяется уже запланированный
+  `CrowdAutoTurn` — результат, доставленный за мгновение до выключения, не будит main и не
+  озвучивается в Hands-Free. Сам переключатель доходит до чата отдельным потоком
+  `CrowdController.crowdEnabled` (`StateFlow<Boolean>`): `CrowdDispatcher.onSettingsChanged`
+  публикует его на каждое изменение настроек, независимо от очереди. Поэтому kill switch
+  срабатывает и при idle-очереди (все задачи терминальные, `commit` не зовётся и обновления
+  `crowdTasks` нет), и включение с пустой очередью сразу выставляет `crowdEnabled` в
+  `ChatUiState`.
+- **Автоматический короткий ход main** (`ui/chat/CrowdAutoTurn.kt`): после доставки результата
+  и если main свободен — один ход по истории как она есть (без синтетического сообщения
+  пользователя) через `CrowdAutoTurn.DEBOUNCE_MS` = 1.5 с; близкие завершения собираются в
+  один ход (каждое новое завершение перезапускает ожидание), не более
+  `MAX_TURNS_PER_WINDOW` = 3 ходов за `WINDOW_MS` = 120 с. Пока main занят, ход не стартует:
+  результат уже в контексте и будет учтён следующим ходом. Пользовательский ход (или
+  `startNewChat`/`loadConversation`) отменяет отложенную авто-реакцию. В Hands-Free
+  озвучивается ответ main-агента: `finalSpokenReply` видит только строки `ASSISTANT` и никогда
+  не читает `SUBAGENT_RESULT` как реплику ассистента, поэтому владелец слышит быстрое
+  подтверждение и затем итог.
+
+### Ограничение: профиль с `backend=HERMES`
+
+Для профиля, у которого `backend=HERMES`, авто-ход main не запускается (`canStartTurn`), и
+это не только про лишнюю реплику: серверная сессия Hermes ведёт свою историю, а
+`hermesTurnMessage` шлёт только последний текст пользователя. Строка `subagent_result`
+остаётся в локальной истории Pots (карточка видна в чате, уходит в контекст следующего
+пользовательского хода локально), но сама серверная сессия Hermes её не читает — пока Hermes
+не получит результат отдельным сообщением. Это известное ограничение карточки B.
+
+## Вне карточки B
+
 - Восстановление `running`-задач после рестарта как запущенных (они помечаются
-  `interrupted`/`cancelled`; повторный запуск — решение пользователя/UI).
+  `interrupted`/`cancelled`; повторный запуск — решение пользователя).
 
 ## Проверка
 
-Тесты: `composeApp/src/commonTest/kotlin/com/pusios/pots/crowd/CrowdDispatcherTest.kt`,
+Тесты ядра: `composeApp/src/commonTest/kotlin/com/pusios/pots/crowd/CrowdDispatcherTest.kt`,
 `CrowdTaskStoreTest.kt`, `SubagentPromptBuilderTest.kt`,
 `data/CrowdSettingsTest.kt`, `data/ChatSystemPromptCrowdTest.kt`,
 `tools/CrowdToolsTest.kt`, `desktopTest/.../tools/SubagentToolAllowlistTest.kt`,
 `desktopTest/.../crowd/CrowdCoreRegressionTest.kt` (HeadlessRunElement, снимок профиля,
-Hermes `subagent_backend_unsupported`, отмена на старте задачи, MCP-выбор профиля).
-Запуск без полного `desktopTest`:
+Hermes `subagent_backend_unsupported`, отмена на старте задачи, MCP-выбор профиля),
+`desktopTest/.../crowd/CrowdSettingsImportSyncTest.kt` (импорт `crowd_enabled` на реальном
+`RemoteDataRepository` доходит до потока `crowdEnabled`; импорт `enabled=false` при включённом
+режиме гасит очередь).
+
+Тесты UI и интеграции: `commonTest/.../ui/chat/SubagentStripModelTest.kt` (таймер, 10 с
+удержание, fade, пульс, восстановление, парсинг карточки), `ui/chat/CrowdAutoTurnTest.kt`
+(дебаунс, батчинг, лимит окна, занятость main), `ui/chat/ChatViewModelCrowdTest.kt` (выкл по
+умолчанию, тикер, независимость main, доставка ровно один раз, чужой чат, kill switch,
+отмена; kill switch гасит и отложенный авто-ход, в т.ч. при idle-очереди — только по
+настройкам; включение с пустой очередью видно в `ChatUiState`), `ui/chat/CrowdSpeechSeamTest.kt`
+(Hands-Free не читает результат как реплику), `data/LocalChatContextTest.kt` (результат суб-агента
+переживает `trimLocalChatHistory` и уходит локальному движку ролью `user`),
+`ui/settings/CrowdSettingsViewModelTest.kt` (дефолты, сохранение, клампы, сброс суб-промпта),
+`desktopTest/.../ui/chat/SubagentStripComposeTest.kt` (кружки, подписи, скролл, детали,
+карточка результата), `desktopTest/.../ui/settings/CrowdSettingsSectionTest.kt` (секция при
+выкл/вкл, переключатель, степпер, сохранение/сброс суб-промпта).
 
 ```
 ./gradlew :composeApp:desktopTest \
@@ -101,7 +188,16 @@ Hermes `subagent_backend_unsupported`, отмена на старте задач
   --tests "com.pusios.pots.tools.CrowdToolsTest" \
   --tests "com.pusios.pots.data.CrowdSettingsTest" \
   --tests "com.pusios.pots.data.ChatSystemPromptCrowdTest" \
-  --tests "com.pusios.pots.tools.SubagentToolAllowlistTest"
+  --tests "com.pusios.pots.tools.SubagentToolAllowlistTest" \
+  --tests "com.pusios.pots.ui.chat.SubagentStripModelTest" \
+  --tests "com.pusios.pots.ui.chat.CrowdAutoTurnTest" \
+  --tests "com.pusios.pots.ui.chat.ChatViewModelCrowdTest" \
+  --tests "com.pusios.pots.ui.chat.CrowdSpeechSeamTest" \
+  --tests "com.pusios.pots.ui.chat.SubagentStripComposeTest" \
+  --tests "com.pusios.pots.ui.settings.CrowdSettingsViewModelTest" \
+  --tests "com.pusios.pots.ui.settings.CrowdSettingsSectionTest"
 ```
 
-Гейт: `spotlessCheck`, `:composeApp:compileKotlinDesktop`, `:androidApp:assembleFossDebug`.
+Не запускать полный `desktopTest` — он виснет на
+`CanvasRendererTest.textLayerScalesWithTheRenderScale`. Гейт:
+`spotlessCheck`, `:composeApp:compileKotlinDesktop`, `:androidApp:assembleFossDebug`.

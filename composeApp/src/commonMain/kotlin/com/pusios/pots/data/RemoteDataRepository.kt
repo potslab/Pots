@@ -53,7 +53,6 @@ import com.pusios.pots.httpClient
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
-import com.pusios.pots.inference.InferenceMessage
 import com.pusios.pots.inference.LocalEmptyResponseException
 import com.pusios.pots.inference.LocalInferenceEngine
 import com.pusios.pots.inference.LocalInferenceException
@@ -273,6 +272,9 @@ class RemoteDataRepository(
     // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
     // The argument selects whose profile switches/MCP selection gate the set (null = active).
     private val availableTools: (AgentProfile?) -> List<Tool> = { profile -> getAvailableTools(profile) },
+    // Queue store. Injected so a repository-level test never writes the real app files dir
+    // (`~/.pots/crowd/tasks.json`); the platform store is created lazily otherwise.
+    private val crowdPersistenceOverride: CrowdTaskPersistence? = null,
 ) : DataRepository {
 
     /**
@@ -460,7 +462,7 @@ class RemoteDataRepository(
 
     // Background runs outlive a single chat turn; cancellation is per task inside the dispatcher.
     private val crowdScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val crowdPersistence: CrowdTaskPersistence by lazy { createCrowdTaskPersistence(appSettings) }
+    private val crowdPersistence: CrowdTaskPersistence by lazy { crowdPersistenceOverride ?: createCrowdTaskPersistence(appSettings) }
     private val crowdDispatcher: CrowdDispatcher by lazy {
         CrowdDispatcher(
             store = CrowdTaskStore(crowdPersistence),
@@ -483,6 +485,7 @@ class RemoteDataRepository(
     }
 
     override val crowdTasks: StateFlow<List<CrowdTask>> get() = crowdDispatcher.tasks
+    override val crowdEnabled: StateFlow<Boolean> get() = crowdDispatcher.enabled
     override val crowdEvents: SharedFlow<CrowdEvent> get() = crowdDispatcher.events
 
     override fun getCrowdSettings(): CrowdSettings = appSettings.getCrowdSettings()
@@ -528,6 +531,19 @@ class RemoteDataRepository(
         val card = crowdDispatcher.consumeResult(taskId) ?: return null
         completedCrowdResults += card.taskId
         return card
+    }
+
+    /**
+     * Puts a consumed sub-agent result into the visible chat as its own row. [consumeCrowdResult]
+     * already guaranteed the card is handed over once, so a repeated delivery cannot post it
+     * twice; the row goes before the next main turn, which is what lets that turn read it.
+     */
+    override suspend fun appendSubagentResult(card: CrowdResultCard) {
+        if (_currentConversationId.value == null) {
+            setCurrentConversationId(Uuid.random().toString())
+        }
+        chatHistory.update { it + History(role = History.Role.SUBAGENT_RESULT, content = card.content) }
+        saveCurrentConversation()
     }
 
     /** Lazily boots the queue for a direct call when init ran with the mode off. */
@@ -1004,13 +1020,7 @@ class RemoteDataRepository(
             toolSchemaChars = localTools.sumOf { it.descriptionJsonString.length },
         )
 
-        val inferenceMessages = trimmedMessages.mapNotNull { msg ->
-            when (msg.role) {
-                History.Role.USER -> InferenceMessage(role = "user", content = msg.content, attachments = msg.attachments)
-                History.Role.ASSISTANT -> InferenceMessage(role = "assistant", content = msg.content)
-                else -> null
-            }
-        }
+        val inferenceMessages = localInferenceMessages(trimmedMessages)
 
         var toolsDropped = false
         val result = try {
@@ -2458,6 +2468,10 @@ class RemoteDataRepository(
                     )
 
                     History.Role.TOOL_EXECUTING -> Unit
+
+                    History.Role.SUBAGENT_RESULT -> appendLine(
+                        "Sub-agent result: ${msg.content.take(2_000)}",
+                    )
                 }
                 if (length >= MAX_SUMMARY_TRANSCRIPT_CHARS) break
             }
@@ -2522,9 +2536,15 @@ class RemoteDataRepository(
                         id = h.id,
                         role = when (h.role) {
                             History.Role.USER -> "user"
+
                             History.Role.ASSISTANT -> "assistant"
+
                             History.Role.TOOL -> "tool"
-                            History.Role.TOOL_EXECUTING -> "tool" // Should not happen due to filter
+
+                            History.Role.TOOL_EXECUTING -> "tool"
+
+                            // Should not happen due to filter
+                            History.Role.SUBAGENT_RESULT -> "subagent_result"
                         },
                         content = h.content,
                         attachments = h.attachments,
@@ -3314,7 +3334,14 @@ class RemoteDataRepository(
     override fun importSettingsFromJson(json: String, sections: Set<ImportSection>, replace: Boolean): Int {
         val jsonObject = SharedJson.parseToJsonElement(json).jsonObject
         val toolIds = getPlatformToolDefinitions().map { it.id }
-        return appSettings.importFromJson(jsonObject, toolIds, sections, replace)
+        val errors = appSettings.importFromJson(jsonObject, toolIds, sections, replace)
+        if (ImportSection.CROWD in sections) {
+            // The import writes crowd_* straight into AppSettings, so — like setCrowdSettings — it
+            // has to wake the dispatcher: the mode flow the chat reads, the kill switch and the
+            // queue wake-up all hang off onSettingsChanged().
+            crowdScope.launch { crowdDispatcher.onSettingsChanged() }
+        }
+        return errors
     }
 
     override suspend fun askWithTools(

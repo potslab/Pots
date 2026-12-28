@@ -61,7 +61,10 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -126,6 +129,8 @@ class ChatViewModel(
     // Android-only per-action confirmation gate for the ADB tools; null on desktop and previews,
     // where no ADB dialog is ever shown.
     private val adbGate: AdbGate? = null,
+    // Wall clock of the crowd strip's timers and fade; injected so a test drives it by hand.
+    private val crowdClock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : ViewModel() {
 
     private val actions = ChatActions(
@@ -139,6 +144,7 @@ class ChatViewModel(
         startNewChat = { startNewChat() },
         regenerate = ::regenerate,
         cancel = ::cancel,
+        cancelCrowdTask = ::cancelCrowdTask,
         respondBackendApproval = ::respondBackendApproval,
         respondAdbConfirm = ::respondAdbConfirm,
         selectService = ::selectService,
@@ -185,6 +191,17 @@ class ChatViewModel(
             activeAgentProfileId = dataRepository.activeAgentProfileId.value,
         ),
     )
+
+    private val crowdAutoTurn: CrowdAutoTurn = CrowdAutoTurn(
+        scope = viewModelScope,
+        isMainBusy = { _state.value.isLoading },
+        startMainTurn = ::startCrowdAutoTurn,
+        // Hermes keeps its own session on the server and its turn resends the last user text,
+        // so an automatic turn there would duplicate a message instead of reading the result.
+        canStartTurn = { dataRepository.getActiveAgentProfile().backend != AgentBackend.HERMES },
+    )
+    private val crowdDeliveryMutex = Mutex()
+    private var crowdTickJob: Job? = null
 
     /**
      * Restores the first-launch wizard from its persisted flags:
@@ -335,6 +352,119 @@ class ChatViewModel(
                     dataRepository.consumeOpenShareRequest()
                 }
         }
+
+        // «Толпа»: the strip follows the queue, the results land in this chat once, and a short
+        // main turn reacts to them when the main agent is free. The mode switch is a fact of its
+        // own: the kill switch must reach the chat even when the queue is idle and no task update
+        // follows the settings change.
+        viewModelScope.launch {
+            dataRepository.crowdTasks.collect { onCrowdChanged() }
+        }
+        viewModelScope.launch {
+            dataRepository.crowdEnabled.collect { onCrowdChanged() }
+        }
+        viewModelScope.launch {
+            dataRepository.currentConversationId.collect {
+                if (_state.value.crowdEnabled) {
+                    viewModelScope.launch(backgroundDispatcher) { deliverCrowdResults() }
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-derives the strip from both crowd flows at once: the queue and the mode switch. Called
+     * by either collector — a kill switch on an idle queue commits no task, so the mode flow is
+     * the only thing that carries it here.
+     */
+    private fun onCrowdChanged() {
+        val enabled = dataRepository.crowdEnabled.value
+        val tasks = dataRepository.crowdTasks.value
+        val now = crowdClock()
+        _state.update {
+            it.copy(
+                crowdEnabled = enabled,
+                // While the mode is off the state stays exactly what it was before «Толпа»
+                // existed: no tasks, no clock, no strip.
+                crowdTasks = if (enabled) tasks.toImmutableList() else persistentListOf(),
+                crowdNowMs = if (enabled) now else it.crowdNowMs,
+            )
+        }
+        syncCrowdTicker()
+        if (!enabled) {
+            // Off is the kill switch: a main turn that was already waiting on the debounce is
+            // cancelled too, or a result delivered a moment before the switch would still wake
+            // the main agent (and speak in Hands-Free) with the mode already off.
+            crowdAutoTurn.cancel()
+            // The cancelled cards of the aborted queue must not pile up and greet the user as
+            // fresh results after the mode is switched back on.
+            viewModelScope.launch(backgroundDispatcher) {
+                crowdDeliveryMutex.withLock { discardCrowdResults() }
+            }
+        } else {
+            viewModelScope.launch(backgroundDispatcher) {
+                crowdDeliveryMutex.withLock { deliverCrowdResults() }
+            }
+        }
+    }
+
+    /** Keeps the strip's timers and pulse alive only while something is visible. */
+    private fun syncCrowdTicker() {
+        val current = _state.value
+        val visible = current.crowdEnabled &&
+            subagentVisibleTasks(current.crowdTasks, current.crowdNowMs).isNotEmpty()
+        if (!visible) {
+            crowdTickJob?.cancel()
+            crowdTickJob = null
+            return
+        }
+        if (crowdTickJob?.isActive == true) return
+        crowdTickJob = viewModelScope.launch {
+            while (isActive) {
+                delay(SUBAGENT_PULSE_STEP_MS)
+                val now = crowdClock()
+                _state.update { it.copy(crowdNowMs = now) }
+                val state = _state.value
+                if (!state.crowdEnabled || subagentVisibleTasks(state.crowdTasks, now).isEmpty()) break
+            }
+        }
+    }
+
+    /**
+     * Hands finished results to the main context exactly once: [CrowdController.consumeCrowdResult]
+     * returns a card only the first time, so a repeated sweep (or a restart) cannot post the same
+     * result twice. A task belongs to the chat it was spawned from, so its result never lands in
+     * another conversation's history.
+     */
+    private suspend fun deliverCrowdResults() {
+        val conversationId = dataRepository.currentConversationId.value
+        for (card in dataRepository.pendingCrowdResults()) {
+            val parent = dataRepository.crowdTasks.value.firstOrNull { it.id == card.taskId }?.parentConversationId
+            if (parent != null && parent != conversationId) continue
+            val consumed = dataRepository.consumeCrowdResult(card.taskId) ?: continue
+            dataRepository.appendSubagentResult(consumed)
+            crowdAutoTurn.onResultDelivered()
+        }
+    }
+
+    private suspend fun discardCrowdResults() {
+        for (card in dataRepository.pendingCrowdResults()) {
+            dataRepository.consumeCrowdResult(card.taskId)
+        }
+    }
+
+    /**
+     * The short main turn that reacts to a finished sub-agent: a turn over the history as it is,
+     * with the `subagent_result` row already in it and no synthetic user message.
+     */
+    private fun startCrowdAutoTurn() {
+        askInternal(question = null, uiSubmission = null, autoCrowdTurn = true)
+    }
+
+    private fun cancelCrowdTask(taskId: String) {
+        viewModelScope.launch(backgroundDispatcher) {
+            dataRepository.cancelCrowdTask(taskId)
+        }
     }
 
     private val miniAppsFlow = miniAppRepository?.apps ?: flowOf(emptyList())
@@ -405,9 +535,12 @@ class ChatViewModel(
         askInternal(question, null)
     }
 
-    private fun askInternal(question: String?, uiSubmission: UiSubmission?) {
+    private fun askInternal(question: String?, uiSubmission: UiSubmission?, autoCrowdTurn: Boolean = false) {
         // Prevent concurrent requests
         if (_state.value.isLoading) return
+        // A real user turn reads whatever sub-agent results are already in the context, so the
+        // pending automatic reaction is no longer wanted.
+        if (!autoCrowdTurn) crowdAutoTurn.onUserTurnStarted()
 
         // Capture files before launching coroutine to avoid race with files being cleared
         val files = _state.value.files
@@ -1123,6 +1256,7 @@ class ChatViewModel(
     private fun loadConversation(id: String) {
         currentJob?.cancel()
         currentJob = null
+        crowdAutoTurn.cancel()
         val conversation = dataRepository.savedConversations.value.find { it.id == id }
         val isInteractive = conversation?.type == Conversation.TYPE_INTERACTIVE
         dataRepository.setInteractiveMode(isInteractive)
@@ -1201,6 +1335,7 @@ class ChatViewModel(
     private fun startNewChat(composerPrefill: String? = null) {
         currentJob?.cancel()
         currentJob = null
+        crowdAutoTurn.cancel()
         dataRepository.startNewChat()
         dataRepository.setInteractiveMode(false)
         _state.update {

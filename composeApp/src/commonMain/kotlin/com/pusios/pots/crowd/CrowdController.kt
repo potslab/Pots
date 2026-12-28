@@ -19,6 +19,12 @@ interface CrowdController {
     /** All tasks the dispatcher knows about, newest state first persisted. */
     val crowdTasks: StateFlow<List<CrowdTask>>
 
+    /**
+     * Whether the «Толпа» mode is on, as the queue itself sees it. Published on every settings
+     * change, so the chat hears the switch even when the queue is idle and no task changes.
+     */
+    val crowdEnabled: StateFlow<Boolean>
+
     /** Status changes for UI circles; no Compose types. */
     val crowdEvents: SharedFlow<CrowdEvent>
 

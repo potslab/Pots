@@ -333,6 +333,7 @@ class FakeDataRepository : DataRepository {
                 role = when (m.role) {
                     "user" -> History.Role.USER
                     "tool" -> History.Role.TOOL
+                    "subagent_result" -> History.Role.SUBAGENT_RESULT
                     else -> History.Role.ASSISTANT
                 },
                 content = m.content,
@@ -1088,13 +1089,38 @@ class FakeDataRepository : DataRepository {
     private var crowdSettings = CrowdSettings()
     private val _crowdTasks = MutableStateFlow<List<CrowdTask>>(emptyList())
     override val crowdTasks: StateFlow<List<CrowdTask>> = _crowdTasks
+    private val _crowdEnabled = MutableStateFlow(false)
+    override val crowdEnabled: StateFlow<Boolean> = _crowdEnabled
     private val _crowdEvents = MutableSharedFlow<CrowdEvent>(extraBufferCapacity = 16)
     override val crowdEvents: kotlinx.coroutines.flow.SharedFlow<CrowdEvent> = _crowdEvents
+
+    /** Test hook: publish the queue as the dispatcher would. */
+    fun setCrowdTasks(tasks: List<CrowdTask>) {
+        _crowdTasks.value = tasks
+    }
+
+    /** Task ids whose result was written into [chatHistory] as a SUBAGENT_RESULT row. */
+    val appendedCrowdResults = mutableListOf<String>()
+
+    /** Task ids [cancelCrowdTask] was asked to cancel, in order. */
+    val cancelledCrowdTasks = mutableListOf<String>()
+
+    private val crowdResultCards = mutableMapOf<String, CrowdResultCard>()
+
+    /** Test hook: a finished task whose result card is waiting for its one delivery. */
+    fun enqueueCrowdResult(card: CrowdResultCard) {
+        crowdResultCards[card.taskId] = card
+        _crowdTasks.value = _crowdTasks.value.map {
+            if (it.id == card.taskId) it.copy(status = card.status, resultDelivered = false) else it
+        }
+    }
 
     override fun getCrowdSettings(): CrowdSettings = crowdSettings
 
     override fun setCrowdSettings(settings: CrowdSettings) {
         crowdSettings = settings
+        // Mirrors the dispatcher: the mode switch is published as its own fact.
+        _crowdEnabled.value = settings.enabled
     }
 
     override fun resetCrowdSubPrompt() {
@@ -1105,11 +1131,30 @@ class FakeDataRepository : DataRepository {
 
     override fun listCrowdTasks(includeFinished: Boolean): List<CrowdTask> = _crowdTasks.value.filter { includeFinished || !it.isFinished }
 
-    override suspend fun cancelCrowdTask(taskId: String): Boolean = false
+    override suspend fun cancelCrowdTask(taskId: String): Boolean {
+        val task = _crowdTasks.value.firstOrNull { it.id == taskId } ?: return false
+        if (task.isFinished) return false
+        cancelledCrowdTasks += taskId
+        _crowdTasks.value = _crowdTasks.value.map {
+            if (it.id == taskId) it.copy(status = com.pusios.pots.crowd.CrowdTaskStatus.CANCELLED, cancelRequested = true) else it
+        }
+        return true
+    }
 
     override suspend fun setCrowdTaskPriority(taskId: String, priority: CrowdPriority): Boolean = false
 
-    override suspend fun pendingCrowdResults(): List<CrowdResultCard> = emptyList()
+    override suspend fun pendingCrowdResults(): List<CrowdResultCard> = _crowdTasks.value
+        .filter { it.isFinished && !it.resultDelivered }
+        .mapNotNull { crowdResultCards[it.id] }
 
-    override suspend fun consumeCrowdResult(taskId: String): CrowdResultCard? = null
+    override suspend fun consumeCrowdResult(taskId: String): CrowdResultCard? {
+        val card = crowdResultCards.remove(taskId) ?: return null
+        _crowdTasks.value = _crowdTasks.value.map { if (it.id == taskId) it.copy(resultDelivered = true) else it }
+        return card
+    }
+
+    override suspend fun appendSubagentResult(card: CrowdResultCard) {
+        appendedCrowdResults += card.taskId
+        chatHistory.update { it + History(role = History.Role.SUBAGENT_RESULT, content = card.content) }
+    }
 }

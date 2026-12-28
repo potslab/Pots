@@ -1,0 +1,147 @@
+package com.pusios.pots.ui.chat
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * The automatic main turn after a sub-agent finishes: one short reaction, batched, bounded and
+ * never on top of a busy main agent. Virtual time only — no real sleeps and no provider calls.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CrowdAutoTurnTest {
+
+    @Test
+    fun `a finished result starts exactly one turn after the debounce`() = runTest {
+        var turns = 0
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS - 1)
+        runCurrent()
+        assertEquals(0, turns)
+
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(1, turns)
+
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 4)
+        runCurrent()
+        assertEquals(1, turns)
+    }
+
+    @Test
+    fun `two results inside the debounce window share one turn`() = runTest {
+        var turns = 0
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS - 200)
+        // the second completion restarts the wait instead of starting a turn of its own
+        auto.onResultDelivered()
+        advanceTimeBy(300)
+        runCurrent()
+        assertEquals(0, turns)
+
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(1, turns)
+    }
+
+    @Test
+    fun `a busy main agent gets no automatic turn`() = runTest {
+        var turns = 0
+        var busy = true
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { busy },
+            startMainTurn = { turns++ },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+
+        // busy at delivery time, idle by the time the debounce ends: the result is stale news,
+        // the next user turn reads it — still no reaction of its own
+        busy = false
+        auto.onResultDelivered()
+        busy = true
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+    }
+
+    @Test
+    fun `a user turn cancels the pending reaction`() = runTest {
+        var turns = 0
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS / 2)
+        auto.onUserTurnStarted()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+    }
+
+    @Test
+    fun `automatic turns are capped per window and resume after it`() = runTest {
+        var turns = 0
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            clock = { testScheduler.currentTime },
+            debounceMs = 100,
+            maxTurnsPerWindow = 2,
+            windowMs = 1_000,
+        )
+        repeat(3) {
+            auto.onResultDelivered()
+            advanceTimeBy(150)
+            runCurrent()
+        }
+        assertEquals(2, turns)
+
+        // the window has passed: one more reaction is allowed again
+        advanceTimeBy(1_100)
+        auto.onResultDelivered()
+        advanceTimeBy(150)
+        runCurrent()
+        assertEquals(3, turns)
+    }
+
+    @Test
+    fun `a backend that cannot take an automatic turn never gets one`() = runTest {
+        var turns = 0
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            canStartTurn = { false },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+    }
+}

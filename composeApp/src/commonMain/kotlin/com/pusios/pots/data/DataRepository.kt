@@ -98,6 +98,12 @@ interface DataRepository : CrowdController {
         cameraDeadline: com.pusios.pots.camera.CameraDeadline? = null,
     )
     fun clearHistory()
+
+    /**
+     * Appends a consumed sub-agent result to the visible chat as its own row
+     * ([History.Role.SUBAGENT_RESULT]) and persists the conversation.
+     */
+    suspend fun appendSubagentResult(card: com.pusios.pots.crowd.CrowdResultCard)
     fun currentService(): Service?
     fun supportedFileExtensions(): List<String>
 

@@ -16,6 +16,8 @@ data class ChatActions(
     val startNewChat: () -> Unit,
     val regenerate: () -> Unit,
     val cancel: () -> Unit,
+    /** Cancels a queued or running crowd sub-agent task (circle details → «Отменить»). */
+    val cancelCrowdTask: (String) -> Unit = {},
     /** Answers a backend's tool approval; the dialog closes as soon as this is called. */
     val respondBackendApproval: (requestId: String, choice: String) -> Unit,
     /** Answers ADB's per-action confirmation; the waiting tool is released with this answer. */

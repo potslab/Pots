@@ -145,6 +145,7 @@ class SettingsViewModel(
             activeProfileSkillSelectionConfigured = dataRepository.getActiveAgentProfile().skillSelectionConfigured,
             agentTuning = dataRepository.getAgentTuning(),
             isDynamicUiEnabled = dataRepository.isDynamicUiEnabled(),
+            crowdSettings = dataRepository.getCrowdSettings(),
             isCameraLocalAnalysisEnabled = dataRepository.isCameraLocalAnalysisEnabled(),
             themeMode = dataRepository.getThemeMode(),
             appLanguage = dataRepository.getAppLanguage(),
@@ -243,6 +244,8 @@ class SettingsViewModel(
         onSaveSoul = ::onSaveSoul,
         onChangeAgentTuning = ::onChangeAgentTuning,
         onToggleDynamicUi = ::onToggleDynamicUi,
+        onChangeCrowdSettings = ::onChangeCrowdSettings,
+        onResetCrowdSubPrompt = ::onResetCrowdSubPrompt,
         onToggleCameraLocalAnalysis = ::onToggleCameraLocalAnalysis,
         onChangeThemeMode = ::onChangeThemeMode,
         onChangeAppLanguage = ::onChangeAppLanguage,
@@ -440,7 +443,11 @@ class SettingsViewModel(
         }
         // ROLE_ASSISTANT is assigned only in system settings; re-read after the
         // user comes back from that screen.
-        _state.update { it.copy(assistant = currentAssistantAvailability()) }
+        _state.update {
+            it.copy(
+                assistant = currentAssistantAvailability(),
+            )
+        }
     }
 
     // ---- Self-update (Настройки → Сервисы) ----
@@ -899,6 +906,21 @@ class SettingsViewModel(
     private fun onToggleDynamicUi(enabled: Boolean) {
         dataRepository.setDynamicUiEnabled(enabled)
         _state.update { it.copy(isDynamicUiEnabled = enabled) }
+    }
+
+    /**
+     * Saves the «Толпа» block. Clamped here, before the repository sees it, so the screen shows
+     * exactly the values that were stored no matter which repository is behind it.
+     */
+    private fun onChangeCrowdSettings(settings: com.pusios.pots.crowd.CrowdSettings) {
+        val clamped = settings.clamped()
+        dataRepository.setCrowdSettings(clamped)
+        _state.update { it.copy(crowdSettings = clamped) }
+    }
+
+    private fun onResetCrowdSubPrompt() {
+        dataRepository.resetCrowdSubPrompt()
+        _state.update { it.copy(crowdSettings = dataRepository.getCrowdSettings()) }
     }
 
     private fun onToggleCameraLocalAnalysis(enabled: Boolean) {
