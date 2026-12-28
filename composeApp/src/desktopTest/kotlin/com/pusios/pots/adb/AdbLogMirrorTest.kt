@@ -58,4 +58,25 @@ class AdbLogMirrorTest {
         val file = File(tempDir(), "adb/adb-log.txt")
         assertTrue(FileAdbLogMirror(file).read().isEmpty())
     }
+
+    @Test
+    fun `a mirror that cannot write swallows the IOException and keeps the in-memory ring`() {
+        val dir = tempDir()
+        val blocker = File(dir, "blocker").apply { writeText("x") }
+        // The parent path is a regular file, so mkdirs/writeText fail with an IOException.
+        val mirror = FileAdbLogMirror(File(blocker, "adb-log.txt"))
+        mirror.write(listOf("gate: confirm requested: adb_shell"))
+        assertTrue(mirror.read().isEmpty())
+
+        PotsAdbLog.clear()
+        PotsAdbLog.attachMirror(mirror)
+        try {
+            PotsAdbLog.step("gate", "confirm requested: adb_shell")
+            assertEquals("confirm requested: adb_shell", PotsAdbLog.snapshot().single().message)
+            PotsAdbLog.clear()
+        } finally {
+            // The broken-path mirror swallows every write, so leaving it attached cannot fail later steps.
+            PotsAdbLog.clear()
+        }
+    }
 }

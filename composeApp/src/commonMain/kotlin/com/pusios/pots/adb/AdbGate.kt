@@ -47,13 +47,15 @@ class AdbGate(val confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT_SECONDS.sec
             return false
         }
         val request = AdbConfirmRequest(Uuid.random().toString(), tool, summary.take(SUMMARY_LIMIT))
-        _pending.value = request
-        // Masks again here: callers already mask their summaries, and the gate is the last place
-        // every gated action passes through before a line lands in the persistent log.
-        PotsAdbLog.step("gate", "confirm requested: $tool — ${maskAdbSecrets(request.summary)}")
         val waiting = CompletableDeferred<Boolean>()
+        // Wait before publishing: once the request is visible the dialog can answer immediately, and
+        // an answer that finds `deferred == null` would be dropped and read as a timeout.
         deferred = waiting
         try {
+            _pending.value = request
+            // Masks again here: callers already mask their summaries, and the gate is the last place
+            // every gated action passes through before a line lands in the persistent log.
+            PotsAdbLog.step("gate", "confirm requested: $tool — ${maskAdbSecrets(request.summary)}")
             val allowed = withTimeoutOrNull(confirmTimeout) { waiting.await() }
             when {
                 allowed == null -> PotsAdbLog.step("gate", "confirm timeout: $tool")

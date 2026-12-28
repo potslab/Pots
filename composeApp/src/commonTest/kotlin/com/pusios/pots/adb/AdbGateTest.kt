@@ -103,6 +103,54 @@ class AdbGateTest {
     }
 
     @Test
+    fun aFailingLogMirrorDoesNotBreakTheConfirmation() = runTest {
+        val failing = object : AdbLogMirror {
+            override fun write(lines: List<String>) = error("mirror write failed")
+
+            override fun read(): List<String> = error("mirror read failed")
+        }
+        PotsAdbLog.attachMirror(failing)
+        try {
+            val gate = AdbGate()
+            val call = async { gate.confirm("adb_shell", "Run: settings put global x 1") }
+            runCurrent()
+            val request = assertNotNull(gate.pending.value, "a failing mirror must not swallow the request")
+            gate.respond(request.id, allowed = true)
+            assertEquals(true, call.await(), "the answer must still reach the waiting tool")
+            assertNull(gate.pending.value, "a failing mirror must not leave the dialog pending")
+        } finally {
+            PotsAdbLog.attachMirror(SilentMirror)
+            PotsAdbLog.clear()
+        }
+    }
+
+    @Test
+    fun anAnswerArrivingWhileTheRequestIsLoggedIsStillDelivered() = runTest {
+        val gate = AdbGate(confirmTimeout = 5.seconds)
+        val answering = object : AdbLogMirror {
+            var target: AdbGate? = null
+            override fun write(lines: List<String>) {
+                val gate = target ?: return
+                val pending = gate.pending.value ?: return
+                gate.respond(pending.id, allowed = true)
+            }
+
+            override fun read(): List<String> = emptyList()
+        }
+        answering.target = gate
+        PotsAdbLog.attachMirror(answering)
+        try {
+            // The dialog can answer the moment the request is published — even while the gate is
+            // still writing its own "confirm requested" line. That answer must not be dropped.
+            assertTrue(gate.confirm("adb_shell", "Run: id"), "an early answer must be honoured")
+            assertNull(gate.pending.value)
+        } finally {
+            PotsAdbLog.attachMirror(SilentMirror)
+            PotsAdbLog.clear()
+        }
+    }
+
+    @Test
     fun theGateMasksSecretsInTheLoggedSummary() = runTest {
         PotsAdbLog.clear()
         val gate = AdbGate(confirmTimeout = 1.seconds)
@@ -112,4 +160,11 @@ class AdbGateTest {
         assertTrue(logged.contains("***"))
         PotsAdbLog.clear()
     }
+}
+
+/** Drops a test mirror without touching the disk. */
+private object SilentMirror : AdbLogMirror {
+    override fun write(lines: List<String>) = Unit
+
+    override fun read(): List<String> = emptyList()
 }

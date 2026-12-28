@@ -67,17 +67,28 @@ object PotsAdbLog {
      */
     fun attachMirror(mirror: AdbLogMirror) {
         this.mirror = mirror
-        val previous = mirror.read().mapNotNull { line -> parseLine(line) }
+        val previous = runCatching { mirror.read() }.getOrDefault(emptyList()).mapNotNull { line -> parseLine(line) }
         if (previous.isEmpty()) return
         _lines.update { current -> (previous + current).takeLast(CAPACITY) }
     }
 
-    /** Appends one step and writes it to the platform log and the mirror. */
+    /**
+     * Appends one step and writes it to the platform log and the mirror.
+     *
+     * Never throws: the log is diagnostics, so a full disk or a read-only directory must not fail
+     * the ADB action that is being logged (this runs inside the confirmation gate).
+     */
     fun step(step: String, message: String) {
         val line = AdbLogLine(Clock.System.now().toEpochMilliseconds(), step, message)
         val updated = _lines.updateAndGet { current -> (current + line).takeLast(CAPACITY) }
         MediaLog.d("$step: $message", TAG)
-        mirror?.write(updated.map { entry -> entry.toString() })
+        mirrorWrite(updated)
+    }
+
+    /** Best-effort mirror write; a failing mirror is swallowed. */
+    private fun mirrorWrite(lines: List<AdbLogLine>) {
+        val target = mirror ?: return
+        runCatching { target.write(lines.map { entry -> entry.toString() }) }
     }
 
     /** The current buffer, oldest first. */
@@ -89,7 +100,7 @@ object PotsAdbLog {
     /** Empties the buffer and the mirror; the settings screen calls it for a clean log. */
     fun clear() {
         _lines.value = emptyList()
-        mirror?.write(emptyList())
+        mirrorWrite(emptyList())
     }
 
     /** Parses a mirrored `step: message` line; the epoch is not persisted, so it reads as 0. */

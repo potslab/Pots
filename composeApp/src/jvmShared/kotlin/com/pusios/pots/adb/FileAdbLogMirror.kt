@@ -14,31 +14,33 @@ import java.nio.file.StandardCopyOption
 class FileAdbLogMirror(private val file: File) : AdbLogMirror {
     private val lock = Any()
 
+    /** Best-effort: a failed write (full disk, missing permission) is swallowed, never thrown. */
     override fun write(lines: List<String>) {
-        synchronized(lock) {
-            file.parentFile?.mkdirs()
-            val payload = lines.takeLast(PotsAdbLog.CAPACITY).joinToString("\n")
-            val temp = File(file.parentFile, "${file.name}.tmp")
-            temp.writeText(payload)
-            runCatching {
-                Files.move(
-                    temp.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            }.onFailure {
-                file.writeText(payload)
-                temp.delete()
+        runCatching {
+            synchronized(lock) {
+                file.parentFile?.mkdirs()
+                val payload = lines.takeLast(PotsAdbLog.CAPACITY).joinToString("\n")
+                val temp = File(file.parentFile, "${file.name}.tmp")
+                temp.writeText(payload)
+                runCatching {
+                    Files.move(
+                        temp.toPath(),
+                        file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                }.onFailure {
+                    file.writeText(payload)
+                    temp.delete()
+                }
             }
         }
     }
 
-    override fun read(): List<String> {
+    override fun read(): List<String> = runCatching {
         synchronized(lock) {
-            if (!file.isFile) return emptyList()
-            return runCatching { file.readLines().filter { line -> line.isNotBlank() }.takeLast(PotsAdbLog.CAPACITY) }
-                .getOrDefault(emptyList())
+            if (!file.isFile) return@synchronized emptyList()
+            file.readLines().filter { line -> line.isNotBlank() }.takeLast(PotsAdbLog.CAPACITY)
         }
-    }
+    }.getOrDefault(emptyList())
 }
