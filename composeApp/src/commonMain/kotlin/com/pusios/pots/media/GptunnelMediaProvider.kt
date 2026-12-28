@@ -45,6 +45,9 @@ class GptunnelMediaProvider(
     clientOverride: HttpClient? = null,
 ) : MediaProvider {
 
+    /** Exposes `task=tts` audio models with voice options in `params`. */
+    override val supportsTts: Boolean = true
+
     private val client = clientOverride ?: httpClient {
         install(HttpTimeout) {
             // The provider answers submit/poll quickly; only downloads from the

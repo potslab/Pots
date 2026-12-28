@@ -12,6 +12,13 @@
 > (3.25)» в конце документа; цифры и ссылки §1–12 — историческое обоснование
 > выбора, не текущая поставка.
 
+> **Обновление 3.27 (2026-12-28).** `TtsEngine.Cloud` больше не заглушка:
+> облачная озвучка чата работает через настроенные медиа-провайдеры
+> (PlusVibe/PlusVibeReserve/Gptunnel — по capability `MediaProvider.supportsTts`),
+> с загрузкой каталога моделей/голосов по кнопкам. §§1–12 ниже по-прежнему
+> описывают состояние на 3.21.5 (включая «Cloud — заглушка» в §2/§8.2) —
+> актуальное состояние в разделе «Implementation status (3.27 — cloud TTS)».
+
 Пометки: **ДОКАЗАНО** — проверено первоисточником или живым прогоном (указано каким);
 **ГИПОТЕЗА** — следует из логики/доков, но не проверено на устройстве.
 
@@ -825,3 +832,73 @@ Still unverified, and why: RTF and memory on a real phone (the measurement is a
 Raspberry Pi 5 proxy), GigaAM v3 accuracy on names, numbers and addresses (no
 public Russian WER for the CTC export), and the exact APK delta (local Gradle
 builds are forbidden in this repo; CI is the gate).
+
+## Implementation status (3.27 — cloud TTS)
+
+`TtsEngine.Cloud` was a placeholder (§2, §8.2 above); it is now a working
+engine (branch `feat/3.27-cloud-tts`, card `t_45eddb20`).
+
+**Shipped**
+
+- **Settings** (`AppSettings` / `DataRepository`): `tts_cloud_service_instance_id`,
+  `tts_cloud_model`, `tts_cloud_voice` with flows; `cloudTtsSettings()` builds
+  `CloudTtsSettings` only when a TTS-capable configured instance, a model and a
+  voice are all present.
+- **Provider by capability**: `MediaProvider.supportsTts` (default `false`;
+  `true` on PlusVibe, PlusVibeReserve, Gptunnel); `ttsServiceChoices`,
+  `activeTtsService`, `pickTtsService` in `MediaServiceResolver.kt`. 0 → hint
+  «Добавьте сервис с TTS в Настройки → Сервисы», 1 → used automatically,
+  >1 → dropdown, removed saved instance → first suitable one.
+- **Catalogs on demand** (`media/CloudTtsCatalog.kt`): `cloudTtsModels` keeps
+  `kind == Audio`, `task = tts` (case-insensitive), `generationAvailable != false`
+  and at least one selectable voice parameter with options (text `voice_id`
+  clones, dialogue without options, music/ASR excluded). Voice key: `voice`
+  when present, else the first `*voice*` key with options. Saved model/voice
+  kept while listed, else first/default. UI: `ui/settings/CloudTtsSettings.kt`
+  (`Загрузить модели`, `Загрузить голоса`, `Проверить голос`, statuses,
+  empty/error texts, `SettingsDropdown` pickers).
+- **Engine** (`ui/tts/CloudTextToSpeech.kt`): `MediaJobRequest` per chunk with
+  the voice under its own key verbatim, `response_format = mp3` when the model
+  offers an mp3 option; shared `quoteBeforeSubmit` (`media/MediaJobRunner.kt`,
+  also used by the media studio) quotes metered models only and passes
+  `quoteId`/`maxPriceRub`; polling 1 s → 3 s backoff with cancellation;
+  `downloadResult`; playback through `MediaAudioEngine` (desktop JLayer/WAV,
+  Android MediaPlayer; iOS/wasmJs `isSupported = false`). Provider errors are
+  logged, never thrown. `stop()` bumps `stopGeneration`, cancels the job and
+  pauses playback; `close()` releases and clears the catalog cache. The
+  catalog is cached per `instance:model` per engine instance; `App.kt`
+  rebuilds the engine when engine/provider/model/voice settings change.
+- **No silent fallback**: `resolveTextToSpeech(engine, piper, native, cloud)`
+  returns `cloud()` for Cloud with no fallback; unconfigured → `null`, chat
+  read-aloud calls are no-ops; the card says «Выберите модель и голос…».
+- **Chunking**: `MAX_CLOUD_SPEECH_CHUNK_CHARS = 1000`, `chunkTextForCloudSpeech`
+  (sentence-first, word fallback), `sayChunked` checks `stopGeneration` between
+  pieces.
+- **UI**: Cloud card enabled; rate/pitch sliders hidden for Cloud with the note
+  «Скорость и высота тона не применяются к облачному голосу»; test voice
+  synthesizes `CLOUD_TTS_TEST_PHRASE` only on press.
+- **Strings RU/EN**: `settings_tts_engine_cloud`,
+  `settings_tts_engine_cloud_description`, `settings_tts_cloud_*`.
+
+**Tests (no network, no paid calls, no sound — fake provider + fake audio engine)**
+
+`CloudTtsCatalogTest` (9) · `TtsServiceResolutionTest` (5) ·
+`CloudTextToSpeechTest` (14) · `CloudSpeechChunkTest` (7) ·
+`TextToSpeechSelectionTest` (6) · `CloudTtsSettingsViewModelTest` (19) ·
+`TtsCloudSettingsUiTest` (14). Gate: `spotlessCheck`,
+`:composeApp:compileKotlinDesktop`,
+`:composeApp:desktopTest --tests com.pusios.pots.media.* --tests
+com.pusios.pots.ui.tts.* --tests com.pusios.pots.ui.settings.*` (848 tests, 0
+failed), `:androidApp:assembleFossDebug`.
+
+**Not verified**
+
+- Real PlusVibe/GPTunnel synthesis and playback on an Android device or the
+  desktop: no paid calls were made during development (owner directive); the
+  request/response shape is covered only by fake bytes and the provider docs
+  (`docs/knowledge/media-providers/plusvibe.md`, `gptunnel.md`).
+- The audio format a chosen model actually returns: mp3 is requested when the
+  catalog offers it, a wav-only model relies on the platform decoder
+  (desktop mp3/wav; Android MediaPlayer), iOS/wasmJs have no player.
+- Per-model character limits: the catalog does not publish them, the engine
+  cuts at 1000 characters regardless.

@@ -657,6 +657,24 @@ class FakeDataRepository : DataRepository {
         ttsPitch = pitch
     }
 
+    private var ttsCloudServiceInstanceId: String = ""
+    override fun getTtsCloudServiceInstanceId(): String = ttsCloudServiceInstanceId
+    override fun setTtsCloudServiceInstanceId(instanceId: String) {
+        ttsCloudServiceInstanceId = instanceId
+    }
+
+    private var ttsCloudModel: String = ""
+    override fun getTtsCloudModel(): String = ttsCloudModel
+    override fun setTtsCloudModel(model: String) {
+        ttsCloudModel = model
+    }
+
+    private var ttsCloudVoice: String = ""
+    override fun getTtsCloudVoice(): String = ttsCloudVoice
+    override fun setTtsCloudVoice(voice: String) {
+        ttsCloudVoice = voice
+    }
+
     private var sttEngine: com.pusios.pots.data.SttEngine = com.pusios.pots.data.SttEngine.Vosk
     override fun getSttEngine(): com.pusios.pots.data.SttEngine = sttEngine
     override fun setSttEngine(engine: com.pusios.pots.data.SttEngine) {

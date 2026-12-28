@@ -6,11 +6,13 @@ import nl.marc_apps.tts.TextToSpeechInstance
 /**
  * The app-wide speaking voice, independent of the engine that produces it.
  *
- * Two engines exist today: the platform TTS wrapped by [NativeTextToSpeech]
- * and the bundled offline Piper voice (Android only, see
- * [createPiperTextToSpeech]). Everything that reads answers aloud — the chat,
- * the hands-free loop, the cube dialogue — talks to this interface, so
- * switching the engine in the settings is a one-line decision in `App`.
+ * Three engines exist: the platform TTS wrapped by [NativeTextToSpeech],
+ * the bundled offline Piper voice (Android only, see
+ * [createPiperTextToSpeech]) and the cloud voice that synthesizes through a
+ * configured media service ([CloudTextToSpeech]). Everything that reads
+ * answers aloud — the chat, the hands-free loop, the cube dialogue — talks to
+ * this interface, so switching the engine in the settings is a one-line
+ * decision in `App`.
  */
 interface PotsTextToSpeech {
     /** True when this engine can produce audio right now. */
@@ -80,16 +82,20 @@ const val DEFAULT_PIPER_VOICE_ID = "ru_RU-irina-medium"
 const val PIPER_TEST_PHRASE = "Привет! Я Потсик. Так звучит голос Ирины."
 
 /**
- * Picks the engine for the current setting, falling back to the platform voice
- * whenever the requested engine is unavailable on this platform.
+ * Picks the engine for the current setting. Piper falls back to the platform
+ * voice when unavailable (a Piper setting never leaves the app mute); Cloud
+ * does not — an unconfigured cloud engine is null, so the chat's read-aloud
+ * affordances hide instead of silently speaking with another voice.
  */
 fun resolveTextToSpeech(
     engine: TtsEngine,
     piper: () -> PotsTextToSpeech?,
     native: () -> PotsTextToSpeech?,
+    cloud: () -> PotsTextToSpeech? = { null },
 ): PotsTextToSpeech? = when (engine) {
     TtsEngine.Piper -> piper() ?: native()
-    TtsEngine.Native, TtsEngine.Cloud -> native()
+    TtsEngine.Native -> native()
+    TtsEngine.Cloud -> cloud()
 }
 
 /**

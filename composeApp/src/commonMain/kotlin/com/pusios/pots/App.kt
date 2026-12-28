@@ -48,6 +48,7 @@ import com.pusios.pots.data.miniapp.MiniAppServer
 import com.pusios.pots.data.miniapp.MiniAppServerController
 import com.pusios.pots.data.miniapp.isMiniAppServerBackgroundEnabled
 import com.pusios.pots.data.miniapp.isMiniAppServerEnabled
+import com.pusios.pots.media.cloudTtsSettings
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.tools.SetupPermissionHandler
@@ -63,6 +64,7 @@ import com.pusios.pots.ui.components.FullScreenImageHost
 import com.pusios.pots.ui.handCursor
 import com.pusios.pots.ui.rememberSandboxAwareUriHandler
 import com.pusios.pots.ui.settings.SettingsScreen
+import com.pusios.pots.ui.tts.CloudTextToSpeech
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import com.pusios.pots.ui.tts.NativeTextToSpeech
 import com.pusios.pots.ui.tts.PotsTextToSpeech
@@ -200,11 +202,18 @@ private fun AppContent(
     // engine is passed in and owned by the entry point; Piper (bundled,
     // Android only) is created here and released when the engine changes.
     val ttsEngine by appSettings.ttsEngineFlow.collectAsStateWithLifecycle()
-    val potsTextToSpeech: PotsTextToSpeech? = remember(textToSpeech, ttsEngine, ttsPiperVoice) {
+    val ttsCloudInstanceId by appSettings.ttsCloudServiceInstanceIdFlow.collectAsStateWithLifecycle()
+    val ttsCloudModel by appSettings.ttsCloudModelFlow.collectAsStateWithLifecycle()
+    val ttsCloudVoice by appSettings.ttsCloudVoiceFlow.collectAsStateWithLifecycle()
+    val potsTextToSpeech: PotsTextToSpeech? = remember(textToSpeech, ttsEngine, ttsPiperVoice, ttsCloudInstanceId, ttsCloudModel, ttsCloudVoice) {
         resolveTextToSpeech(
             engine = ttsEngine,
             piper = { createPiperTextToSpeech(ttsPiperVoice.ifEmpty { DEFAULT_PIPER_VOICE_ID }) },
             native = { textToSpeech?.let(::NativeTextToSpeech) },
+            cloud = {
+                CloudTextToSpeech(settingsSnapshot = { appSettings.cloudTtsSettings() })
+                    .takeIf { it.isAvailable }
+            },
         )
     }
     DisposableEffect(potsTextToSpeech) {

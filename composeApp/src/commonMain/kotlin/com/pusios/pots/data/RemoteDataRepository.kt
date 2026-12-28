@@ -2607,6 +2607,12 @@ class RemoteDataRepository(
     override fun setTtsRate(rate: Float) = appSettings.setTtsRate(rate)
     override fun getTtsPitch(): Float = appSettings.getTtsPitch()
     override fun setTtsPitch(pitch: Float) = appSettings.setTtsPitch(pitch)
+    override fun getTtsCloudServiceInstanceId(): String = appSettings.getTtsCloudServiceInstanceId()
+    override fun setTtsCloudServiceInstanceId(instanceId: String) = appSettings.setTtsCloudServiceInstanceId(instanceId)
+    override fun getTtsCloudModel(): String = appSettings.getTtsCloudModel()
+    override fun setTtsCloudModel(model: String) = appSettings.setTtsCloudModel(model)
+    override fun getTtsCloudVoice(): String = appSettings.getTtsCloudVoice()
+    override fun setTtsCloudVoice(voice: String) = appSettings.setTtsCloudVoice(voice)
 
     override fun getSttEngine(): com.pusios.pots.data.SttEngine = appSettings.getSttEngine()
     override fun setSttEngine(engine: com.pusios.pots.data.SttEngine) = appSettings.setSttEngine(engine)

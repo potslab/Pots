@@ -49,6 +49,9 @@ class PlusVibeMediaProvider(
     clientOverride: HttpClient? = null,
 ) : MediaProvider {
 
+    /** Exposes `task=tts` audio models with voice options in `params`. */
+    override val supportsTts: Boolean = true
+
     private val client: HttpClient = clientOverride ?: httpClient {
         install(HttpTimeout) {
             requestTimeoutMillis = 180_000

@@ -54,12 +54,42 @@ class TextToSpeechSelectionTest {
     }
 
     @Test
-    fun cloudEnginePlaceholderUsesNative() {
-        val native = FakeTts()
+    fun cloudEngineUsesTheCloudFactory() {
+        val cloud = FakeTts()
+        var piperRequested = false
+        var nativeRequested = false
 
-        val resolved = resolveTextToSpeech(TtsEngine.Cloud, piper = { FakeTts() }, native = { native })
+        val resolved = resolveTextToSpeech(
+            TtsEngine.Cloud,
+            piper = {
+                piperRequested = true
+                FakeTts()
+            },
+            native = {
+                nativeRequested = true
+                FakeTts()
+            },
+            cloud = { cloud },
+        )
 
-        assertSame(native, resolved)
+        assertSame(cloud, resolved)
+        assertFalse(piperRequested)
+        assertFalse(nativeRequested)
+    }
+
+    @Test
+    fun unconfiguredCloudIsNullInsteadOfFallingBackToNative() {
+        // A Cloud setting must not silently speak with the platform voice: with
+        // no cloud target configured the chat's read-aloud calls a null engine
+        // and stays silent, and the settings card asks for a model and a voice.
+        assertNull(
+            resolveTextToSpeech(
+                TtsEngine.Cloud,
+                piper = { FakeTts() },
+                native = { FakeTts() },
+                cloud = { null },
+            ),
+        )
     }
 
     @Test

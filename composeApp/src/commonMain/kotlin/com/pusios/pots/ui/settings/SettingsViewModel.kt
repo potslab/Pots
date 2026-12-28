@@ -38,6 +38,17 @@ import com.pusios.pots.isEmailSupported
 import com.pusios.pots.isNotificationsSupported
 import com.pusios.pots.isSmsSupported
 import com.pusios.pots.mcp.PopularMcpServer
+import com.pusios.pots.media.MediaLog
+import com.pusios.pots.media.MediaProvider
+import com.pusios.pots.media.MediaServiceChoice
+import com.pusios.pots.media.cloudTtsModels
+import com.pusios.pots.media.cloudTtsSettings
+import com.pusios.pots.media.cloudTtsVoiceOptions
+import com.pusios.pots.media.mediaProviderFor
+import com.pusios.pots.media.pickTtsService
+import com.pusios.pots.media.resolveCloudTtsModel
+import com.pusios.pots.media.resolveCloudTtsVoice
+import com.pusios.pots.media.ttsServiceChoices
 import com.pusios.pots.network.AnthropicInsufficientCreditsException
 import com.pusios.pots.network.AnthropicInvalidApiKeyException
 import com.pusios.pots.network.AnthropicOverloadedException
@@ -54,8 +65,12 @@ import com.pusios.pots.skills.parseGitHubSkillUrl
 import com.pusios.pots.tools.AppPermission
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.tools.isLocalNetworkUrl
+import com.pusios.pots.ui.media.MediaAudioEngine
+import com.pusios.pots.ui.media.createMediaAudioEngine
 import com.pusios.pots.ui.potsik.PotsikLook
 import com.pusios.pots.ui.potsik.syncDesktopPetService
+import com.pusios.pots.ui.tts.CLOUD_TTS_TEST_PHRASE
+import com.pusios.pots.ui.tts.CloudTextToSpeech
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import com.pusios.pots.ui.tts.PIPER_TEST_PHRASE
 import com.pusios.pots.update.AppUpdateManager
@@ -74,9 +89,11 @@ import io.ktor.client.request.get
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toPersistentSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,6 +129,9 @@ class SettingsViewModel(
      * [SandboxHermesState.Unavailable] is derived from the platform, not from this.
      */
     private val potsBuildController: PotsBuildController = NoOpPotsBuildController(),
+    /** Cloud TTS seams: provider lookup and playback are fakes in tests (no network, no sound). */
+    private val cloudTtsProviderFor: (Service) -> MediaProvider? = ::mediaProviderFor,
+    private val cloudTtsAudioEngineFactory: () -> MediaAudioEngine = ::createMediaAudioEngine,
 ) : ViewModel() {
 
     private var connectionCheckJobs: MutableMap<String, Job> = mutableMapOf()
@@ -191,6 +211,10 @@ class SettingsViewModel(
             ttsPiperVoice = dataRepository.getTtsPiperVoice(),
             ttsRate = dataRepository.getTtsRate(),
             ttsPitch = dataRepository.getTtsPitch(),
+            ttsCloudProviders = cloudTtsChoices().map { CloudTtsProviderOption(it.instanceId, it.service.displayName) }.toImmutableList(),
+            ttsCloudProviderId = pickTtsService(cloudTtsChoices(), dataRepository.getTtsCloudServiceInstanceId())?.instanceId.orEmpty(),
+            ttsCloudModel = dataRepository.getTtsCloudModel(),
+            ttsCloudVoice = dataRepository.getTtsCloudVoice(),
             sttEngine = dataRepository.getSttEngine(),
             sttVoskModel = dataRepository.getSttVoskModel(),
             sttNeuralModel = dataRepository.getSttNeuralModel(),
@@ -287,6 +311,12 @@ class SettingsViewModel(
         onChangeTtsRate = ::onChangeTtsRate,
         onChangeTtsPitch = ::onChangeTtsPitch,
         onTestPiperVoice = ::onTestPiperVoice,
+        onChangeTtsCloudProvider = ::onChangeTtsCloudProvider,
+        onLoadCloudTtsModels = ::onLoadCloudTtsModels,
+        onChangeTtsCloudModel = ::onChangeTtsCloudModel,
+        onLoadCloudTtsVoices = ::onLoadCloudTtsVoices,
+        onChangeTtsCloudVoice = ::onChangeTtsCloudVoice,
+        onTestCloudTtsVoice = ::onTestCloudTtsVoice,
         onChangeSttEngine = ::onChangeSttEngine,
         onChangeSttVoskModel = ::onChangeSttVoskModel,
         onChangeSttNeuralModel = ::onChangeSttNeuralModel,
@@ -1328,6 +1358,174 @@ class SettingsViewModel(
             val voiceId = dataRepository.getTtsPiperVoice().ifEmpty { DEFAULT_PIPER_VOICE_ID }
             testPiperVoice(voiceId, PIPER_TEST_PHRASE)
             _state.update { it.copy(isTestingPiperVoice = false) }
+        }
+    }
+
+    // ---- Cloud TTS (Озвучивание → Облачный) ----
+    //
+    // Catalogs are fetched only when the user presses a load button — the
+    // settings screen never touches the TTS provider on its own. The chosen
+    // model/voice are persisted; the lists are transient.
+
+    private fun cloudTtsChoices(): List<MediaServiceChoice> = ttsServiceChoices(
+        instances = dataRepository.getConfiguredServiceInstances(),
+        apiKeyFor = { dataRepository.getInstanceApiKey(it) },
+    )
+
+    private fun onChangeTtsCloudProvider(instanceId: String) {
+        dataRepository.setTtsCloudServiceInstanceId(instanceId)
+        dataRepository.setTtsCloudModel("")
+        dataRepository.setTtsCloudVoice("")
+        _state.update {
+            it.copy(
+                ttsCloudProviderId = instanceId,
+                ttsCloudModels = persistentListOf(),
+                ttsCloudModelsLoaded = false,
+                ttsCloudModelsError = false,
+                ttsCloudModel = "",
+                ttsCloudVoices = persistentListOf(),
+                ttsCloudVoicesLoaded = false,
+                ttsCloudVoicesError = false,
+                ttsCloudVoice = "",
+                cloudTtsTestError = false,
+            )
+        }
+    }
+
+    private fun onLoadCloudTtsModels() {
+        if (_state.value.isLoadingCloudTtsModels) return
+        val choice = pickTtsService(cloudTtsChoices(), _state.value.ttsCloudProviderId) ?: return
+        _state.update {
+            it.copy(
+                isLoadingCloudTtsModels = true,
+                ttsCloudModelsError = false,
+                ttsCloudModelsLoaded = false,
+            )
+        }
+        viewModelScope.launch(backgroundDispatcher) {
+            try {
+                val provider = cloudTtsProviderFor(choice.service) ?: error("no media provider for ${choice.service.id}")
+                val models = cloudTtsModels(provider.listModels(choice.apiKey))
+                val savedModel = dataRepository.getTtsCloudModel()
+                val selected = resolveCloudTtsModel(models, savedModel).orEmpty()
+                dataRepository.setTtsCloudModel(selected)
+                val modelChanged = selected != savedModel
+                if (modelChanged) dataRepository.setTtsCloudVoice("")
+                _state.update { state ->
+                    state.copy(
+                        isLoadingCloudTtsModels = false,
+                        ttsCloudModelsError = false,
+                        ttsCloudModelsLoaded = true,
+                        ttsCloudModels = models.map { it.id }.toImmutableList(),
+                        ttsCloudModel = selected,
+                        ttsCloudVoices = if (modelChanged) persistentListOf() else state.ttsCloudVoices,
+                        ttsCloudVoicesLoaded = if (modelChanged) false else state.ttsCloudVoicesLoaded,
+                        ttsCloudVoicesError = if (modelChanged) false else state.ttsCloudVoicesError,
+                        ttsCloudVoice = if (modelChanged) "" else state.ttsCloudVoice,
+                        cloudTtsTestError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MediaLog.w("Cloud TTS models load failed: ${e.message}")
+                _state.update {
+                    it.copy(isLoadingCloudTtsModels = false, ttsCloudModelsError = true, ttsCloudModelsLoaded = false)
+                }
+            }
+        }
+    }
+
+    private fun onChangeTtsCloudModel(model: String) {
+        if (_state.value.ttsCloudModel == model) return
+        dataRepository.setTtsCloudModel(model)
+        dataRepository.setTtsCloudVoice("")
+        _state.update {
+            it.copy(
+                ttsCloudModel = model,
+                ttsCloudVoices = persistentListOf(),
+                ttsCloudVoicesLoaded = false,
+                ttsCloudVoicesError = false,
+                ttsCloudVoice = "",
+                cloudTtsTestError = false,
+            )
+        }
+    }
+
+    private fun onLoadCloudTtsVoices() {
+        if (_state.value.isLoadingCloudTtsVoices) return
+        val choice = pickTtsService(cloudTtsChoices(), _state.value.ttsCloudProviderId) ?: return
+        val modelId = _state.value.ttsCloudModel
+        if (modelId.isBlank()) return
+        _state.update {
+            it.copy(
+                isLoadingCloudTtsVoices = true,
+                ttsCloudVoicesError = false,
+                ttsCloudVoicesLoaded = false,
+            )
+        }
+        viewModelScope.launch(backgroundDispatcher) {
+            try {
+                val provider = cloudTtsProviderFor(choice.service) ?: error("no media provider for ${choice.service.id}")
+                // Fresh catalog every time: the provider evolves, and the button is the user's reload.
+                val catalog = provider.listModels(choice.apiKey)
+                val model = catalog.firstOrNull { it.id == modelId }
+                val voices = model?.cloudTtsVoiceOptions().orEmpty()
+                val savedVoice = dataRepository.getTtsCloudVoice()
+                val selected = model?.let { resolveCloudTtsVoice(it, savedVoice) }.orEmpty()
+                dataRepository.setTtsCloudVoice(selected)
+                _state.update {
+                    it.copy(
+                        isLoadingCloudTtsVoices = false,
+                        ttsCloudVoicesLoaded = true,
+                        ttsCloudVoicesError = false,
+                        ttsCloudVoices = voices.toImmutableList(),
+                        ttsCloudVoice = selected,
+                        cloudTtsTestError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MediaLog.w("Cloud TTS voices load failed: ${e.message}")
+                _state.update {
+                    it.copy(isLoadingCloudTtsVoices = false, ttsCloudVoicesError = true, ttsCloudVoicesLoaded = false)
+                }
+            }
+        }
+    }
+
+    private fun onChangeTtsCloudVoice(voice: String) {
+        dataRepository.setTtsCloudVoice(voice)
+        _state.update { it.copy(ttsCloudVoice = voice, cloudTtsTestError = false) }
+    }
+
+    /**
+     * Speaks the test phrase through the selected cloud model/voice. A paid
+     * request, so it runs only on the user's press; the outcome lands in the
+     * state as testing/error.
+     */
+    private fun onTestCloudTtsVoice() {
+        if (_state.value.isTestingCloudVoice) return
+        if (dataRepository.getTtsCloudModel().isBlank() || dataRepository.getTtsCloudVoice().isBlank()) return
+        _state.update { it.copy(isTestingCloudVoice = true, cloudTtsTestError = false) }
+        viewModelScope.launch(backgroundDispatcher) {
+            val engine = CloudTextToSpeech(
+                settingsSnapshot = { dataRepository.cloudTtsSettings() },
+                providerFor = cloudTtsProviderFor,
+                audioEngineFactory = cloudTtsAudioEngineFactory,
+            )
+            val ok = try {
+                engine.speak(CLOUD_TTS_TEST_PHRASE)
+            } catch (e: CancellationException) {
+                engine.close()
+                throw e
+            } catch (e: Exception) {
+                MediaLog.w("Cloud TTS test voice failed: ${e.message}")
+                false
+            }
+            engine.close()
+            _state.update { it.copy(isTestingCloudVoice = false, cloudTtsTestError = !ok) }
         }
     }
 

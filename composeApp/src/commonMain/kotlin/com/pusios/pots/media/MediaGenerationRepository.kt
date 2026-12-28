@@ -93,14 +93,7 @@ class MediaGenerationRepository(
         // `chargeBasis=quote` price tables (image quality, spec §19.1) quote before
         // submit exactly like metered audio — the cached table decides.
         val quoteBasisTable = priceTableCache["$fingerprint:${request.model}"]?.isQuoteBasis == true
-        val shouldQuote = request.quoteId == null && (knownModel == null || requiresPriceQuote(knownModel) || quoteBasisTable)
-        val quoted = if (shouldQuote) {
-            runCatching { provider.quotePrice(apiKey, request) }
-                .onFailure { MediaLog.w("Quote failed (will submit without quote): ${it.message}") }
-                .getOrNull()
-        } else {
-            null
-        }
+        val quoted = quoteBeforeSubmit(provider, apiKey, request, knownModel, quoteBasisTable)
         quoted?.let { onQuote?.invoke(it) }
         val submit = request.copy(
             quoteId = request.quoteId ?: quoted?.quoteId,

@@ -936,6 +936,37 @@ class AppSettings(internal val settings: Settings) {
         _ttsPitchFlow.value = pitch.coerceIn(0.5f, 2.0f)
     }
 
+    // Cloud TTS: the configured service instance, the model and the voice it speaks with.
+    private val _ttsCloudServiceInstanceIdFlow = MutableStateFlow(settings.getString(KEY_TTS_CLOUD_SERVICE_INSTANCE_ID, ""))
+    val ttsCloudServiceInstanceIdFlow: StateFlow<String> = _ttsCloudServiceInstanceIdFlow
+
+    fun getTtsCloudServiceInstanceId(): String = _ttsCloudServiceInstanceIdFlow.value
+
+    fun setTtsCloudServiceInstanceId(instanceId: String) {
+        settings.putString(KEY_TTS_CLOUD_SERVICE_INSTANCE_ID, instanceId)
+        _ttsCloudServiceInstanceIdFlow.value = instanceId
+    }
+
+    private val _ttsCloudModelFlow = MutableStateFlow(settings.getString(KEY_TTS_CLOUD_MODEL, ""))
+    val ttsCloudModelFlow: StateFlow<String> = _ttsCloudModelFlow
+
+    fun getTtsCloudModel(): String = _ttsCloudModelFlow.value
+
+    fun setTtsCloudModel(model: String) {
+        settings.putString(KEY_TTS_CLOUD_MODEL, model)
+        _ttsCloudModelFlow.value = model
+    }
+
+    private val _ttsCloudVoiceFlow = MutableStateFlow(settings.getString(KEY_TTS_CLOUD_VOICE, ""))
+    val ttsCloudVoiceFlow: StateFlow<String> = _ttsCloudVoiceFlow
+
+    fun getTtsCloudVoice(): String = _ttsCloudVoiceFlow.value
+
+    fun setTtsCloudVoice(voice: String) {
+        settings.putString(KEY_TTS_CLOUD_VOICE, voice)
+        _ttsCloudVoiceFlow.value = voice
+    }
+
     // Speech recognition (STT): engine and model.
     private val _sttEngineFlow = MutableStateFlow(loadInitialSttEngine())
     val sttEngineFlow: StateFlow<SttEngine> = _sttEngineFlow
@@ -1463,6 +1494,9 @@ class AppSettings(internal val settings: Settings) {
         const val KEY_TTS_PIPER_VOICE = "tts_piper_voice"
         const val KEY_TTS_RATE = "tts_rate"
         const val KEY_TTS_PITCH = "tts_pitch"
+        const val KEY_TTS_CLOUD_SERVICE_INSTANCE_ID = "tts_cloud_service_instance_id"
+        const val KEY_TTS_CLOUD_MODEL = "tts_cloud_model"
+        const val KEY_TTS_CLOUD_VOICE = "tts_cloud_voice"
         const val KEY_STT_ENGINE = "stt_engine"
         const val KEY_STT_VOSK_MODEL = "stt_vosk_model"
         const val KEY_STT_NEURAL_MODEL = "stt_neural_model"
