@@ -324,4 +324,35 @@ class AppSettingsTest {
         assertEquals(30, tuning.compactTargetPercent)
         assertEquals(1, tuning.compactKeepRecentTurns)
     }
+
+    // --- TTS engine defaults ---------------------------------------------
+
+    @Test
+    fun `tts engine defaults to Piper when nothing is saved`() {
+        val appSettings = AppSettings(MapSettings())
+
+        assertEquals(TtsEngine.Piper, appSettings.getTtsEngine())
+        assertEquals(TtsEngine.Piper, appSettings.ttsEngineFlow.value)
+    }
+
+    @Test
+    fun `a saved tts engine choice survives a restart`() {
+        for (engine in TtsEngine.entries) {
+            val storage = MapSettings()
+            AppSettings(storage).setTtsEngine(engine)
+
+            val restarted = AppSettings(storage)
+
+            assertEquals(engine, restarted.getTtsEngine(), "a saved $engine must win over the default")
+            assertEquals(engine, restarted.ttsEngineFlow.value)
+        }
+    }
+
+    @Test
+    fun `an unknown saved tts engine falls back to Piper`() {
+        val storage = MapSettings()
+        storage.putString(AppSettings.KEY_TTS_ENGINE, "SomeFutureEngine")
+
+        assertEquals(TtsEngine.Piper, AppSettings(storage).getTtsEngine())
+    }
 }

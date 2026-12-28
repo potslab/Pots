@@ -627,7 +627,7 @@ class FakeDataRepository : DataRepository {
         appLanguage = mode
     }
 
-    private var ttsEngine: com.pusios.pots.data.TtsEngine = com.pusios.pots.data.TtsEngine.Native
+    private var ttsEngine: com.pusios.pots.data.TtsEngine = com.pusios.pots.data.TtsEngine.Piper
     override fun getTtsEngine(): com.pusios.pots.data.TtsEngine = ttsEngine
     override fun setTtsEngine(engine: com.pusios.pots.data.TtsEngine) {
         ttsEngine = engine

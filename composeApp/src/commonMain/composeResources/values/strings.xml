@@ -1178,7 +1178,7 @@
     <string name="settings_tts_engine_native">Native (system)</string>
     <string name="settings_tts_engine_piper">Piper (offline)</string>
     <string name="settings_tts_engine_cloud">Cloud (TTS)</string>
-    <string name="settings_tts_engine_native_description">The platform voice, as before. Default on Android.</string>
+    <string name="settings_tts_engine_native_description">The platform voice of the device. Works on every platform.</string>
     <string name="settings_tts_engine_piper_description">Bundled voice Irina — offline, no internet needed. Android only.</string>
     <string name="settings_tts_engine_cloud_description">A voice from a configured service with TTS models. Synthesis is paid and runs on demand.</string>
     <string name="settings_tts_system_voice">System voice</string>

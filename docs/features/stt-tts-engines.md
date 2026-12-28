@@ -15,7 +15,14 @@
 > **Обновление 3.27 (2026-12-28).** `TtsEngine.Cloud` больше не заглушка:
 > облачная озвучка чата работает через настроенные медиа-провайдеры
 > (PlusVibe/PlusVibeReserve/Gptunnel — по capability `MediaProvider.supportsTts`),
-> с загрузкой каталога моделей/голосов по кнопкам. §§1–12 ниже по-прежнему
+> с загрузкой каталога моделей/голосов по кнопкам. Движок по умолчанию —
+> локальный **Piper** (`TtsEngine.Piper`): без сохранённого/валидного
+> `tts_engine` приложение говорит голосом Ирины, явный выбор пользователя
+> (`Native`/`Cloud`/`Piper`) сохраняется; Cloud включается только вручную.
+> Модель облачной озвучки по умолчанию — `DEFAULT_CLOUD_TTS_MODEL =
+> "gpt-4o-mini-tts"` (самая дешёвая OpenAI GPT-4o TTS в каталоге PlusVibe,
+> 0.07 ₽ / 1000 символов); при загрузке каталога выбор: сохранённая модель →
+> `gpt-4o-mini-tts` → первая доступная TTS-модель. §§1–12 ниже по-прежнему
 > описывают состояние на 3.21.5 (включая «Cloud — заглушка» в §2/§8.2) —
 > актуальное состояние в разделе «Implementation status (3.27 — cloud TTS)».
 
@@ -857,9 +864,15 @@ engine (branch `feat/3.27-cloud-tts`, card `t_45eddb20`).
   and at least one selectable voice parameter with options (text `voice_id`
   clones, dialogue without options, music/ASR excluded). Voice key: `voice`
   when present, else the first `*voice*` key with options. Saved model/voice
-  kept while listed, else first/default. UI: `ui/settings/CloudTtsSettings.kt`
+  kept while listed, else first/default. The default model is
+  `DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"` (cheapest OpenAI GPT-4o TTS in
+  the PlusVibe catalog); `resolveCloudTtsModel` picks saved → default → first.
+  UI: `ui/settings/CloudTtsSettings.kt`
   (`Загрузить модели`, `Загрузить голоса`, `Проверить голос`, statuses,
   empty/error texts, `SettingsDropdown` pickers).
+- **Defaults (3.27)**: `TtsEngine.Piper` is the engine when `tts_engine` is
+  missing or unknown; saved `Native`/`Cloud`/`Piper` is kept. Cloud is opt-in
+  only — the fresh install never enables it.
 - **Engine** (`ui/tts/CloudTextToSpeech.kt`): `MediaJobRequest` per chunk with
   the voice under its own key verbatim, `response_format = mp3` when the model
   offers an mp3 option; shared `quoteBeforeSubmit` (`media/MediaJobRunner.kt`,
@@ -887,10 +900,11 @@ engine (branch `feat/3.27-cloud-tts`, card `t_45eddb20`).
 
 **Tests (no network, no paid calls, no sound — fake provider + fake audio engine)**
 
-`CloudTtsCatalogTest` (9) · `TtsServiceResolutionTest` (5) ·
+`CloudTtsCatalogTest` (11) · `TtsServiceResolutionTest` (5) ·
 `CloudTextToSpeechTest` (14) · `CloudSpeechChunkTest` (7) ·
-`TextToSpeechSelectionTest` (6) · `CloudTtsSettingsViewModelTest` (19) ·
-`TtsCloudSettingsUiTest` (14). Gate: `spotlessCheck`,
+`TextToSpeechSelectionTest` (6) · `CloudTtsSettingsViewModelTest` (24) ·
+`TtsCloudSettingsUiTest` (14) · `AppSettingsTest` (21, включая дефолт Piper и
+сохранённый выбор движка). Gate: `spotlessCheck`,
 `:composeApp:compileKotlinDesktop`,
 `:composeApp:desktopTest --tests com.pusios.pots.media.* --tests
 com.pusios.pots.ui.tts.* --tests com.pusios.pots.ui.settings.*` (848 tests, 0
