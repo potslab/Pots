@@ -10,7 +10,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The five sysadmin built-in skills ship inside the app (compose resources) and are loaded by
+ * The six sysadmin built-in skills ship inside the app (compose resources) and are loaded by
  * [SkillManager] without any sandbox install; the slash-command flow resolves them by the same
  * `getInstalled()` list the autocomplete uses.
  */
@@ -21,7 +21,14 @@ class SysAdminSkillsTest {
 
     @Test
     fun `all sysadmin skills are listed in BUILT_IN_SKILL_IDS`() {
-        val expected = listOf("sysadmin", "net-admin", "pentest-lab", "threat-analysis", "file-reputation")
+        val expected = listOf(
+            "sysadmin",
+            "net-admin",
+            "pentest-lab",
+            "threat-analysis",
+            "file-reputation",
+            "live-camera",
+        )
         for (id in expected) {
             assertTrue(id in SkillManager.BUILT_IN_SKILL_IDS, "$id missing from BUILT_IN_SKILL_IDS")
             assertTrue(id in BuiltInSkills.IDS)
@@ -39,6 +46,7 @@ class SysAdminSkillsTest {
             "pentest-lab" to listOf("scope", "ROE", "запрещено", "VirusTotal", "Obsidian"),
             "threat-analysis" to listOf("MITRE ATT&CK", "IoC", "таймлайн", "file_reputation", "Obsidian"),
             "file-reputation" to listOf("VirusTotal", "confirm_upload", "публичный датасет", "sha256sum"),
+            "live-camera" to listOf("camera_capture", "camera_unavailable", "wait_ms", "EXIF/GPS"),
         )
         for ((id, markers) in expectedMarkers) {
             val skill = assertNotNull(mgr.getSkill(id), "built-in skill '$id' did not load")
