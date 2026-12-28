@@ -1,5 +1,6 @@
 package com.pusios.pots.tools
 
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.MemoryCategory
 import com.pusios.pots.data.MemoryStore
@@ -256,22 +257,23 @@ object CommonTools {
         NotificationTools.notificationToolDefinitions +
         listOf(PotsikTool.toolInfo, MiniAppDbTool.toolInfo) +
         MediaTools.toolInfos() +
-        SecurityTools.toolInfos
+        SecurityTools.toolInfos +
+        CrowdTools.toolDefinitions
 
-    fun getCommonTools(appSettings: AppSettings): List<Tool> = buildList {
-        if (appSettings.isToolEnabled(localTimeTool.schema.name)) {
+    fun getCommonTools(appSettings: AppSettings, profile: AgentProfile? = null): List<Tool> = buildList {
+        if (appSettings.isToolEnabledFor(profile, localTimeTool.schema.name)) {
             add(localTimeTool)
         }
-        if (appSettings.isToolEnabled(ipLocationTool.schema.name)) {
+        if (appSettings.isToolEnabledFor(profile, ipLocationTool.schema.name)) {
             add(ipLocationTool)
         }
-        if (appSettings.isToolEnabled(WebSearchTool.schema.name)) {
+        if (appSettings.isToolEnabledFor(profile, WebSearchTool.schema.name)) {
             add(WebSearchTool)
         }
-        if (appSettings.isToolEnabled(openUrlTool.schema.name)) {
+        if (appSettings.isToolEnabledFor(profile, openUrlTool.schema.name)) {
             add(openUrlTool)
         }
-        if (appSettings.isToolEnabled(FetchUrlTool.schema.name)) {
+        if (appSettings.isToolEnabledFor(profile, FetchUrlTool.schema.name)) {
             add(FetchUrlTool)
         }
     }

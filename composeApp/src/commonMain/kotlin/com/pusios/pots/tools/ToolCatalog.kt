@@ -35,6 +35,7 @@ internal enum class ToolCategory(val id: String, val summary: String) {
     DEVICES("devices", "controlled PCs and phones on the local network"),
     NETWORK("network", "probe hosts and sites, scan the local network, check file/IoC reputation"),
     SYSTEM("system", "shell, sandbox and SSH access"),
+    CROWD("crowd", "spawn and manage asynchronous sub-agents"),
     MCP("mcp", "MCP servers: list, add, authorize — and the tools they expose"),
     OTHER("other", "everything else"),
 }
@@ -78,6 +79,8 @@ internal fun categoryOf(tool: Tool): ToolCategory {
     if (tool is McpTool) return ToolCategory.MCP
     val name = tool.schema.name
     return when {
+        name in CrowdTools.TOOL_NAMES -> ToolCategory.CROWD
+
         name.startsWith("vault_") -> ToolCategory.VAULT
 
         name.startsWith("adb_") -> ToolCategory.ADB

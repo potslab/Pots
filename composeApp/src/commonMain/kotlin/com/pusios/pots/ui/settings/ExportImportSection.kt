@@ -59,6 +59,7 @@ import pots.composeapp.generated.resources.settings_import_preview_title
 import pots.composeapp.generated.resources.settings_import_replace_all
 import pots.composeapp.generated.resources.settings_import_replace_all_description
 import pots.composeapp.generated.resources.settings_import_section_conversations
+import pots.composeapp.generated.resources.settings_import_section_crowd
 import pots.composeapp.generated.resources.settings_import_section_email
 import pots.composeapp.generated.resources.settings_import_section_heartbeat
 import pots.composeapp.generated.resources.settings_import_section_mcp
@@ -387,4 +388,5 @@ private fun sectionDisplayName(section: ImportSection): String = when (section) 
     ImportSection.TOOLS -> stringResource(Res.string.settings_import_section_tools)
     ImportSection.MCP -> stringResource(Res.string.settings_import_section_mcp)
     ImportSection.CONVERSATIONS -> stringResource(Res.string.settings_import_section_conversations)
+    ImportSection.CROWD -> stringResource(Res.string.settings_import_section_crowd)
 }

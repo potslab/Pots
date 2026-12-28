@@ -3,6 +3,7 @@ package com.pusios.pots
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.network.tools.ToolInfo
 import com.russhwolf.settings.Settings
@@ -66,7 +67,11 @@ expect fun listAppStorageFiles(relativePath: String): List<String>
 /** Moves a folder, copying and deleting when the filesystem cannot rename it. */
 expect fun moveAppStorageFolder(fromRelativePath: String, toRelativePath: String): Boolean
 
-expect fun getAvailableTools(): List<Tool>
+/**
+ * The tool set of the platform. [profile] selects whose tool switches and MCP selection gate
+ * it (null = the active profile); a crowd sub-agent passes its frozen profile snapshot.
+ */
+expect fun getAvailableTools(profile: AgentProfile? = null): List<Tool>
 
 /**
  * Returns all raw tool definitions available on this platform.

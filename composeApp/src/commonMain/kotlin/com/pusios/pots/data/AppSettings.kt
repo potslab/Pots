@@ -40,6 +40,7 @@ enum class ImportSection {
     TOOLS,
     MCP,
     CONVERSATIONS,
+    CROWD,
 }
 
 enum class ThemeMode {
@@ -156,6 +157,11 @@ fun detectExportableSections(json: JsonObject): Map<ImportSection, String?> {
         sections[ImportSection.CONVERSATIONS] = "${conversations.size}"
     }
 
+    // The crowd section carries only user choices; defaults alone are not "exportable data".
+    if (json["crowd_enabled"] != null && json["crowd_enabled"]?.jsonPrimitive?.content?.toBoolean() == true) {
+        sections[ImportSection.CROWD] = null
+    }
+
     return sections
 }
 
@@ -210,6 +216,9 @@ fun detectImportSections(json: JsonObject): Map<ImportSection, String?> {
             null
         }
         sections[ImportSection.CONVERSATIONS] = count?.let { "$it" }
+    }
+    if (json["crowd_enabled"] != null || json["crowd_sub_prompt"] != null) {
+        sections[ImportSection.CROWD] = null
     }
     return sections
 }
@@ -447,12 +456,15 @@ class AppSettings(internal val settings: Settings) {
         )
     }
 
-    fun isActiveProfileSkillEnabled(skillId: String): Boolean {
+    fun isActiveProfileSkillEnabled(skillId: String): Boolean = isSkillEnabledForProfile(null, skillId)
+
+    /** Skill switch of a specific [profile] (null = the active one); a sub-agent uses its snapshot. */
+    fun isSkillEnabledForProfile(profile: AgentProfile?, skillId: String): Boolean {
         // Built-in skills ship with the app and cannot be uninstalled; keep every one of them
         // available to every agent profile so the model can always reach them.
         if (skillId in com.pusios.pots.skills.BuiltInSkills.IDS) return true
-        val profile = getActiveAgentProfile()
-        return !profile.skillSelectionConfigured || skillId in profile.enabledSkillIds
+        val effective = profile ?: getActiveAgentProfile()
+        return !effective.skillSelectionConfigured || skillId in effective.enabledSkillIds
     }
 
     private fun updateActiveAgentProfile(transform: AgentProfile.() -> AgentProfile) {
@@ -583,10 +595,16 @@ class AppSettings(internal val settings: Settings) {
     }
 
     // Tool enable/disable settings
-    fun isToolEnabled(toolId: String, defaultEnabled: Boolean = true): Boolean = getActiveAgentProfile().toolOverrides[toolId] ?: (
-        defaultEnabled ||
-            getLocalToolSelection().toolIds.contains(toolId)
-        )
+    fun isToolEnabled(toolId: String, defaultEnabled: Boolean = true): Boolean = isToolEnabledFor(getActiveAgentProfile(), toolId, defaultEnabled)
+
+    /**
+     * Tool switch of a specific [profile] (null = the active one). Used by a crowd sub-agent
+     * whose profile snapshot must decide its tools, not whatever profile is active in the chat.
+     */
+    fun isToolEnabledFor(profile: AgentProfile?, toolId: String, defaultEnabled: Boolean = true): Boolean {
+        val effective = profile ?: getActiveAgentProfile()
+        return effective.toolOverrides[toolId] ?: (defaultEnabled || effective.localToolSelection.toolIds.contains(toolId))
+    }
 
     fun setToolEnabled(toolId: String, enabled: Boolean) {
         updateActiveAgentProfile { copy(toolOverrides = toolOverrides + (toolId to enabled)) }

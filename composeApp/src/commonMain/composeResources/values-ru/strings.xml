@@ -519,6 +519,14 @@
     <string name="tool_open_url_description">Открыть URL или ссылку на устройстве</string>
     <string name="tool_potsik_name">Потсик</string>
     <string name="tool_potsik_description">Проигрывать анимации персонажа и перемещать его по экрану</string>
+    <string name="tool_crowd_spawn_name">Запустить суб-агента</string>
+    <string name="tool_crowd_spawn_description">Поручить задачу асинхронному суб-агенту; возврат сразу</string>
+    <string name="tool_crowd_list_name">Список суб-агентов</string>
+    <string name="tool_crowd_list_description">Показать активные, ожидающие и недавно завершённые задачи суб-агентов</string>
+    <string name="tool_crowd_cancel_name">Отменить суб-агента</string>
+    <string name="tool_crowd_cancel_description">Отменить задачу суб-агента в очереди или в работе</string>
+    <string name="tool_crowd_priority_name">Приоритет суб-агента</string>
+    <string name="tool_crowd_priority_description">Изменить приоритет задачи суб-агента в очереди</string>
     <string name="tool_web_search_name">Веб-поиск</string>
     <string name="settings_ui_scale">Масштаб интерфейса</string>
     <string name="tab_chat">Чат</string>
@@ -603,6 +611,7 @@
     <string name="settings_import_section_tools">Инструменты</string>
     <string name="settings_import_section_mcp">Серверы MCP</string>
     <string name="settings_import_section_conversations">Разговоры</string>
+    <string name="settings_import_section_crowd">Толпа</string>
     <string name="settings_heartbeat_reset_confirm">Это сбросит запрос пульса до значения по умолчанию. Вы уверены?</string>
     <string name="settings_heartbeat_model">Модель</string>
     <string name="settings_heartbeat_model_default">По умолчанию</string>

@@ -11,6 +11,7 @@ import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.EmailStore
 import com.pusios.pots.data.EncryptedFileSettings
@@ -158,7 +159,7 @@ actual fun createLegacySettings(): Settings? = null // Same storage location, no
 
 actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo, SaveToDownloadsTool.toolInfo, SaveToNotesTool.toolInfo, DownloadFileToDownloadsTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions + DeviceControlTools.toolDefinitions
 
-actual fun getAvailableTools(): List<Tool> {
+actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
     val appSettings: AppSettings by inject(AppSettings::class.java)
     val memoryStore: MemoryStore by inject(MemoryStore::class.java)
     val taskStore: TaskStore by inject(TaskStore::class.java)
@@ -183,11 +184,13 @@ actual fun getAvailableTools(): List<Tool> {
         memoryStore = memoryStore,
         taskStore = taskStore,
         mcpServerManager = mcpServerManager,
+        profile = profile,
         potsikStage = potsikStage,
         emailStore = emailStore,
         miniAppRepository = miniAppRepository,
         vault = vault,
         deviceControl = deviceControl,
+        crowd = dataRepository,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value
@@ -196,32 +199,32 @@ actual fun getAvailableTools(): List<Tool> {
         },
     ) {
         // manage_process rides the shell switch — it only inspects processes that tool started.
-        if (appSettings.isToolEnabled(ShellCommandTool.schema.name, defaultEnabled = false)) {
+        if (appSettings.isToolEnabledFor(profile, ShellCommandTool.schema.name, defaultEnabled = false)) {
             add(ShellCommandTool)
             add(ProcessManagerTool)
         }
 
-        if (appSettings.isToolEnabled(ObsidianListNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianListNotesTool.ID)) {
             add(ObsidianListNotesTool.create(appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianReadNoteTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianReadNoteTool.ID)) {
             add(ObsidianReadNoteTool.create(appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianWriteNoteTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianWriteNoteTool.ID)) {
             add(ObsidianWriteNoteTool.create(appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianSearchNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianSearchNotesTool.ID)) {
             add(ObsidianSearchNotesTool.create(appSettings))
         }
 
         // Saving generated content needs no sandbox on the desktop either: both tools write files.
-        if (appSettings.isToolEnabled(SaveToDownloadsTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SaveToDownloadsTool.ID)) {
             add(SaveToDownloadsTool.create())
         }
-        if (appSettings.isToolEnabled(SaveToNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SaveToNotesTool.ID)) {
             add(SaveToNotesTool.create(appSettings))
         }
-        if (appSettings.isToolEnabled(DownloadFileToDownloadsTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, DownloadFileToDownloadsTool.ID)) {
             add(DownloadFileToDownloadsTool.create(DownloadsDirSink(defaultDownloadsDirectory())))
         }
     }

@@ -4,11 +4,13 @@ import com.pusios.pots.adb.AdbToolDependencies
 import com.pusios.pots.adb.AdbTools
 import com.pusios.pots.camera.CameraDeliveryInfo
 import com.pusios.pots.camera.CameraVisionRoute
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.Attachment
 import com.pusios.pots.data.EmailStore
 import com.pusios.pots.data.MemoryStore
 import com.pusios.pots.data.TaskStore
+import com.pusios.pots.data.isCrowdEnabled
 import com.pusios.pots.data.miniapp.MiniAppRepository
 import com.pusios.pots.data.vault.VaultToolDependencies
 import com.pusios.pots.data.vault.VaultTools
@@ -33,6 +35,9 @@ fun buildAgentToolSet(
     memoryStore: MemoryStore,
     taskStore: TaskStore,
     mcpServerManager: McpServerManager,
+    // The profile whose switches/MCP selection gate the set; null = the active profile. A crowd
+    // sub-agent passes its frozen profile so it gets that profile's tools, not the chat's.
+    profile: AgentProfile? = null,
     // The character's stage: the tool the agent uses to move him around.
     potsikStage: PotsikStage,
     // Web has no email support and injects no store.
@@ -57,9 +62,12 @@ fun buildAgentToolSet(
     cameraDelivery: (() -> com.pusios.pots.camera.CameraDeliveryInfo)? = null,
     // Controller-side device control (LAN MCP agents); null where the platform lacks it.
     deviceControl: DeviceControlBridge? = null,
+    // The «Толпа» queue controller; null before crowd wiring exists. Tools register only while
+    // the crowd mode is switched on.
+    crowd: com.pusios.pots.crowd.CrowdController? = null,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
-    addAll(CommonTools.getCommonTools(appSettings))
+    addAll(CommonTools.getCommonTools(appSettings, profile))
 
     if (appSettings.isMemoryEnabled()) {
         addAll(CommonTools.getMemoryTools(memoryStore))
@@ -82,7 +90,7 @@ fun buildAgentToolSet(
     }
 
     // The character's own tool. Off unless the user asks for it.
-    if (appSettings.isToolEnabled(PotsikTool.ID, defaultEnabled = false)) {
+    if (appSettings.isToolEnabledFor(profile, PotsikTool.ID, defaultEnabled = false)) {
         add(PotsikTool.create(potsikStage))
     }
 
@@ -92,13 +100,13 @@ fun buildAgentToolSet(
     val mediaProvider = ActiveMediaProvider(appSettings)
     val mediaApiKey = { activeMediaService(appSettings)?.apiKey.orEmpty() }
     val mediaInstanceId = { activeMediaService(appSettings)?.instanceId.orEmpty() }
-    if (appSettings.isToolEnabled(MediaTools.ID_LIST_MODELS, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_LIST_MODELS, defaultEnabled = true)) {
         add(MediaTools.listModelsTool(apiKey = mediaApiKey, provider = mediaProvider))
     }
-    if (appSettings.isToolEnabled(MediaTools.ID_ENHANCE_PROMPT, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_ENHANCE_PROMPT, defaultEnabled = true)) {
         add(MediaTools.enhancePromptTool())
     }
-    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_IMAGE, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_GENERATE_IMAGE, defaultEnabled = true)) {
         add(
             MediaTools.generateImageTool(
                 appSettings = appSettings,
@@ -109,7 +117,7 @@ fun buildAgentToolSet(
             ),
         )
     }
-    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_VIDEO, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_GENERATE_VIDEO, defaultEnabled = true)) {
         add(
             MediaTools.generateVideoTool(
                 appSettings = appSettings,
@@ -119,7 +127,7 @@ fun buildAgentToolSet(
             ),
         )
     }
-    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_MUSIC, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_GENERATE_MUSIC, defaultEnabled = true)) {
         add(
             MediaTools.generateMusicTool(
                 appSettings = appSettings,
@@ -129,7 +137,7 @@ fun buildAgentToolSet(
             ),
         )
     }
-    if (appSettings.isToolEnabled(MediaTools.ID_GENERATE_SPEECH, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, MediaTools.ID_GENERATE_SPEECH, defaultEnabled = true)) {
         add(
             MediaTools.generateSpeechTool(
                 appSettings = appSettings,
@@ -143,33 +151,33 @@ fun buildAgentToolSet(
     // Network & security tools: read-only diagnostics, enabled by default; each has its own
     // switch in Settings → Tools. `file_reputation` reads the VirusTotal key per call from the
     // encrypted settings store; uploads additionally require upload=true AND confirm_upload=true.
-    if (appSettings.isToolEnabled(NetworkScanTool.ID, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, NetworkScanTool.ID, defaultEnabled = true)) {
         add(NetworkScanTool.create())
     }
-    if (appSettings.isToolEnabled(NetworkProbeTool.ID, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, NetworkProbeTool.ID, defaultEnabled = true)) {
         add(NetworkProbeTool.create())
     }
-    if (appSettings.isToolEnabled(FileReputationTool.ID, defaultEnabled = true)) {
+    if (appSettings.isToolEnabledFor(profile, FileReputationTool.ID, defaultEnabled = true)) {
         add(FileReputationTool.create(apiKey = { appSettings.getVirusTotalApiKey() }))
     }
 
     // Password vault tools. One master toggle, on by default — the owner can turn the
     // whole set off from the Tools tab; the spend-tools additionally ask the owner on
     // every use. Null where Koin has no vault session.
-    if (vault != null && appSettings.isToolEnabled(VaultTools.MASTER_ID, defaultEnabled = true)) {
+    if (vault != null && appSettings.isToolEnabledFor(profile, VaultTools.MASTER_ID, defaultEnabled = true)) {
         addAll(VaultTools.create(vault))
     }
 
     // ADB devices. One master toggle, OFF by default: reaching into another device is a
     // privilege the owner grants deliberately in Settings → ADB devices.
-    if (adb != null && appSettings.isToolEnabled(AdbTools.MASTER_ID, defaultEnabled = false)) {
+    if (adb != null && appSettings.isToolEnabledFor(profile, AdbTools.MASTER_ID, defaultEnabled = false)) {
         addAll(AdbTools.create(adb))
     }
 
     // Live camera: the tool is offered only while the user switched the camera on inside
     // the active chat screen, so the model never sees a tool it cannot use. A frame already in
     // flight when the camera goes off still returns a structured camera_unavailable.
-    if (cameraController != null && cameraFrameInbox != null && shouldOfferCameraTool(cameraController, appSettings)) {
+    if (cameraController != null && cameraFrameInbox != null && shouldOfferCameraTool(cameraController, appSettings, profile)) {
         add(
             CameraCaptureTool.create(
                 controller = cameraController,
@@ -182,9 +190,15 @@ fun buildAgentToolSet(
     // Devices controlled over LAN ("Device control"). Same rule as ADB: OFF by default. Remote
     // tools of enabled devices join the set; destructive ones ask the owner through the MCP gate.
     if (deviceControl != null && deviceControl.available &&
-        appSettings.isToolEnabled(DeviceControlTools.MASTER_ID, defaultEnabled = false)
+        appSettings.isToolEnabledFor(profile, DeviceControlTools.MASTER_ID, defaultEnabled = false)
     ) {
         addAll(DeviceControlTools.create(deviceControl, mcpServerManager.gate))
+    }
+
+    // «Толпа»: the main agent's handle on the sub-agent queue. Off while the mode is disabled;
+    // a sub-agent never receives these names (its allowlist forbids them).
+    if (crowd != null && appSettings.isCrowdEnabled()) {
+        addAll(CrowdTools.getCrowdTools(crowd, appSettings, profile))
     }
 
     platformExtras()
@@ -193,7 +207,7 @@ fun buildAgentToolSet(
     // model can discover a server it does not see yet; every mutation is gated on the owner.
     addAll(mcpServerManager.adminTools())
 
-    addAll(mcpServerManager.getEnabledMcpTools(reservedNames = mapTo(HashSet()) { it.schema.name }))
+    addAll(mcpServerManager.getEnabledMcpTools(reservedNames = mapTo(HashSet()) { it.schema.name }, profile = profile))
 }
 
 /**
@@ -204,6 +218,7 @@ fun buildAgentToolSet(
 internal fun shouldOfferCameraTool(
     cameraController: com.pusios.pots.camera.HandsFreeCameraController?,
     appSettings: AppSettings,
+    profile: AgentProfile? = null,
 ): Boolean = cameraController != null &&
     cameraController.state.value.enabled &&
-    appSettings.isToolEnabled(CameraCaptureTool.ID, defaultEnabled = true)
+    appSettings.isToolEnabledFor(profile, CameraCaptureTool.ID, defaultEnabled = true)

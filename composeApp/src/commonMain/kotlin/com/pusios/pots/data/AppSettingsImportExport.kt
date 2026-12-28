@@ -2,6 +2,8 @@
 
 package com.pusios.pots.data
 
+import com.pusios.pots.crowd.CrowdSettings
+import com.pusios.pots.crowd.CrowdTuningOverride
 import com.pusios.pots.data.AppSettings.Companion.KEY_CONFIGURED_SERVICES
 import com.pusios.pots.data.AppSettings.Companion.KEY_CURRENT_SERVICE_ID
 import com.pusios.pots.data.AppSettings.Companion.KEY_FREE_FALLBACK_ENABLED
@@ -160,6 +162,21 @@ fun AppSettings.exportToJson(
             map["conversations"] = Json.parseToJsonElement(SharedJson.encodeToString(conversations))
         } catch (_: Exception) {
         }
+    }
+
+    if (ImportSection.CROWD in sections && getCrowdSettings().enabled) {
+        val crowd = getCrowdSettings()
+        map[CrowdSettingKeys.ENABLED] = JsonPrimitive(crowd.enabled)
+        map[CrowdSettingKeys.MAX_CONCURRENT] = JsonPrimitive(crowd.maxConcurrent)
+        map[CrowdSettingKeys.SUB_PROMPT] = JsonPrimitive(crowd.subPrompt)
+        map[CrowdSettingKeys.USE_PROFILES] = JsonPrimitive(crowd.useProfiles)
+        map[CrowdSettingKeys.TIMEOUT_SECONDS] = JsonPrimitive(crowd.timeoutSeconds)
+        map[CrowdSettingKeys.MAX_QUEUE] = JsonPrimitive(crowd.maxQueue)
+        crowd.tuning.toolCallsPerMinute?.let { map[CrowdSettingKeys.TOOL_CALLS_PER_MINUTE] = JsonPrimitive(it) }
+        crowd.tuning.maxRepeatedToolCalls?.let { map[CrowdSettingKeys.MAX_REPEATED_TOOL_CALLS] = JsonPrimitive(it) }
+        crowd.tuning.maxToolIterations?.let { map[CrowdSettingKeys.MAX_TOOL_ITERATIONS] = JsonPrimitive(it) }
+        crowd.tuning.maxParallelToolCalls?.let { map[CrowdSettingKeys.MAX_PARALLEL_TOOL_CALLS] = JsonPrimitive(it) }
+        crowd.tuning.maxApiRetries?.let { map[CrowdSettingKeys.MAX_API_RETRIES] = JsonPrimitive(it) }
     }
 
     return JsonObject(map)
@@ -360,6 +377,35 @@ fun AppSettings.importFromJson(
         }
     } else if (replace) {
         setConversationsJson("")
+    }
+
+    if (ImportSection.CROWD in sections) {
+        val hasCrowdData = json[CrowdSettingKeys.ENABLED] != null || json[CrowdSettingKeys.SUB_PROMPT] != null
+        if (hasCrowdData) {
+            try {
+                fun intOf(key: String): Int? = json[key]?.let { runCatching { it.jsonPrimitive.content.toInt() }.getOrNull() }
+                val defaults = CrowdSettings()
+                setCrowdSettings(
+                    CrowdSettings(
+                        enabled = json[CrowdSettingKeys.ENABLED]?.jsonPrimitive?.content?.toBoolean() ?: defaults.enabled,
+                        maxConcurrent = intOf(CrowdSettingKeys.MAX_CONCURRENT) ?: defaults.maxConcurrent,
+                        subPrompt = json[CrowdSettingKeys.SUB_PROMPT]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: defaults.subPrompt,
+                        useProfiles = json[CrowdSettingKeys.USE_PROFILES]?.jsonPrimitive?.content?.toBoolean() ?: defaults.useProfiles,
+                        timeoutSeconds = intOf(CrowdSettingKeys.TIMEOUT_SECONDS) ?: defaults.timeoutSeconds,
+                        maxQueue = intOf(CrowdSettingKeys.MAX_QUEUE) ?: defaults.maxQueue,
+                        tuning = CrowdTuningOverride(
+                            toolCallsPerMinute = intOf(CrowdSettingKeys.TOOL_CALLS_PER_MINUTE),
+                            maxRepeatedToolCalls = intOf(CrowdSettingKeys.MAX_REPEATED_TOOL_CALLS),
+                            maxToolIterations = intOf(CrowdSettingKeys.MAX_TOOL_ITERATIONS),
+                            maxParallelToolCalls = intOf(CrowdSettingKeys.MAX_PARALLEL_TOOL_CALLS),
+                            maxApiRetries = intOf(CrowdSettingKeys.MAX_API_RETRIES),
+                        ),
+                    ),
+                )
+            } catch (_: Exception) {
+                errors++
+            }
+        }
     }
 
     return errors

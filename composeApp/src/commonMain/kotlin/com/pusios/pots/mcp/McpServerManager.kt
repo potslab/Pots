@@ -11,6 +11,7 @@
 
 package com.pusios.pots.mcp
 
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.SettingsJsonList
 import com.pusios.pots.network.tools.Tool
@@ -123,6 +124,16 @@ class McpServerManager(
         return servers.get().map { server ->
             server.copy(isEnabled = profileSelection?.contains(server.id) ?: server.isEnabled)
         }
+    }
+
+    /**
+     * Servers as a specific [profile] sees them: its explicit selection wins, and a profile
+     * that inherits (`enabledMcpServerIds == null`) keeps each server's own switch. Used by a
+     * crowd sub-agent whose frozen profile decides its MCP tools, not the active chat profile.
+     */
+    private fun serversForProfile(profile: AgentProfile): List<McpServerConfig> {
+        val selection = profile.enabledMcpServerIds?.toSet()
+        return servers.get().map { server -> server.copy(isEnabled = selection?.contains(server.id) ?: server.isEnabled) }
     }
 
     fun getServer(serverId: String): McpServerConfig? = getServers().find { it.id == serverId }
@@ -691,8 +702,8 @@ class McpServerManager(
      * Served from the persisted cache, so a server that is down or unauthenticated still appears
      * in the prompt — its calls then explain what to fix instead of vanishing.
      */
-    fun getEnabledMcpTools(reservedNames: Set<String> = emptySet()): List<Tool> {
-        val enabledServers = getServers().filter { it.isEnabled }
+    fun getEnabledMcpTools(reservedNames: Set<String> = emptySet(), profile: AgentProfile? = null): List<Tool> {
+        val enabledServers = (profile?.let { serversForProfile(it) } ?: getServers()).filter { it.isEnabled }
         val cachedStatuses = _statuses.value
         val taken = reservedNames.toMutableSet()
         return buildList {
@@ -700,7 +711,7 @@ class McpServerManager(
                 val cached = cachedStatuses[server.id]?.tools.orEmpty()
                 for (tool in cached) {
                     val toolId = McpTool.toolId(server.id, tool.name)
-                    if (!appSettings.isToolEnabled(toolId)) continue
+                    if (!appSettings.isToolEnabledFor(profile, toolId)) continue
                     val name = uniqueMcpToolName(server.id, tool.name, taken)
                     taken += name
                     add(

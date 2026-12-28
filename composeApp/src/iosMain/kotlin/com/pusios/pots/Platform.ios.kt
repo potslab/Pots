@@ -7,6 +7,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.EmailStore
 import com.pusios.pots.data.MemoryStore
@@ -155,17 +156,20 @@ private object IosKoinHelper : KoinComponent {
         revealBridge = inject<VaultRevealBridge>().value,
         gate = inject<VaultGate>().value,
     )
+    val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
-actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
+actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToolSet(
     appSettings = IosKoinHelper.appSettings,
     memoryStore = IosKoinHelper.memoryStore,
     taskStore = IosKoinHelper.taskStore,
     mcpServerManager = IosKoinHelper.mcpServerManager,
+    profile = profile,
     potsikStage = IosKoinHelper.potsikStage,
     emailStore = IosKoinHelper.emailStore,
     miniAppRepository = IosKoinHelper.miniAppRepository,
     vault = IosKoinHelper.vault,
+    crowd = IosKoinHelper.crowd,
 )
 
 @Suppress("CAST_NEVER_SUCCEEDS")

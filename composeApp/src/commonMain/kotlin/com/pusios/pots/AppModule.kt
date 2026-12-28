@@ -233,6 +233,7 @@ val appModule = module {
         )
     }
     single<DataRepository> { get<RemoteDataRepository>() }
+    single<com.pusios.pots.crowd.CrowdController> { get<DataRepository>() }
     single<com.pusios.pots.voicenotes.VoiceNoteFiles> { com.pusios.pots.voicenotes.createVoiceNoteFiles() }
     single { com.pusios.pots.voicenotes.VoiceNoteRecorder(get()) }
     single {

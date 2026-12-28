@@ -16,6 +16,7 @@ import com.pusios.pots.adb.AdbDeviceRegistry
 import com.pusios.pots.adb.AdbGate
 import com.pusios.pots.adb.AdbToolDependencies
 import com.pusios.pots.adb.AdbTools
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.DurableSettings
 import com.pusios.pots.data.EmailStore
@@ -286,7 +287,7 @@ actual fun getPlatformToolDefinitions(): List<ToolInfo> = CommonTools.commonTool
         SshConfigureHostTool.toolInfo,
     ) + VaultTools.toolDefinitions + AdbTools.toolDefinitions
 
-actual fun getAvailableTools(): List<Tool> {
+actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
     val context: Context by inject(Context::class.java)
     val appSettings: AppSettings by inject(AppSettings::class.java)
     val memoryStore: MemoryStore by inject(MemoryStore::class.java)
@@ -321,6 +322,7 @@ actual fun getAvailableTools(): List<Tool> {
         memoryStore = memoryStore,
         taskStore = taskStore,
         mcpServerManager = mcpServerManager,
+        profile = profile,
         potsikStage = potsikStage,
         emailStore = emailStore,
         miniAppRepository = miniAppRepository,
@@ -329,6 +331,7 @@ actual fun getAvailableTools(): List<Tool> {
         cameraController = cameraController,
         cameraFrameInbox = cameraFrameInbox,
         cameraDelivery = { dataRepository.cameraDeliveryInfo() },
+        crowd = dataRepository,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value
@@ -336,7 +339,7 @@ actual fun getAvailableTools(): List<Tool> {
                 ?.attachments.orEmpty()
         },
     ) {
-        if (appSettings.isToolEnabled(SendNotificationTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SendNotificationTool.ID)) {
             val notificationPermissionController: PermissionController =
                 KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.POST_NOTIFICATIONS))
             add(SendNotificationTool.create(NotificationHelper(context, notificationPermissionController)))
@@ -346,69 +349,69 @@ actual fun getAvailableTools(): List<Tool> {
         // controller: the read, list, update and delete tools need the same access as the
         // create tool.
         if (
-            appSettings.isToolEnabled(CreateCalendarEventTool.ID) ||
-            appSettings.isToolEnabled(ListCalendarEventsTool.ID) ||
-            appSettings.isToolEnabled(UpdateCalendarEventTool.ID) ||
-            appSettings.isToolEnabled(DeleteCalendarEventTool.ID)
+            appSettings.isToolEnabledFor(profile, CreateCalendarEventTool.ID) ||
+            appSettings.isToolEnabledFor(profile, ListCalendarEventsTool.ID) ||
+            appSettings.isToolEnabledFor(profile, UpdateCalendarEventTool.ID) ||
+            appSettings.isToolEnabledFor(profile, DeleteCalendarEventTool.ID)
         ) {
             val calendarPermissionController: PermissionController =
                 KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.CALENDAR))
             val calendarRepository = CalendarRepository(context, calendarPermissionController)
-            if (appSettings.isToolEnabled(CreateCalendarEventTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, CreateCalendarEventTool.ID)) {
                 add(CreateCalendarEventTool.create(calendarRepository))
             }
-            if (appSettings.isToolEnabled(ListCalendarEventsTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, ListCalendarEventsTool.ID)) {
                 add(ListCalendarEventsTool.create(calendarRepository))
             }
-            if (appSettings.isToolEnabled(UpdateCalendarEventTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, UpdateCalendarEventTool.ID)) {
                 add(UpdateCalendarEventTool.create(calendarRepository))
             }
-            if (appSettings.isToolEnabled(DeleteCalendarEventTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, DeleteCalendarEventTool.ID)) {
                 add(DeleteCalendarEventTool.create(calendarRepository))
             }
         }
 
-        if (appSettings.isToolEnabled(SetAlarmTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SetAlarmTool.ID)) {
             add(SetAlarmTool.create(context))
         }
 
-        if (appSettings.isToolEnabled(ObsidianListNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianListNotesTool.ID)) {
             add(ObsidianListNotesTool.create(context, appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianReadNoteTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianReadNoteTool.ID)) {
             add(ObsidianReadNoteTool.create(context, appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianWriteNoteTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianWriteNoteTool.ID)) {
             add(ObsidianWriteNoteTool.create(context, appSettings))
         }
-        if (appSettings.isToolEnabled(ObsidianSearchNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ObsidianSearchNotesTool.ID)) {
             add(ObsidianSearchNotesTool.create(context, appSettings))
         }
 
-        if (appSettings.isToolEnabled(VectorSearchTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, VectorSearchTool.ID)) {
             add(VectorSearchTool.create(context))
         }
 
-        if (appSettings.isToolEnabled(SaveToDownloadsTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SaveToDownloadsTool.ID)) {
             val sandboxManager: LinuxSandboxManager by inject(LinuxSandboxManager::class.java)
             add(SaveToDownloadsTool.create(context, sandboxManager))
         }
 
         // Generated text and notes need no sandbox: both write through MediaStore / SAF, so they
         // stay available on a device where the Linux sandbox was never installed.
-        if (appSettings.isToolEnabled(SaveToNotesTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SaveToNotesTool.ID)) {
             add(SaveToNotesTool.create(context, appSettings))
         }
 
-        if (appSettings.isToolEnabled(DownloadFileToDownloadsTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, DownloadFileToDownloadsTool.ID)) {
             add(DownloadFileToDownloadsTool.create(MediaStoreDownloadsSink(context)))
         }
 
-        if (appSettings.isToolEnabled(ListDownloadsTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, ListDownloadsTool.ID)) {
             add(ListDownloadsTool.create(context))
         }
 
-        if (appSettings.isToolEnabled(SearchPhotosTool.ID)) {
+        if (appSettings.isToolEnabledFor(profile, SearchPhotosTool.ID)) {
             val photoPermissionController: PermissionController =
                 KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.READ_MEDIA_IMAGES))
             add(SearchPhotosTool.create(context, photoPermissionController))
@@ -417,32 +420,32 @@ actual fun getAvailableTools(): List<Tool> {
         // The contact tools share one permission controller: search needs READ_CONTACTS,
         // create needs WRITE_CONTACTS, and AppPermission.CONTACTS asks for both.
         if (
-            appSettings.isToolEnabled(ContactsSearchTool.ID) ||
-            appSettings.isToolEnabled(ContactCreateTool.ID) ||
-            appSettings.isToolEnabled(ContactDialTool.ID)
+            appSettings.isToolEnabledFor(profile, ContactsSearchTool.ID) ||
+            appSettings.isToolEnabledFor(profile, ContactCreateTool.ID) ||
+            appSettings.isToolEnabledFor(profile, ContactDialTool.ID)
         ) {
             val contactsPermissionController: PermissionController =
                 KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.CONTACTS))
-            if (appSettings.isToolEnabled(ContactsSearchTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, ContactsSearchTool.ID)) {
                 add(ContactsSearchTool.create(context, contactsPermissionController))
             }
-            if (appSettings.isToolEnabled(ContactCreateTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, ContactCreateTool.ID)) {
                 add(ContactCreateTool.create(context, contactsPermissionController))
             }
             // Dialing goes through ACTION_DIAL, which no permission guards.
-            if (appSettings.isToolEnabled(ContactDialTool.ID)) {
+            if (appSettings.isToolEnabledFor(profile, ContactDialTool.ID)) {
                 add(ContactDialTool.create(context))
             }
         }
 
-        if (appSettings.isToolEnabled(OpenFileTool.schema.name)) {
+        if (appSettings.isToolEnabledFor(profile, OpenFileTool.schema.name)) {
             add(OpenFileTool)
         }
 
         if (appSettings.isSandboxEnabled()) {
             val sandboxManager: LinuxSandboxManager by inject(LinuxSandboxManager::class.java)
             if (sandboxManager.state.value is SandboxState.Ready) {
-                if (appSettings.isToolEnabled(ImportPhotoTool.ID)) {
+                if (appSettings.isToolEnabledFor(profile, ImportPhotoTool.ID)) {
                     val photoPermissionController: PermissionController =
                         KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.READ_MEDIA_IMAGES))
                     add(ImportPhotoTool.create(context, sandboxManager, photoPermissionController))

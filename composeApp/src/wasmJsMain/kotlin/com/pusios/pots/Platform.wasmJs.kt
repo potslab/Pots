@@ -6,6 +6,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.MemoryStore
 import com.pusios.pots.data.TaskStore
@@ -90,16 +91,19 @@ private object WebKoinHelper : KoinComponent {
         revealBridge = inject<VaultRevealBridge>().value,
         gate = inject<VaultGate>().value,
     )
+    val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
-actual fun getAvailableTools(): List<Tool> = buildAgentToolSet(
+actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToolSet(
     appSettings = WebKoinHelper.appSettings,
     memoryStore = WebKoinHelper.memoryStore,
     taskStore = WebKoinHelper.taskStore,
     mcpServerManager = WebKoinHelper.mcpServerManager,
+    profile = profile,
     potsikStage = WebKoinHelper.potsikStage,
     miniAppRepository = WebKoinHelper.miniAppRepository,
     vault = WebKoinHelper.vault,
+    crowd = WebKoinHelper.crowd,
 )
 
 actual fun openUrl(url: String): Boolean = try {
