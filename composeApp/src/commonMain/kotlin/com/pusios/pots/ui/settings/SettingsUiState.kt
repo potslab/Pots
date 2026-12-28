@@ -117,6 +117,8 @@ data class SettingsUiState(
     val activeProfileSkillSelectionConfigured: Boolean = false,
     val agentTuning: AgentTuning = AgentTuning.Default,
     val isDynamicUiEnabled: Boolean = true,
+    /** «Толпа» settings: off by default; the section hides its extra knobs while disabled. */
+    val crowdSettings: com.pusios.pots.crowd.CrowdSettings = com.pusios.pots.crowd.CrowdSettings(),
     /** Local vision description of live-camera frames in a text-only cloud chat (Settings → General). */
     val isCameraLocalAnalysisEnabled: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.System,

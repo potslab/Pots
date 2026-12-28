@@ -110,6 +110,7 @@ fun Conversation.Message.toHistory(): History {
         role = when (role) {
             "user" -> History.Role.USER
             "tool" -> History.Role.TOOL
+            "subagent_result" -> History.Role.SUBAGENT_RESULT
             else -> History.Role.ASSISTANT
         },
         content = content,

@@ -115,6 +115,15 @@ internal fun GeneralContent(uiState: SettingsUiState, actions: SettingsActions) 
                 )
             }
             SettingsCard {
+                CrowdSettingsSection(
+                    settings = uiState.crowdSettings,
+                    profiles = uiState.agentProfiles,
+                    baseTuning = uiState.agentTuning,
+                    onChange = actions.onChangeCrowdSettings,
+                    onResetSubPrompt = actions.onResetCrowdSubPrompt,
+                )
+            }
+            SettingsCard {
                 AppLanguagePicker(
                     appLanguage = uiState.appLanguage,
                     onChangeAppLanguage = actions.onChangeAppLanguage,

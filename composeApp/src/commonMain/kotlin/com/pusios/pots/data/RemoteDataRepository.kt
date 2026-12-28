@@ -530,6 +530,19 @@ class RemoteDataRepository(
         return card
     }
 
+    /**
+     * Puts a consumed sub-agent result into the visible chat as its own row. [consumeCrowdResult]
+     * already guaranteed the card is handed over once, so a repeated delivery cannot post it
+     * twice; the row goes before the next main turn, which is what lets that turn read it.
+     */
+    override suspend fun appendSubagentResult(card: CrowdResultCard) {
+        if (_currentConversationId.value == null) {
+            setCurrentConversationId(Uuid.random().toString())
+        }
+        chatHistory.update { it + History(role = History.Role.SUBAGENT_RESULT, content = card.content) }
+        saveCurrentConversation()
+    }
+
     /** Lazily boots the queue for a direct call when init ran with the mode off. */
     private fun ensureCrowdStarted() {
         if (!appSettings.isCrowdEnabled()) return
@@ -2383,6 +2396,10 @@ class RemoteDataRepository(
                     )
 
                     History.Role.TOOL_EXECUTING -> Unit
+
+                    History.Role.SUBAGENT_RESULT -> appendLine(
+                        "Sub-agent result: ${msg.content.take(2_000)}",
+                    )
                 }
                 if (length >= MAX_SUMMARY_TRANSCRIPT_CHARS) break
             }
@@ -2447,9 +2464,15 @@ class RemoteDataRepository(
                         id = h.id,
                         role = when (h.role) {
                             History.Role.USER -> "user"
+
                             History.Role.ASSISTANT -> "assistant"
+
                             History.Role.TOOL -> "tool"
-                            History.Role.TOOL_EXECUTING -> "tool" // Should not happen due to filter
+
+                            History.Role.TOOL_EXECUTING -> "tool"
+
+                            // Should not happen due to filter
+                            History.Role.SUBAGENT_RESULT -> "subagent_result"
                         },
                         content = h.content,
                         attachments = h.attachments,

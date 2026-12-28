@@ -43,6 +43,9 @@ data class SettingsActions(
     val onSaveSoul: (String) -> Unit,
     val onChangeAgentTuning: (AgentTuning) -> Unit,
     val onToggleDynamicUi: (Boolean) -> Unit,
+    /** Saves the whole «Толпа» block; values are clamped to their ranges before they are stored. */
+    val onChangeCrowdSettings: (com.pusios.pots.crowd.CrowdSettings) -> Unit,
+    val onResetCrowdSubPrompt: () -> Unit,
     val onToggleCameraLocalAnalysis: (Boolean) -> Unit,
     val onChangeThemeMode: (ThemeMode) -> Unit,
     val onChangeAppLanguage: (com.pusios.pots.data.AppLanguage) -> Unit,
@@ -149,6 +152,8 @@ data class SettingsActions(
             onSaveSoul = {},
             onChangeAgentTuning = {},
             onToggleDynamicUi = {},
+            onChangeCrowdSettings = {},
+            onResetCrowdSubPrompt = {},
             onToggleCameraLocalAnalysis = {},
             onChangeThemeMode = {},
             onChangeAppLanguage = {},

@@ -811,7 +811,7 @@ private fun PercentTuningSlider(
 }
 
 @Composable
-private fun StepperSetting(
+internal fun StepperSetting(
     title: String,
     description: String,
     value: Int,

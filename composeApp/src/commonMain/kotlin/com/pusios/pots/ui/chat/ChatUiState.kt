@@ -128,6 +128,12 @@ data class ChatUiState(
     val editingMiniAppName: String? = null,
     val editingMiniAppDescription: String? = null,
     val editingMiniAppIcon: String? = null,
+    /** «Толпа» is on; while it is off the strip, the result cards and the auto turns do not exist. */
+    val crowdEnabled: Boolean = false,
+    /** Every crowd task the dispatcher knows; the strip derives its visible circles from this. */
+    val crowdTasks: ImmutableList<com.pusios.pots.crowd.CrowdTask> = persistentListOf(),
+    /** Wall clock the circles' timers and their 10-second fade are computed against. */
+    val crowdNowMs: Long = 0L,
 ) {
     val heartbeatConversationId: String?
         get() = savedConversations.firstOrNull { it.isHeartbeat }?.id
@@ -171,6 +177,13 @@ data class History(
         ASSISTANT,
         TOOL_EXECUTING,
         TOOL,
+
+        /**
+         * A finished sub-agent's result handed to the main context: its own card in the chat,
+         * never a user bubble. Converted to a `user`-role row for every provider — it is data the
+         * model reads, not words the assistant said.
+         */
+        SUBAGENT_RESULT,
     }
 }
 
@@ -298,6 +311,8 @@ fun History.toGroqMessageDto(
     )
 
     History.Role.TOOL_EXECUTING -> OpenAICompatibleChatRequestDto.Message(role = "assistant", content = JsonPrimitive(content))
+
+    History.Role.SUBAGENT_RESULT -> OpenAICompatibleChatRequestDto.Message(role = "user", content = JsonPrimitive(content))
 }
 
 fun History.toAnthropicContentBlocks(): JsonElement = when (role) {
@@ -393,6 +408,8 @@ fun History.toAnthropicContentBlocks(): JsonElement = when (role) {
     }
 
     History.Role.TOOL_EXECUTING -> JsonPrimitive(content)
+
+    History.Role.SUBAGENT_RESULT -> JsonPrimitive(content)
 }
 
 private val geminiJsonParser = SharedJson
@@ -403,6 +420,9 @@ fun History.toGeminiMessageDto(): GeminiChatRequestDto.Content {
         History.Role.USER -> "user"
 
         History.Role.TOOL -> "user"
+
+        // A sub-agent's result is data the model reads, delivered on the user side.
+        History.Role.SUBAGENT_RESULT -> "user"
 
         // Tool results are sent as user role with functionResponse
         History.Role.ASSISTANT, History.Role.TOOL_EXECUTING -> "model"

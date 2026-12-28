@@ -995,6 +995,7 @@ private fun ChatModeScreen(
     var showMiniAppsToolbar by rememberSaveable { mutableStateOf(false) }
     var showMiniAppsSheet by remember { mutableStateOf(false) }
     var showTokenStats by remember { mutableStateOf(false) }
+    var crowdDetailsTaskId by remember { mutableStateOf<String?>(null) }
     var isSandboxOpen by rememberSaveable { mutableStateOf(initialSandboxOpen) }
     var isMediaOpen by rememberSaveable { mutableStateOf(false) }
     var voiceState by remember { mutableStateOf(PotsVoiceState()) }
@@ -1401,6 +1402,17 @@ private fun ChatModeScreen(
                 )
             }
 
+            // Кружки суб-агентов: полоса между историей чата и верхним тулбаром (не внутри
+            // TopBar). Видна только при включённой «Толпе» и наличии задач — при выключенном
+            // режиме разметка не отличается от прежней.
+            if (uiState.crowdEnabled && uiState.crowdTasks.isNotEmpty()) {
+                SubagentStrip(
+                    tasks = uiState.crowdTasks,
+                    nowMs = uiState.crowdNowMs,
+                    onOpenTask = { task -> crowdDetailsTaskId = task.id },
+                )
+            }
+
             if (isMediaOpen) {
                 val isPreview = LocalInspectionMode.current
                 val mediaViewModel = if (!isPreview) koinViewModel<com.pusios.pots.ui.media.MediaStudioViewModel>() else null
@@ -1791,6 +1803,12 @@ private fun ChatModeScreen(
                                             History.Role.TOOL -> {
                                                 // Don't show completed tool results in UI
                                             }
+
+                                            History.Role.SUBAGENT_RESULT -> {
+                                                // A finished sub-agent's result is its own card, never
+                                                // a user bubble and never assistant words.
+                                                SubagentResultCard(content = history.content)
+                                            }
                                         }
                                     }
                                     // The working widget is not an item of the list: it is a fixed
@@ -2058,6 +2076,17 @@ private fun ChatModeScreen(
             turnMetrics = sessionMetrics,
             contextWindowTokens = contextWindow,
             onDismiss = { showTokenStats = false },
+        )
+    }
+
+    // Детали задачи суб-агента по тапу на её кружок: статус, время, задание, результат и отмена
+    // активной задачи. Выбор хранится по id, поэтому обновления состояния диалог не закрывают.
+    uiState.crowdTasks.firstOrNull { it.id == crowdDetailsTaskId }?.let { task ->
+        SubagentDetailsDialog(
+            task = task,
+            nowMs = uiState.crowdNowMs,
+            onCancel = { uiState.actions.cancelCrowdTask(task.id) },
+            onDismiss = { crowdDetailsTaskId = null },
         )
     }
 
