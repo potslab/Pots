@@ -10,7 +10,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * The six sysadmin built-in skills ship inside the app (compose resources) and are loaded by
+ * The seven sysadmin built-in skills ship inside the app (compose resources) and are loaded by
  * [SkillManager] without any sandbox install; the slash-command flow resolves them by the same
  * `getInstalled()` list the autocomplete uses.
  */
@@ -28,6 +28,7 @@ class SysAdminSkillsTest {
             "threat-analysis",
             "file-reputation",
             "live-camera",
+            "android-tv-debloat",
         )
         for (id in expected) {
             assertTrue(id in SkillManager.BUILT_IN_SKILL_IDS, "$id missing from BUILT_IN_SKILL_IDS")
@@ -47,6 +48,18 @@ class SysAdminSkillsTest {
             "threat-analysis" to listOf("MITRE ATT&CK", "IoC", "таймлайн", "file_reputation", "Obsidian"),
             "file-reputation" to listOf("VirusTotal", "confirm_upload", "публичный датасет", "sha256sum"),
             "live-camera" to listOf("camera_capture", "camera_unavailable", "wait_ms", "EXIF/GPS"),
+            "android-tv-debloat" to listOf(
+                "adb_list_devices",
+                "adb_shell",
+                "pm disable-user",
+                "pm uninstall",
+                "TvInputService",
+                "resolve-activity",
+                "PatchWall",
+                "Xiaomi / Mi TV",
+                "5555",
+                "obsidian_write_note",
+            ),
         )
         for ((id, markers) in expectedMarkers) {
             val skill = assertNotNull(mgr.getSkill(id), "built-in skill '$id' did not load")
@@ -60,6 +73,18 @@ class SysAdminSkillsTest {
             // Slash-command resolution: what ChatViewModel's parseSkillInvocation looks up.
             assertTrue(mgr.getInstalled().any { it.id.equals(id, ignoreCase = true) }, "$id not resolvable by slash command")
         }
+    }
+
+    @Test
+    fun `android tv debloat skill is self-contained inside its SKILL md`() = runTest {
+        val mgr = manager()
+        mgr.load()
+        val skill = assertNotNull(mgr.getSkill(BuiltInSkills.ANDROID_TV_DEBLOAT))
+        // Built-ins load only SKILL.md — the Xiaomi reference is inlined, nothing points at a
+        // references/ folder that does not ship with the app.
+        assertTrue("Xiaomi / Mi TV specifics" in skill.body, "Xiaomi reference must be inlined")
+        assertTrue("references/xiaomi-mitv" !in skill.body, "no dangling reference to an unsupported references file")
+        assertTrue("adb pull" !in skill.body, "the app has no adb binary to pull APKs with")
     }
 
     @Test

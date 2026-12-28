@@ -1,6 +1,6 @@
 # ADB Agent
 
-**Last verified:** 2026-11-26
+**Last verified:** 2026-12-28
 
 Pots can drive Android devices in the local network over ADB: run shell
 commands, install and uninstall APKs. It works without root, without a bundled
@@ -80,6 +80,12 @@ random service on 5555 is not offered as a device.
 | `adb_uninstall` | `pm uninstall <package>`; the package id is validated before a socket opens. | Always |
 
 There is no pairing tool, no screenshot tool and no port forwarding in 3.21.
+
+For TV cleanup on top of these tools the app bundles the `android-tv-debloat` skill
+(enabled for the «Сисадмин» persona by default, also reachable as `/android-tv-debloat`):
+plan by risk tier → owner confirmation → `pm disable-user --user 0` only (never
+`pm uninstall --user 0`), HOME and `TvInputService` checks, screensaver repointing, and a
+before/after report. See `docs/features/skills.md`.
 
 ## Limits, stated honestly
 

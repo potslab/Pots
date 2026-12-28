@@ -86,9 +86,11 @@ class SysAdminPersonaPromptTest {
             assertTrue(settings.isActiveProfileSkillEnabled(id), "$id must be available out of the box")
         }
         // Switching the profile persona to sysadmin adds the profile skills to that selection.
+        assertTrue(BuiltInSkills.ANDROID_TV_DEBLOAT in BuiltInSkills.SYSADMIN_SKILL_IDS)
         settings.setSoulPresetId(AgentPersonaPresets.SYSADMIN)
         val profile = settings.getActiveAgentProfile()
         assertTrue(profile.enabledSkillIds.containsAll(BuiltInSkills.SYSADMIN_SKILL_IDS), "profile skills not merged: ${profile.enabledSkillIds}")
+        assertTrue(BuiltInSkills.ANDROID_TV_DEBLOAT in profile.enabledSkillIds, "android-tv-debloat must reach the sysadmin profile")
         // Other personas never get sysadmin text in the prompt.
         settings.setSoulPresetId(AgentPersonaPresets.CODER)
         assertEquals(AgentPersonaPresets.CODER, settings.getSoulPresetId())
@@ -100,6 +102,7 @@ class SysAdminPersonaPromptTest {
         assertTrue("## Сисадмин" in sysadmin)
         assertTrue("scope/ROE" in sysadmin)
         assertTrue("confirm_upload=true" in sysadmin)
+        assertTrue("android-tv-debloat" in sysadmin, "compact sysadmin rules must point at the Android TV skill")
 
         val coder = prompt(personaId = AgentPersonaPresets.CODER)
         assertFalse("## Сисадмин" in coder)
