@@ -75,9 +75,9 @@ const val DEFAULT_PIPER_VOICE_ID = "ru_RU-irina-medium"
 
 /**
  * What the Settings "test the voice" button says. The phrase is Russian on
- * purpose: the bundled Piper voice only speaks Russian.
+ * purpose: every Piper voice the app offers speaks Russian.
  */
-const val PIPER_TEST_PHRASE = "Привет! Я Потсик. Так звучит голос Ирины."
+const val PIPER_TEST_PHRASE = "Привет! Я Потсик. Так звучит выбранный голос."
 
 /**
  * Picks the engine for the current setting, falling back to the platform voice

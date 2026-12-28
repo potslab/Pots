@@ -34,7 +34,10 @@ Offline speech synthesis and recognition, linked on Android with models shipped 
 
 - **piper-phonemize v1.5.9** — GPL-3.0, https://github.com/csukuangfj/piper-phonemize (Piper text frontend)
 - **sherpa-onnx 2.0.4** — Apache-2.0, https://github.com/k2-fsa/sherpa-onnx (vendored AAR in `composeApp/libs/`)
-- **Piper voice ru_RU-irina-medium** — MIT, https://huggingface.co/rhasspy/piper-voices (bundled in `androidApp/src/main/assets/piper/`)
+- **Piper voice ru_RU-irina-medium** — MIT, https://huggingface.co/rhasspy/piper-voices (bundled in `androidApp/src/main/assets/piper/`; its model card lists the RHVoice dataset license as unknown)
+- **Piper voices ru_RU-denis-medium, ru_RU-dmitri-medium** — downloaded on demand (not in the APK), https://huggingface.co/rhasspy/piper-voices; dataset OHF-Voice/voice-datasets, CC0
+- **Piper voice ru_RU-natasha-medium** — downloaded on demand (not in the APK), https://huggingface.co/rhasspy/piper-voices; dataset SOVA TTS, CC BY 4.0
+- **Piper voice ru_RU-ruslan-medium** — downloaded on demand (not in the APK), https://huggingface.co/rhasspy/piper-voices; dataset Ruslan corpus, CC BY-NC-SA 4.0 (non-commercial)
 - **vosk-android 0.3.47** — Apache-2.0, https://github.com/alphacephei/vosk-api
 - **Vosk model vosk-model-small-ru-0.22** — Apache-2.0, https://alphacephei.com/vosk/models (bundled in `androidApp/src/main/assets/vosk/`)
 

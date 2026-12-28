@@ -505,6 +505,24 @@ JNI, Android AAR, уже в проекте.
 9. **Лицензионная чистота Parakeet (CC-BY-4.0) и LFM Open License** в контексте распространения APK —
    требует отдельного решения, если эти модели попадут в поставку.
 
+## Implementation status (3.27 — Piper voice catalog)
+
+Implemented in 3.27; details, the voice table (pinned sizes/SHA-256 and
+sources), the `tokens.txt` generation rule (space separator, `phoneme_id_map`
+order, byte-identical to the bundled irina file for that json) and the honest
+list of what was not verified on a device live in
+`docs/features/voice-engines.md` («Piper voices: five Russian voices, Irina
+built in»). Short version: all five Russian voices are in
+`PiperVoiceCatalog`; irina remains bundled and the default/fallback and is
+never downloaded; the other four download only on an explicit tap, resumable
+with `Range`/`.part`, checked against pinned size + SHA-256, installed
+atomically (tokens generated from the downloaded json, `.verified` marker
+last) into `filesDir/piper/<id>/`; `PiperTts.shared` serves any installed
+voice (falling back to irina), the cache is keyed by voice id and released on
+delete; `LocalTts.android.kt` now uses the selected voice instead of a hard
+`DEFAULT_PIPER_VOICE_ID`; the settings card lists all five with statuses,
+progress/cancel/retry, select/delete/test and a clear fallback notice.
+
 ## Implementation status (3.26 — GigaAM v4 quality fix)
 
 Shipped in 3.26 (base 3.25.0, commit on `feat/3.26-stt-v4-quality`):
