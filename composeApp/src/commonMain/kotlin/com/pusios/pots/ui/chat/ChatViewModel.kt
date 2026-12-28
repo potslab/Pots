@@ -340,9 +340,14 @@ class ChatViewModel(
         }
 
         // «Толпа»: the strip follows the queue, the results land in this chat once, and a short
-        // main turn reacts to them when the main agent is free.
+        // main turn reacts to them when the main agent is free. The mode switch is a fact of its
+        // own: the kill switch must reach the chat even when the queue is idle and no task update
+        // follows the settings change.
         viewModelScope.launch {
-            dataRepository.crowdTasks.collect { tasks -> onCrowdTasksChanged(tasks) }
+            dataRepository.crowdTasks.collect { onCrowdChanged() }
+        }
+        viewModelScope.launch {
+            dataRepository.crowdEnabled.collect { onCrowdChanged() }
         }
         viewModelScope.launch {
             dataRepository.currentConversationId.collect {
@@ -353,8 +358,14 @@ class ChatViewModel(
         }
     }
 
-    private fun onCrowdTasksChanged(tasks: List<com.pusios.pots.crowd.CrowdTask>) {
-        val enabled = dataRepository.getCrowdSettings().enabled
+    /**
+     * Re-derives the strip from both crowd flows at once: the queue and the mode switch. Called
+     * by either collector — a kill switch on an idle queue commits no task, so the mode flow is
+     * the only thing that carries it here.
+     */
+    private fun onCrowdChanged() {
+        val enabled = dataRepository.crowdEnabled.value
+        val tasks = dataRepository.crowdTasks.value
         val now = crowdClock()
         _state.update {
             it.copy(

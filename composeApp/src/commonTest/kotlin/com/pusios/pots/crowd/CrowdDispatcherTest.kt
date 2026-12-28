@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -355,6 +356,46 @@ class CrowdDispatcherTest {
         runner.gate(revived.taskId!!).complete(AgentRunResult(content = "done"))
         runCurrent()
         assertEquals(CrowdTaskStatus.COMPLETED, dispatcher.tasks.value.first { it.id == revived.taskId }.status)
+    }
+
+    @Test
+    fun `switching the mode off with an idle queue still publishes the switch`() = runTest {
+        val settings = MutableStateFlow(CrowdSettings(enabled = true))
+        val dispatcher = buildDispatcher(InstantRunner(), settings = settings)
+        val spawned = dispatcher.spawn(request("Finished"))
+        runCurrent()
+        // The queue is idle: its only task is terminal and its result is already handed over,
+        // so the kill switch below has nothing left to cancel or commit.
+        assertNotNull(dispatcher.consumeResult(spawned.taskId!!))
+        assertTrue(dispatcher.tasks.value.all { it.status.isTerminal && it.resultDelivered })
+
+        val taskEmissions = mutableListOf<List<CrowdTask>>()
+        val taskCollector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            dispatcher.tasks.collect { taskEmissions += it }
+        }
+        val modeEmissions = mutableListOf<Boolean>()
+        val modeCollector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            dispatcher.enabled.collect { modeEmissions += it }
+        }
+        runCurrent()
+        assertEquals(listOf(true), modeEmissions)
+
+        settings.value = CrowdSettings(enabled = false)
+        dispatcher.onSettingsChanged()
+        runCurrent()
+
+        // the queue itself did not change, yet the chat hears the kill switch
+        assertEquals(1, taskEmissions.size, "an idle queue produces no task update")
+        assertEquals(listOf(true, false), modeEmissions)
+        assertFalse(dispatcher.enabled.value)
+        // and the mode coming back with an empty queue is a published fact as well
+        settings.value = CrowdSettings(enabled = true)
+        dispatcher.onSettingsChanged()
+        runCurrent()
+        assertEquals(listOf(true, false, true), modeEmissions)
+        assertTrue(dispatcher.enabled.value)
+        taskCollector.cancel()
+        modeCollector.cancel()
     }
 
     @Test

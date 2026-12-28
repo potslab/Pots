@@ -60,6 +60,14 @@ class CrowdDispatcher(
     private val _tasks = MutableStateFlow<List<CrowdTask>>(emptyList())
     val tasks: StateFlow<List<CrowdTask>> = _tasks.asStateFlow()
 
+    private val _enabled = MutableStateFlow(settings().enabled)
+
+    /**
+     * The mode switch as the queue sees it. Separate from [tasks] on purpose: switching the mode
+     * with an idle queue changes no task, yet it is still a fact the chat must hear ([onSettingsChanged]).
+     */
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
     private val _events = MutableSharedFlow<CrowdEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<CrowdEvent> = _events.asSharedFlow()
 
@@ -197,6 +205,10 @@ class CrowdDispatcher(
     /** Reacts to a settings change; disabling is the kill switch for queue and runs. */
     suspend fun onSettingsChanged() {
         val current = settings()
+        // Published before the queue is touched: an idle queue has nothing to commit below, and
+        // the switch is still a fact of its own (kill switch on an idle queue, enable with nothing
+        // queued). The chat reacts to this flow, not to a task update.
+        _enabled.value = current.enabled
         var jobsToCancel: List<Job> = emptyList()
         mutex.withLock {
             ensureStartedLocked()

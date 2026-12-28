@@ -446,8 +446,6 @@ class SettingsViewModel(
         _state.update {
             it.copy(
                 assistant = currentAssistantAvailability(),
-                // The crowd switch can also be flipped from the chat toolbar kill switch.
-                crowdSettings = dataRepository.getCrowdSettings(),
             )
         }
     }

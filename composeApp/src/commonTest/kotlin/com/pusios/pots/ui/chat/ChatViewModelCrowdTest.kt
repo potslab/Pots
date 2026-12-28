@@ -293,6 +293,51 @@ class ChatViewModelCrowdTest {
     }
 
     @Test
+    fun `turning the mode off reaches the chat even when the queue is idle`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.RUNNING, startedAt = now)))
+            runCurrent()
+
+            val finished = task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now)
+            fakeRepository.setCrowdTasks(listOf(finished))
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            runCurrent()
+            assertEquals(listOf("t1"), fakeRepository.appendedCrowdResults)
+            // the reaction to the result now waits inside the debounce window
+            assertEquals(0, fakeRepository.askCalls.size)
+
+            // The kill switch flips while the queue is idle: every task is terminal, so the
+            // dispatcher has nothing to cancel and no task update follows this settings change.
+            fakeRepository.setCrowdSettings(CrowdSettings(enabled = false))
+            runCurrent()
+
+            val state = viewModel.state.value
+            assertFalse(state.crowdEnabled, "chat state must show the mode off right after the switch")
+            assertTrue(state.crowdTasks.isEmpty(), "strip state must be cleared right after the switch")
+
+            now += 2_000
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS + 200)
+            runCurrent()
+            assertEquals(0, fakeRepository.askCalls.size, "no automatic main turn may fire once the mode is off")
+        }
+    }
+
+    @Test
+    fun `turning the mode on with an empty queue shows in the chat state`() = runCrowdTest { viewModel ->
+        // the collectors are already subscribed with the mode off
+        runCurrent()
+        assertFalse(viewModel.state.value.crowdEnabled)
+
+        // no task spawns after this: the switch is the only fact the chat gets
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.crowdEnabled)
+        assertTrue(viewModel.state.value.crowdTasks.isEmpty())
+    }
+
+    @Test
     fun `turning the crowd off cancels a main turn already waiting on the debounce`() {
         fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
         runCrowdTest { viewModel ->

@@ -1089,6 +1089,8 @@ class FakeDataRepository : DataRepository {
     private var crowdSettings = CrowdSettings()
     private val _crowdTasks = MutableStateFlow<List<CrowdTask>>(emptyList())
     override val crowdTasks: StateFlow<List<CrowdTask>> = _crowdTasks
+    private val _crowdEnabled = MutableStateFlow(false)
+    override val crowdEnabled: StateFlow<Boolean> = _crowdEnabled
     private val _crowdEvents = MutableSharedFlow<CrowdEvent>(extraBufferCapacity = 16)
     override val crowdEvents: kotlinx.coroutines.flow.SharedFlow<CrowdEvent> = _crowdEvents
 
@@ -1117,6 +1119,8 @@ class FakeDataRepository : DataRepository {
 
     override fun setCrowdSettings(settings: CrowdSettings) {
         crowdSettings = settings
+        // Mirrors the dispatcher: the mode switch is published as its own fact.
+        _crowdEnabled.value = settings.enabled
     }
 
     override fun resetCrowdSubPrompt() {

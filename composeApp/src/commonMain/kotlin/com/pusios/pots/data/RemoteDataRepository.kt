@@ -482,6 +482,7 @@ class RemoteDataRepository(
     }
 
     override val crowdTasks: StateFlow<List<CrowdTask>> get() = crowdDispatcher.tasks
+    override val crowdEnabled: StateFlow<Boolean> get() = crowdDispatcher.enabled
     override val crowdEvents: SharedFlow<CrowdEvent> get() = crowdDispatcher.events
 
     override fun getCrowdSettings(): CrowdSettings = appSettings.getCrowdSettings()

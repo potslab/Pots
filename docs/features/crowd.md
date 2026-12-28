@@ -124,7 +124,12 @@
   накопившиеся `pendingCrowdResults` вычитываются и отбрасываются (чтобы отменённая очередь не
   всплыла «результатами» после повторного включения), и отменяется уже запланированный
   `CrowdAutoTurn` — результат, доставленный за мгновение до выключения, не будит main и не
-  озвучивается в Hands-Free.
+  озвучивается в Hands-Free. Сам переключатель доходит до чата отдельным потоком
+  `CrowdController.crowdEnabled` (`StateFlow<Boolean>`): `CrowdDispatcher.onSettingsChanged`
+  публикует его на каждое изменение настроек, независимо от очереди. Поэтому kill switch
+  срабатывает и при idle-очереди (все задачи терминальные, `commit` не зовётся и обновления
+  `crowdTasks` нет), и включение с пустой очередью сразу выставляет `crowdEnabled` в
+  `ChatUiState`.
 - **Автоматический короткий ход main** (`ui/chat/CrowdAutoTurn.kt`): после доставки результата
   и если main свободен — один ход по истории как она есть (без синтетического сообщения
   пользователя) через `CrowdAutoTurn.DEBOUNCE_MS` = 1.5 с; близкие завершения собираются в
@@ -163,8 +168,9 @@ Hermes `subagent_backend_unsupported`, отмена на старте задач
 удержание, fade, пульс, восстановление, парсинг карточки), `ui/chat/CrowdAutoTurnTest.kt`
 (дебаунс, батчинг, лимит окна, занятость main), `ui/chat/ChatViewModelCrowdTest.kt` (выкл по
 умолчанию, тикер, независимость main, доставка ровно один раз, чужой чат, kill switch,
-отмена; kill switch гасит и отложенный авто-ход), `ui/chat/CrowdSpeechSeamTest.kt` (Hands-Free
-не читает результат как реплику), `data/LocalChatContextTest.kt` (результат суб-агента
+отмена; kill switch гасит и отложенный авто-ход, в т.ч. при idle-очереди — только по
+настройкам; включение с пустой очередью видно в `ChatUiState`), `ui/chat/CrowdSpeechSeamTest.kt`
+(Hands-Free не читает результат как реплику), `data/LocalChatContextTest.kt` (результат суб-агента
 переживает `trimLocalChatHistory` и уходит локальному движку ролью `user`),
 `ui/settings/CrowdSettingsViewModelTest.kt` (дефолты, сохранение, клампы, сброс суб-промпта),
 `desktopTest/.../ui/chat/SubagentStripComposeTest.kt` (кружки, подписи, скролл, детали,
