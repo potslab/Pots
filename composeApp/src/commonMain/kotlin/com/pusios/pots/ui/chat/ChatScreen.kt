@@ -1012,9 +1012,13 @@ private fun ChatModeScreen(
     val fallbackCameraState = remember { MutableStateFlow(com.pusios.pots.camera.HandsFreeCameraState()) }
     val cameraState by (cameraController?.state ?: fallbackCameraState).collectAsStateWithLifecycle()
 
-    // The live camera exists only while Hands-Free is active: leaving the mode releases it.
-    LaunchedEffect(handsFreeStatus, cameraController) {
-        cameraController?.setHandsFreeActive(handsFreeStatus != HandsFreeStatus.Idle)
+    // The live camera belongs to this screen, not to a voice mode: it stays available in the
+    // plain chat while the screen is alive and is switched off and released as soon as we
+    // leave it (interactive mode, Pots Build, mini-app, another route). Toggling Hands-Free
+    // neither turns it on nor off, and re-entering never turns it on — only a tap does.
+    DisposableEffect(cameraController) {
+        cameraController?.setChatActive(true)
+        onDispose { cameraController?.setChatActive(false) }
     }
     LaunchedEffect(cameraState.error, cameraController) {
         val error = cameraState.error ?: return@LaunchedEffect
@@ -1036,7 +1040,6 @@ private fun ChatModeScreen(
     DisposableEffect(handsFree) {
         onDispose {
             handsFree.stop()
-            cameraController?.setHandsFreeActive(false)
         }
     }
 
@@ -1286,9 +1289,9 @@ private fun ChatModeScreen(
                     },
                     navigationTabBar = navigationTabBar,
                     handsFreeStatus = handsFreeStatus.takeIf { handsFree.isSupported },
-                    cameraState = cameraState.takeIf { handsFreeStatus != HandsFreeStatus.Idle },
+                    cameraState = cameraState,
                     onToggleCamera = { cameraController?.toggle() },
-                    onSwitchCameraLens = { cameraController?.switchLens() },
+                    onSelectCameraLens = { lens -> cameraController?.selectLens(lens) },
                     onToggleHandsFree = {
                         when (handsFreeStatus) {
                             // While the agent talks, the button interrupts it instead of stopping

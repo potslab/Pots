@@ -40,8 +40,9 @@ internal fun supportsTools(modelId: String): Boolean {
  * then poisons every later turn in the chat (the image stays in history), so we strip images.
  *
  * Exact match only: the vision variants (glm-4.6v, glm-4v-plus, …) share a prefix with the text
- * ones (glm-4.6, glm-4), so prefix matching would wrongly flag them as text-only. DeepSeek, which
- * has no vision models at all, is matched by family prefix in [modelSupportsImages] instead.
+ * ones (glm-4.6, glm-4), so prefix matching would wrongly flag them as text-only. DeepSeek is
+ * matched by family prefix in [modelSupportsImages] instead: V4.1+ and `-vl` are vision, older
+ * chat ids are text-only.
  */
 internal val TEXT_ONLY_IMAGE_MODELS: Set<String> = setOf(
     // GLM / Zhipu text models. The -v / v-plus variants are multimodal and are
@@ -76,21 +77,42 @@ internal val TEXT_ONLY_IMAGE_MODELS: Set<String> = setOf(
     "chatglm3-6b",
 )
 
+/** `deepseek-v<major>[.<minor>]…` — the version part that decides image input for DeepSeek chat ids. */
+private val DEEPSEEK_VERSION = Regex("""^deepseek-v(\d+)(?:\.(\d+))?""")
+
 /**
- * True if the model accepts image input. Defaults to `true` for unknown models — most modern
- * flagship models are multimodal, and stripping images from a model that supports them is a
- * worse failure than leaving the rare unknown text-only model to reject them.
- *
- * DeepSeek is matched by family prefix: its chat API has no vision models at all, so this also
- * covers DeepSeek reached through an aggregator and any future DeepSeek id. GLM is matched
- * exactly via [TEXT_ONLY_IMAGE_MODELS] because its vision variants share a prefix with the text ones.
+ * DeepSeek image input by id alone: the `-vl` family has always been multimodal, and from
+ * V4.1 on the chat family ships vision too (V4.1 Flash is multimodal on PlusVibe). Older chat
+ * ids (V3, V4 Flash, coder, reasoner) stay text-only.
  */
-internal fun modelSupportsImages(modelId: String): Boolean {
+private fun deepSeekSupportsImages(key: String): Boolean {
+    if (key.contains("vl")) return true
+    val match = DEEPSEEK_VERSION.find(key) ?: return false
+    val major = match.groupValues[1].toIntOrNull() ?: return false
+    val minor = match.groupValues[2].toIntOrNull() ?: 0
+    return major > 4 || (major == 4 && minor >= 1)
+}
+
+/**
+ * True if the model accepts image input.
+ *
+ * [declaredVision] is what the provider or its public catalog said about this exact model
+ * (`SettingsModel.supportsVision` from `/v1/models` modalities or the PlusVibe/AiTunnel
+ * catalog): an explicit `true` or `false` always wins, because the provider knows its own
+ * variants better than any id heuristic. `null` — no metadata (manual id, an endpoint without
+ * modalities, a stale list) — falls back to the heuristic below.
+ *
+ * The heuristic defaults to `true` for unknown models: most modern flagship models are
+ * multimodal, and stripping images from a model that supports them is a worse failure than
+ * leaving the rare unknown text-only model to reject them. DeepSeek is matched by family
+ * prefix (V4.1+ and `-vl` are vision, older chat ids are text-only), so it also covers
+ * DeepSeek reached through an aggregator. GLM is matched exactly via [TEXT_ONLY_IMAGE_MODELS]
+ * because its vision variants share a prefix with the text ones.
+ */
+internal fun modelSupportsImages(modelId: String, declaredVision: Boolean? = null): Boolean {
+    if (declaredVision != null) return declaredVision
     val key = modelId.substringAfterLast('/').lowercase()
-    // DeepSeek's chat models are all text-only; the lone vision family is DeepSeek-VL, which
-    // carries "vl" in the id. Match the text family by prefix so this also covers DeepSeek via
-    // aggregators and future ids, while leaving DeepSeek-VL recognised as multimodal.
-    if (key.startsWith("deepseek") && !key.contains("vl")) return false
+    if (key.startsWith("deepseek")) return deepSeekSupportsImages(key)
     return key !in TEXT_ONLY_IMAGE_MODELS
 }
 

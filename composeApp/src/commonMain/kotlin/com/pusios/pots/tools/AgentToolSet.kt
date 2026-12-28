@@ -47,7 +47,7 @@ fun buildAgentToolSet(
     vault: VaultToolDependencies? = null,
     // ADB over the local network; null on every platform without an ADB backend.
     adb: AdbToolDependencies? = null,
-    // Live camera of the Hands-Free mode. Both are non-null only on platforms with a
+    // Live camera of the chat. Both are non-null only on platforms with a
     // camera backend; with the camera switched off the tool answers camera_unavailable.
     cameraController: com.pusios.pots.camera.HandsFreeCameraController? = null,
     cameraFrameInbox: com.pusios.pots.camera.CameraFrameInbox? = null,
@@ -167,7 +167,7 @@ fun buildAgentToolSet(
     }
 
     // Live camera: the tool is offered only while the user switched the camera on inside
-    // active Hands-Free, so the model never sees a tool it cannot use. A frame already in
+    // the active chat screen, so the model never sees a tool it cannot use. A frame already in
     // flight when the camera goes off still returns a structured camera_unavailable.
     if (cameraController != null && cameraFrameInbox != null && shouldOfferCameraTool(cameraController, appSettings)) {
         add(
@@ -198,8 +198,8 @@ fun buildAgentToolSet(
 
 /**
  * Whether `camera_capture` is offered to the model in this turn: only while the user
- * switched the live camera on (it can only be on inside active Hands-Free) and the tool
- * switch is enabled.
+ * switched the live camera on in the chat (plain chat or Hands-Free) and the tool switch
+ * is enabled.
  */
 internal fun shouldOfferCameraTool(
     cameraController: com.pusios.pots.camera.HandsFreeCameraController?,

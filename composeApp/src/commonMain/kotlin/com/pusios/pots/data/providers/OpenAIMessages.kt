@@ -13,10 +13,13 @@ internal fun buildOpenAIMessages(
     systemPrompt: String?,
     modelId: String,
     declaredToolNames: Set<String>? = null,
+    supportsImages: Boolean = service.supportsImages && modelSupportsImages(modelId),
 ): List<OpenAICompatibleChatRequestDto.Message> = buildList {
     // Images go through only when both the service and the specific model accept them.
-    // Mixed services (e.g. Z.AI) host text-only and vision models side by side.
-    val supportsImages = service.supportsImages && modelSupportsImages(modelId)
+    // Mixed services (e.g. Z.AI) host text-only and vision models side by side. The caller
+    // that knows the provider-declared capability passes it explicitly; the default keeps
+    // the id heuristic for callers that do not.
+    val images = supportsImages && service.supportsImages
     if (!systemPrompt.isNullOrEmpty()) {
         add(
             OpenAICompatibleChatRequestDto.Message(
@@ -27,7 +30,7 @@ internal fun buildOpenAIMessages(
     }
     addAll(
         sanitizeToolMessages(
-            messages.map { it.toGroqMessageDto(service.reasoningRequestMode, supportsImages) },
+            messages.map { it.toGroqMessageDto(service.reasoningRequestMode, images) },
             declaredToolNames,
         ),
     )

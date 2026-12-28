@@ -49,14 +49,14 @@ class ChatViewModelCameraTest {
     private fun controller(
         gateway: FakeCameraGateway,
         enabled: Boolean = true,
-        handsFreeActive: Boolean = true,
+        chatActive: Boolean = true,
     ): HandsFreeCameraController {
         val controller = HandsFreeCameraController(
             scope = CoroutineScope(SupervisorJob() + unconfinedDispatcher),
             nowMs = { 0L },
         )
         controller.bindGateway(gateway)
-        controller.setHandsFreeActive(handsFreeActive)
+        controller.setChatActive(chatActive)
         if (enabled) controller.toggle()
         return controller
     }
@@ -151,6 +151,23 @@ class ChatViewModelCameraTest {
         advanceUntilIdle()
 
         assertEquals(1, fakeRepository.lastAskCameraFrames.size)
+    }
+
+    @Test
+    fun `leaving the chat screen releases the camera so the next send carries no frame`() = runTest(testDispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = controller(gateway)
+        controller.setChatActive(false)
+        val vm = viewModel(controller)
+        observe(vm)
+
+        vm.state.value.actions.ask("что на фото?")
+        advanceUntilIdle()
+
+        assertEquals(1, fakeRepository.askCalls.size)
+        assertTrue(fakeRepository.lastAskCameraFrames.isEmpty())
+        assertNull(fakeRepository.lastAskCameraDeadline)
+        assertEquals(0, gateway.captures)
     }
 
     @Test

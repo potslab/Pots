@@ -29,6 +29,7 @@ import com.pusios.pots.tools.CameraCaptureTool
 import com.pusios.pots.tools.NotificationListenerController
 import com.pusios.pots.tools.PermissionController
 import com.pusios.pots.ui.chat.History
+import com.pusios.pots.ui.settings.SettingsModel
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -161,6 +163,28 @@ class RemoteDataRepositoryCameraTest {
         setInstanceModelId("polza", modelId)
     }
 
+    private fun AppSettings.configurePlusVibeModel(modelId: String) {
+        setConfiguredServiceInstances(listOf(ServiceInstance(instanceId = "pv", serviceId = Service.PlusVibe.id)))
+        setInstanceModelId("pv", modelId)
+    }
+
+    /** Publishes what the PlusVibe catalog declared for [modelId] without touching the network. */
+    private fun RemoteDataRepository.publishPlusVibeModel(modelId: String, declaredVision: Boolean?) {
+        updateModelsForInstance(
+            instanceId = "pv",
+            models = listOf(
+                SettingsModel(
+                    id = modelId,
+                    subtitle = "",
+                    isSelected = true,
+                    supportsVision = declaredVision == true,
+                    declaredVision = declaredVision,
+                ),
+            ),
+            service = Service.PlusVibe,
+        )
+    }
+
     private fun AppSettings.configureLocalModel(modelId: String) {
         setConfiguredServiceInstances(listOf(ServiceInstance(instanceId = "litert", serviceId = Service.LiteRT.id)))
         setInstanceModelId("litert", modelId)
@@ -184,7 +208,7 @@ class RemoteDataRepositoryCameraTest {
             nowMs = { 0L },
         )
         controller.bindGateway(FakeCameraGateway())
-        controller.setHandsFreeActive(true)
+        controller.setChatActive(true)
         controller.toggle()
         return controller
     }
@@ -415,5 +439,102 @@ class RemoteDataRepositoryCameraTest {
         assertTrue("not attached" in observation.content, observation.content)
         assertEquals(CameraVisionRoute.TEXT_ONLY, repository.cameraDeliveryInfo().route)
         assertEquals(false, repository.cameraDeliveryInfo().inCurrentTurn)
+    }
+
+    @Test
+    fun `plusvibe deepseek v4_1 flash declared as vision gets the send-time frame as an image`() = runTest {
+        // The owner's case: DeepSeek V4.1 Flash on PlusVibe. Its catalog says caps.vision=true,
+        // the provider's /v1/models has no modalities, and the old id heuristic treated every
+        // DeepSeek as text-only — the frame never reached the model.
+        val settings = settings().apply { configurePlusVibeModel("deepseek-v4.1-flash") }
+        val repository = buildRepository(settings)
+        repository.publishPlusVibeModel("deepseek-v4.1-flash", declaredVision = true)
+
+        assertTrue(repository.remoteModelVisionSupported(Service.PlusVibe, "pv", "deepseek-v4.1-flash"))
+        assertTrue("jpg" in repository.supportedFileExtensions(), repository.supportedFileExtensions().toString())
+        assertEquals(CameraVisionRoute.DIRECT_IMAGE, repository.cameraDeliveryInfo().route)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val rows = repository.chatHistory.value
+        val userRow = rows.single { it.role == History.Role.USER }
+        assertEquals("что на фото?", userRow.content)
+        val attachment = userRow.attachments.single()
+        assertEquals("image/jpeg", attachment.mimeType)
+        assertEquals(Base64.encode(frame.jpegBytes), attachment.data)
+        assertTrue(rows.none { it.content.startsWith(CameraObservationBuilder.HEADER) }, "no text observation for a vision model")
+    }
+
+    @Test
+    fun `plusvibe deepseek v4_1 flash dated variant keeps the declared vision and the agent capture says image_attached`() = runTest {
+        val settings = settings().apply { configurePlusVibeModel("deepseek-v4.1-flash-1214") }
+        val repository = buildRepository(settings)
+        repository.publishPlusVibeModel("deepseek-v4.1-flash-1214", declaredVision = true)
+
+        val controller = cameraController()
+        val inbox = CameraFrameInbox()
+        val tool = CameraCaptureTool.create(controller, inbox, delivery = { repository.cameraDeliveryInfo() })
+
+        @Suppress("UNCHECKED_CAST")
+        val result = tool.execute(mapOf("reason" to "посмотри на объект", "note" to "")) as Map<String, Any>
+
+        assertEquals(true, result["success"])
+        assertEquals("direct_image", result["delivery"])
+        assertEquals(true, result["image_attached"])
+        assertEquals(1, inbox.peek().size)
+        assertEquals(CameraVisionRoute.DIRECT_IMAGE, repository.cameraDeliveryInfo().route)
+        assertTrue("jpg" in repository.supportedFileExtensions())
+    }
+
+    @Test
+    fun `deepseek v4 flash 0731 declared vision=false stays text-only and the frame is never attached`() = runTest {
+        val settings = settings().apply { configurePlusVibeModel("deepseek/deepseek-v4-flash-0731") }
+        val repository = buildRepository(settings)
+        repository.publishPlusVibeModel("deepseek/deepseek-v4-flash-0731", declaredVision = false)
+
+        assertFalse(repository.remoteModelVisionSupported(Service.PlusVibe, "pv", "deepseek/deepseek-v4-flash-0731"))
+        assertTrue("jpg" !in repository.supportedFileExtensions(), repository.supportedFileExtensions().toString())
+        assertEquals(CameraVisionRoute.TEXT_ONLY, repository.cameraDeliveryInfo().route)
+
+        repository.askExpectingNoService("что на фото?", listOf(frame))
+
+        val rows = repository.chatHistory.value
+        val userRow = rows.single { it.role == History.Role.USER && it.content == "что на фото?" }
+        assertTrue(userRow.attachments.isEmpty(), "a text-only model must not receive the image")
+        val observation = rows.single { it.content.startsWith(CameraObservationBuilder.HEADER) }
+        assertTrue("not attached" in observation.content, observation.content)
+        assertTrue(observation.attachments.isEmpty())
+
+        // The camera_capture tool tells the truth about the text-only route as well.
+        val controller = cameraController()
+        val tool = CameraCaptureTool.create(controller, CameraFrameInbox(), delivery = { repository.cameraDeliveryInfo() })
+
+        @Suppress("UNCHECKED_CAST")
+        val result = tool.execute(mapOf("reason" to "посмотри на объект")) as Map<String, Any>
+        assertEquals("text_only", result["delivery"])
+        assertEquals(false, result["image_attached"])
+    }
+
+    @Test
+    fun `deepseek v4_1 flash without any model metadata still falls back to the vision family rule`() = runTest {
+        // Catalog fetch can fail; the id rule keeps V4.1 Flash usable when metadata is missing.
+        val settings = settings().apply { configurePlusVibeModel("deepseek-v4.1-flash") }
+        val repository = buildRepository(settings)
+
+        assertEquals(CameraVisionRoute.DIRECT_IMAGE, repository.cameraDeliveryInfo().route)
+        assertTrue("jpg" in repository.supportedFileExtensions())
+    }
+
+    @Test
+    fun `glm text-only and vision variants keep their routes without metadata`() = runTest {
+        val textOnlySettings = settings().apply { configurePlusVibeModel("z-ai/glm-4.6") }
+        val textOnlyRepository = buildRepository(textOnlySettings)
+        assertEquals(CameraVisionRoute.TEXT_ONLY, textOnlyRepository.cameraDeliveryInfo().route)
+        assertTrue("jpg" !in textOnlyRepository.supportedFileExtensions())
+
+        val visionSettings = settings().apply { configurePlusVibeModel("z-ai/glm-4.6v") }
+        val visionRepository = buildRepository(visionSettings)
+        assertEquals(CameraVisionRoute.DIRECT_IMAGE, visionRepository.cameraDeliveryInfo().route)
+        assertTrue("jpg" in visionRepository.supportedFileExtensions())
     }
 }

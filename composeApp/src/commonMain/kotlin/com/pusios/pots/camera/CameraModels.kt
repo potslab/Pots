@@ -138,8 +138,42 @@ data class HandsFreeCameraState(
     val error: CameraError? = null,
     /** Audit counter: frames actually delivered since the controller was created. */
     val framesCaptured: Int = 0,
+    /**
+     * `nowMs` clock stamp of the last frame actually delivered (send path or `camera_capture`);
+     * null before the first. The button's indicator dot keys its afterglow off this stamp —
+     * `capturing` is over before the next frame renders and cannot prove delivery.
+     */
+    val lastFrameDeliveredAtMs: Long? = null,
+    /** True when that last delivered frame was requested by the agent's `camera_capture`. */
+    val lastFrameDeliveredByAgent: Boolean = false,
     /** True when the last delivered frame was flagged suspect (motion blur, dark, duplicate). */
     val lastFrameSuspect: Boolean = false,
 ) {
     val canSwitchLens: Boolean get() = enabled && availableLenses.size > 1
+}
+
+/** How long the delivered-frame afterglow stays lit on the camera button. */
+const val CAMERA_FRAME_AFTERGLOW_MS: Long = 1_500L
+
+/** What the camera button's indicator dot shows right now. */
+enum class CameraFrameDotState {
+    /** Camera on, nothing captured recently: the dot stays as a dim badge. */
+    Idle,
+
+    /** A shutter is open right now: lit and pulsing. */
+    Capturing,
+
+    /** A frame just reached the chat (send path or agent): lit afterglow. */
+    Delivered,
+}
+
+/**
+ * Dot state for a controller snapshot at [nowMs] on the same epoch clock the controller stamped
+ * [HandsFreeCameraState.lastFrameDeliveredAtMs] with. Anchored to the delivery stamp, not to
+ * `capturing`: the shutter flicker ends before the next frame renders.
+ */
+internal fun cameraFrameDotState(state: HandsFreeCameraState, nowMs: Long): CameraFrameDotState = when {
+    state.capturing || state.agentCapturing -> CameraFrameDotState.Capturing
+    state.lastFrameDeliveredAtMs?.let { nowMs - it in 0..CAMERA_FRAME_AFTERGLOW_MS } == true -> CameraFrameDotState.Delivered
+    else -> CameraFrameDotState.Idle
 }

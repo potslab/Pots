@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.camera.HandsFreeCameraState
 import com.pusios.pots.companion.CompanionStatus
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.ui.chat.ChatActions
@@ -30,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.chat_history_content_description
+import pots.composeapp.generated.resources.hands_free_camera_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.new_chat_content_description
 import pots.composeapp.generated.resources.pots_read_aloud_control_content_description
@@ -221,6 +223,77 @@ class TopBarSpeechControlsTest {
         runOnIdle { speaking = false }
         onNodeWithContentDescription(stopLabel).assertDoesNotExist()
         onNodeWithContentDescription(toggleLabel).assertExists().assertIsOn()
+    }
+
+    /** The camera is a chat control: it stays on the bar in Idle, not only while Hands-Free runs. */
+    @Test
+    fun `camera button stays on the bar in the plain chat and in hands-free`() = runComposeUiTest {
+        val cameraLabel = runBlocking { getString(Res.string.hands_free_camera_content_description) }
+        var handsFree by mutableStateOf(HandsFreeStatus.Idle)
+        var toggles = 0
+
+        setContent {
+            MaterialTheme {
+                TopBar(
+                    textToSpeech = null,
+                    isSpeechOutputEnabled = false,
+                    isSpeaking = false,
+                    actions = Spies().actions(),
+                    isChatHistoryEmpty = true,
+                    hasSavedConversations = false,
+                    onNavigateToSettings = {},
+                    isSandboxAvailable = false,
+                    isSandboxOpen = false,
+                    isShellExecuting = false,
+                    onToggleSandbox = {},
+                    onShowHistory = {},
+                    handsFreeStatus = handsFree,
+                    onToggleHandsFree = {},
+                    cameraState = HandsFreeCameraState(supported = true, enabled = false),
+                    onToggleCamera = { toggles++ },
+                    onSelectCameraLens = {},
+                )
+            }
+        }
+
+        onNodeWithContentDescription(cameraLabel).assertExists().performClick()
+        runOnIdle {
+            assertEquals(1, toggles)
+            handsFree = HandsFreeStatus.Listening
+        }
+        onNodeWithContentDescription(cameraLabel).assertExists()
+    }
+
+    /** A platform without a camera backend gets no dead button. */
+    @Test
+    fun `camera button is hidden when the platform has no camera`() = runComposeUiTest {
+        val cameraLabel = runBlocking { getString(Res.string.hands_free_camera_content_description) }
+
+        setContent {
+            MaterialTheme {
+                TopBar(
+                    textToSpeech = null,
+                    isSpeechOutputEnabled = false,
+                    isSpeaking = false,
+                    actions = Spies().actions(),
+                    isChatHistoryEmpty = true,
+                    hasSavedConversations = false,
+                    onNavigateToSettings = {},
+                    isSandboxAvailable = false,
+                    isSandboxOpen = false,
+                    isShellExecuting = false,
+                    onToggleSandbox = {},
+                    onShowHistory = {},
+                    handsFreeStatus = HandsFreeStatus.Idle,
+                    onToggleHandsFree = {},
+                    cameraState = HandsFreeCameraState(supported = false, enabled = false),
+                    onToggleCamera = {},
+                    onSelectCameraLens = {},
+                )
+            }
+        }
+
+        onNodeWithContentDescription(cameraLabel).assertDoesNotExist()
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionsProvider.toolsButton() = onNode(

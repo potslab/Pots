@@ -110,7 +110,7 @@ private fun buildSettingsModel(
     apiOutputPricePerMillion: Double? = null,
     apiCachePricePerMillion: Double? = null,
     apiSupportsTools: Boolean = false,
-    apiSupportsVision: Boolean = false,
+    apiDeclaredVision: Boolean? = null,
 ): SettingsModel {
     val curated = ModelCatalog.lookup(id)
     return SettingsModel(
@@ -126,7 +126,8 @@ private fun buildSettingsModel(
         outputPricePerMillion = apiOutputPricePerMillion,
         cachePricePerMillion = apiCachePricePerMillion,
         supportsTools = apiSupportsTools,
-        supportsVision = apiSupportsVision,
+        supportsVision = apiDeclaredVision == true,
+        declaredVision = apiDeclaredVision,
     )
 }
 
@@ -166,7 +167,7 @@ internal fun mapOpenAICompatibleModels(
             apiCachePricePerMillion = pricesById[it.id]?.perMillion("cache_read")
                 ?: enrichment?.cachePricePerMillion,
             apiSupportsTools = it.supportsTools() || (enrichment?.supportsTools == true),
-            apiSupportsVision = it.supportsVision() || (enrichment?.supportsVision == true),
+            apiDeclaredVision = declaredVision(it.declaredVision(), enrichment?.supportsVision),
         )
     }
     return if (service.sortModelsById) {
@@ -264,5 +265,19 @@ internal fun AiTunnelCatalogEntryDto.toEnrichment(): ApiCatalogEnrichment = ApiC
 internal fun OpenAICompatibleModelResponseDto.Model.supportsTools(): Boolean = (supported_parameters ?: top_provider?.supported_parameters).orEmpty()
     .any { it == "tools" || it == "tool_choice" }
 
-/** True when the model accepts images as input. */
-internal fun OpenAICompatibleModelResponseDto.Model.supportsVision(): Boolean = architecture?.input_modalities.orEmpty().any { it == "image" }
+/**
+ * Image-input capability from `/v1/models`: `true`/`false` when the endpoint carries an
+ * `architecture.input_modalities` list, `null` when it says nothing. The old boolean helper
+ * collapsed "no list" into `false`, which read as a provider veto of images.
+ */
+internal fun OpenAICompatibleModelResponseDto.Model.declaredVision(): Boolean? = architecture?.input_modalities?.let { modalities -> "image" in modalities }
+
+/**
+ * Merges what the endpoint and the public catalog each said about image input. Any source that
+ * knows wins over one that is silent; `null` means no source knew and the id heuristic decides.
+ */
+internal fun declaredVision(endpoint: Boolean?, catalog: Boolean?): Boolean? = when {
+    endpoint == true || catalog == true -> true
+    endpoint == false || catalog == false -> false
+    else -> null
+}

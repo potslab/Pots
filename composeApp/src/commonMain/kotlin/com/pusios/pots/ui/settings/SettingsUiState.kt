@@ -337,6 +337,14 @@ data class SettingsModel(
     /** True when the provider advertises image input for this model. */
     val supportsVision: Boolean = false,
     /**
+     * Image-input capability exactly as the provider or its public catalog declared it:
+     * `true`/`false` when a source said so, `null` when nothing is known (endpoint without
+     * modalities, manual id, stale list). [supportsVision] is the picker's boolean
+     * (`declaredVision == true`); the chat trusts the tri-state over its id heuristic so an
+     * explicit "no images" is honoured and a declared "images" is never stripped.
+     */
+    val declaredVision: Boolean? = null,
+    /**
      * True when this model is on the provider's free tier according to the
      * curated [com.pusios.pots.data.FreeTierModels] catalog
      * (currently Ollama Cloud and OpenRouter only).

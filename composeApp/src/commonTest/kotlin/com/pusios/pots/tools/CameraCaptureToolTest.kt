@@ -30,7 +30,7 @@ class CameraCaptureToolTest {
     private lateinit var inbox: CameraFrameInbox
 
     private fun TestScope.setUp(
-        handsFreeActive: Boolean = true,
+        chatActive: Boolean = true,
         delivery: () -> com.pusios.pots.camera.CameraDeliveryInfo = {
             com.pusios.pots.camera.CameraDeliveryInfo(
                 route = com.pusios.pots.camera.CameraVisionRoute.DIRECT_IMAGE,
@@ -45,7 +45,7 @@ class CameraCaptureToolTest {
             nowMs = { now },
         )
         controller.bindGateway(gateway)
-        controller.setHandsFreeActive(handsFreeActive)
+        controller.setChatActive(chatActive)
         return CameraCaptureTool.create(controller, inbox, delivery)
     }
 
@@ -59,6 +59,21 @@ class CameraCaptureToolTest {
         assertEquals("camera_capture", CameraCaptureTool.ID)
         assertEquals("camera_capture", CameraCaptureTool.toolInfo.id)
         assertTrue(CameraCaptureTool.toolInfo.userToggleable)
+    }
+
+    @Test
+    fun `tool contract speaks about the chat and never about Hands-Free`() = runTest(dispatcher) {
+        val tool = setUp()
+
+        assertFalse("Hands-Free" in CameraCaptureTool.toolInfo.description)
+        assertFalse("Hands-Free" in tool.schema.description)
+
+        val result = tool.call("reason" to "посмотреть")
+
+        assertEquals("camera_unavailable", result.errorCode())
+        val message = (result["error"] as Map<*, *>)["message"] as String
+        assertFalse("Hands-Free" in message)
+        assertTrue("кнопкой камеры" in message, message)
     }
 
     @Test
@@ -233,8 +248,12 @@ class CameraCaptureToolTest {
     }
 
     @Test
-    fun `camera outside hands-free is unavailable even when support exists`() = runTest(dispatcher) {
-        val tool = setUp(handsFreeActive = false)
+    fun `camera capture is unavailable when the chat screen is not active`() = runTest(dispatcher) {
+        val tool = setUp(chatActive = false)
+
+        controller.toggle()
+        runCurrent()
+        assertFalse(controller.state.value.enabled, "a screen that is gone cannot switch the camera on")
 
         val result = tool.call("reason" to "снимок")
 
@@ -244,12 +263,24 @@ class CameraCaptureToolTest {
     }
 
     @Test
+    fun `capture works in the plain chat while the camera is on`() = runTest(dispatcher) {
+        val tool = setUp()
+        controller.toggle()
+        runCurrent()
+        gateway.queued += sharpImage()
+
+        val result = tool.call("reason" to "прочитать этикетку")
+
+        assertEquals(true, result["success"])
+        assertEquals("frame-1", inbox.peek().single().id)
+    }
+
+    @Test
     fun `tool is offered to the model only while the camera is switched on`() = runTest(dispatcher) {
         setUp()
         val settings = com.pusios.pots.data.AppSettings(com.russhwolf.settings.MapSettings())
         assertFalse(shouldOfferCameraTool(controller, settings))
 
-        controller.setHandsFreeActive(true)
         controller.toggle()
         runCurrent()
         assertTrue(shouldOfferCameraTool(controller, settings))

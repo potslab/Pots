@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassEmpty
@@ -41,23 +43,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.camera.CAMERA_FRAME_AFTERGLOW_MS
+import com.pusios.pots.camera.CameraFrameDotState
+import com.pusios.pots.camera.CameraLens
 import com.pusios.pots.camera.HandsFreeCameraState
+import com.pusios.pots.camera.cameraFrameDotState
 import com.pusios.pots.companion.CompanionStatus
 import com.pusios.pots.handsfree.HandsFreeStatus
 import com.pusios.pots.ui.chat.ChatActions
 import com.pusios.pots.ui.handCursor
 import com.pusios.pots.ui.tts.PotsTextToSpeech
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.agent_profiles_content_description
 import pots.composeapp.generated.resources.chat_history_content_description
 import pots.composeapp.generated.resources.hands_free_camera_content_description
+import pots.composeapp.generated.resources.hands_free_camera_frame_capturing
+import pots.composeapp.generated.resources.hands_free_camera_frame_delivered
+import pots.composeapp.generated.resources.hands_free_camera_lens_back
+import pots.composeapp.generated.resources.hands_free_camera_lens_front
+import pots.composeapp.generated.resources.hands_free_camera_lens_requires_camera
+import pots.composeapp.generated.resources.hands_free_camera_lens_unavailable
+import pots.composeapp.generated.resources.hands_free_camera_state_off
+import pots.composeapp.generated.resources.hands_free_camera_state_ready
 import pots.composeapp.generated.resources.hands_free_camera_switch_lens_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.ic_add
@@ -79,6 +99,8 @@ import pots.composeapp.generated.resources.pots_stop_speech_content_description
 import pots.composeapp.generated.resources.pots_voice_notes_title
 import pots.composeapp.generated.resources.sandbox_content_description
 import pots.composeapp.generated.resources.settings_content_description
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 /**
  * Below this width the bar cannot hold the sandbox action next to the chat actions,
@@ -105,10 +127,10 @@ internal fun TopBar(
     navigationTabBar: (@Composable () -> Unit)? = null,
     handsFreeStatus: HandsFreeStatus? = null,
     onToggleHandsFree: (() -> Unit)? = null,
-    /** Live camera of the Hands-Free mode; the button appears only while Hands-Free is active. */
+    /** Live camera of the chat: the button is shown whenever the platform supports a camera. */
     cameraState: HandsFreeCameraState? = null,
     onToggleCamera: (() -> Unit)? = null,
-    onSwitchCameraLens: (() -> Unit)? = null,
+    onSelectCameraLens: ((CameraLens) -> Unit)? = null,
     companionStatus: CompanionStatus? = null,
     onToggleCompanion: (() -> Unit)? = null,
     miniAppsOpen: Boolean = false,
@@ -145,16 +167,15 @@ internal fun TopBar(
                 HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
             }
             if (
-                handsFreeStatus != null &&
-                handsFreeStatus != HandsFreeStatus.Idle &&
                 cameraState != null &&
                 cameraState.supported &&
-                onToggleCamera != null
+                onToggleCamera != null &&
+                onSelectCameraLens != null
             ) {
                 CameraButton(
                     state = cameraState,
                     onToggle = onToggleCamera,
-                    onSwitchLens = onSwitchCameraLens,
+                    onSelectLens = onSelectCameraLens,
                 )
             }
             Box {
@@ -432,18 +453,22 @@ private fun HandsFreeButton(
 }
 
 /**
- * Live camera toggle for the active Hands-Free mode.
+ * Live camera toggle of the chat (plain chat and Hands-Free alike).
  *
- * Tap switches the camera on or off; a long press cycles front/back when the device has
- * more than one camera (and never switches the camera off by itself). While the agent or
- * the send path is taking a frame the icon pulses in the accent colour.
+ * Tap switches the camera on or off. A long press opens the lens menu (back / front, the
+ * current one marked); with the camera off the menu opens on a hint row instead of silently
+ * switching anything. The dot in the top-right corner shows the frame: lit and pulsing while
+ * a shutter is open, a ~1.5 s afterglow once a frame actually reached the chat (send path or
+ * `camera_capture`), and a dim badge at rest. It sits outside the icon and stays visible on
+ * both themes because it is drawn in the theme's accent and outline colours.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalTime::class)
 @Composable
-private fun CameraButton(
+internal fun CameraButton(
     state: HandsFreeCameraState,
     onToggle: () -> Unit,
-    onSwitchLens: (() -> Unit)?,
+    onSelectLens: (CameraLens) -> Unit,
+    nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     val glow = remember { Animatable(0f) }
     LaunchedEffect(state.capturing) {
@@ -456,39 +481,119 @@ private fun CameraButton(
             glow.snapTo(0f)
         }
     }
+    val menuOpen = remember { mutableStateOf(false) }
+    // The afterglow is anchored to the delivery stamp, not to `capturing`: the shutter flicker
+    // is over before the next frame renders. Re-read the clock when the window closes so the
+    // dot falls back to idle without waiting for another state change.
+    val clockTick = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(state.framesCaptured, state.lastFrameDeliveredAtMs) {
+        val deliveredAt = state.lastFrameDeliveredAtMs ?: return@LaunchedEffect
+        val remaining = deliveredAt + CAMERA_FRAME_AFTERGLOW_MS - nowMs()
+        if (remaining > 0) {
+            delay(remaining)
+            clockTick.longValue = nowMs()
+        }
+    }
+    val dot = remember(state, clockTick.longValue) { cameraFrameDotState(state, nowMs()) }
     val primary = MaterialTheme.colorScheme.primary
     val tint = when {
         state.enabled && state.capturing -> primary.copy(alpha = 1f - 0.5f * glow.value)
         state.enabled -> primary
         else -> MaterialTheme.colorScheme.onBackground
     }
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .handCursor()
-            .combinedClickable(
-                onClick = onToggle,
-                onLongClickLabel = if (state.canSwitchLens) {
-                    stringResource(Res.string.hands_free_camera_switch_lens_content_description)
-                } else {
-                    null
-                },
-                onLongClick = if (state.canSwitchLens) onSwitchLens else null,
-            )
-            .background(
-                color = if (state.capturing) primary.copy(alpha = 0.18f * (0.4f + glow.value)) else androidx.compose.ui.graphics.Color.Transparent,
-                shape = CircleShape,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = vectorResource(
-                if (state.enabled) Res.drawable.ic_camera_active else Res.drawable.ic_camera,
-            ),
-            contentDescription = stringResource(Res.string.hands_free_camera_content_description),
-            tint = tint,
-        )
+    val dotColor = when (dot) {
+        CameraFrameDotState.Capturing -> primary.copy(alpha = 0.45f + 0.55f * glow.value)
+        CameraFrameDotState.Delivered -> primary
+        CameraFrameDotState.Idle -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     }
+    val dotDescription = stringResource(
+        when (dot) {
+            CameraFrameDotState.Capturing -> Res.string.hands_free_camera_frame_capturing
+
+            CameraFrameDotState.Delivered -> Res.string.hands_free_camera_frame_delivered
+
+            CameraFrameDotState.Idle ->
+                if (state.enabled) Res.string.hands_free_camera_state_ready else Res.string.hands_free_camera_state_off
+        },
+    )
+    Box(modifier = Modifier.size(48.dp)) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .align(Alignment.Center)
+                .handCursor()
+                .combinedClickable(
+                    onClick = onToggle,
+                    onLongClickLabel = stringResource(Res.string.hands_free_camera_switch_lens_content_description),
+                    onLongClick = { menuOpen.value = true },
+                )
+                .semantics { stateDescription = dotDescription }
+                .background(
+                    color = if (state.capturing) primary.copy(alpha = 0.18f * (0.4f + glow.value)) else androidx.compose.ui.graphics.Color.Transparent,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = vectorResource(
+                    if (state.enabled) Res.drawable.ic_camera_active else Res.drawable.ic_camera,
+                ),
+                contentDescription = stringResource(Res.string.hands_free_camera_content_description),
+                tint = tint,
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
+                    .size(8.dp)
+                    .background(color = dotColor, shape = CircleShape),
+            )
+        }
+        DropdownMenu(expanded = menuOpen.value, onDismissRequest = { menuOpen.value = false }) {
+            when {
+                !state.enabled -> DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.hands_free_camera_lens_requires_camera)) },
+                    onClick = {},
+                    enabled = false,
+                )
+
+                state.availableLenses.isEmpty() -> DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.hands_free_camera_lens_unavailable)) },
+                    onClick = {},
+                    enabled = false,
+                )
+
+                else -> state.availableLenses.forEach { lens ->
+                    val selected = lens == state.lens
+                    DropdownMenuItem(
+                        text = { Text(stringResource(lensLabelRes(lens))) },
+                        trailingIcon = if (selected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = primary,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            menuOpen.value = false
+                            onSelectLens(lens)
+                        },
+                        modifier = Modifier.semantics { this.selected = selected },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Menu label of a physical lens; RU/EN live in the string resources. */
+private fun lensLabelRes(lens: CameraLens): StringResource = when (lens) {
+    CameraLens.Back -> Res.string.hands_free_camera_lens_back
+    CameraLens.Front -> Res.string.hands_free_camera_lens_front
 }
 
 /**

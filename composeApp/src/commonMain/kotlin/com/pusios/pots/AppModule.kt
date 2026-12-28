@@ -193,7 +193,7 @@ val appModule = module {
         SkillManager(get<SandboxController>())
     }
     single<com.pusios.pots.data.VectorizationManager> { createVectorizationManager(createLocalInferenceEngine(), get()) }
-    // Live camera of the Hands-Free mode: one controller for the chat screen, the send path
+    // Live camera of the chat: one controller for the chat screen, the send path
     // and the camera_capture tool; one inbox the repository drains into the model context.
     single { CameraFrameInbox() }
     single {
