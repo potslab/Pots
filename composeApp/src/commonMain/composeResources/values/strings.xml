@@ -1531,7 +1531,15 @@
     <string name="settings_virustotal_clear">Clear key</string>
     <string name="settings_virustotal_saved">Key saved</string>
     <string name="hands_free_camera_content_description">Live camera</string>
-    <string name="hands_free_camera_switch_lens_content_description">Switch camera (front/back)</string>
+    <string name="hands_free_camera_switch_lens_content_description">Choose camera</string>
+    <string name="hands_free_camera_lens_back">Back camera</string>
+    <string name="hands_free_camera_lens_front">Front camera</string>
+    <string name="hands_free_camera_lens_requires_camera">Turn the camera on to choose a lens</string>
+    <string name="hands_free_camera_lens_unavailable">No cameras available</string>
+    <string name="hands_free_camera_state_off">Camera off</string>
+    <string name="hands_free_camera_state_ready">Camera ready</string>
+    <string name="hands_free_camera_frame_capturing">Capturing a frame</string>
+    <string name="hands_free_camera_frame_delivered">Frame delivered</string>
     <string name="hands_free_camera_permission_denied">Camera permission denied — the camera stays off</string>
     <string name="hands_free_camera_unavailable">No camera available on this device</string>
     <string name="hands_free_camera_start_failed">Camera could not be started</string>

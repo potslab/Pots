@@ -1287,7 +1287,7 @@ private fun ChatModeScreen(
                     handsFreeStatus = handsFreeStatus.takeIf { handsFree.isSupported },
                     cameraState = cameraState.takeIf { handsFreeStatus != HandsFreeStatus.Idle },
                     onToggleCamera = { cameraController?.toggle() },
-                    onSwitchCameraLens = { cameraController?.switchLens() },
+                    onSelectCameraLens = { lens -> cameraController?.selectLens(lens) },
                     onToggleHandsFree = {
                         when (handsFreeStatus) {
                             // While the agent talks, the button interrupts it instead of stopping

@@ -140,6 +140,66 @@ class ModelTransformationsTest {
     }
 
     @Test
+    fun `mapOpenAICompatibleModels keeps the PlusVibe catalog vision declaration for deepseek v4_1`() {
+        // PlusVibe's catalog says caps.vision=true for deepseek-v4.1-flash while its /v1/models
+        // carries no modality list; the declaration must survive into the SettingsModel.
+        val models = listOf(OpenAICompatibleModelResponseDto.Model(id = "deepseek-v4.1-flash"))
+        val catalog = mapOf("deepseek-v4.1-flash" to ApiCatalogEnrichment(supportsVision = true))
+
+        val model = mapOpenAICompatibleModels(models, Service.PlusVibe, selectedModelId = "", catalog = catalog).single()
+
+        assertTrue(model.supportsVision)
+        assertEquals(true, model.declaredVision)
+    }
+
+    @Test
+    fun `mapOpenAICompatibleModels records an explicit vision=false declaration`() {
+        val models = listOf(OpenAICompatibleModelResponseDto.Model(id = "deepseek/deepseek-v4-flash-0731"))
+        val catalog = mapOf("deepseek/deepseek-v4-flash-0731" to ApiCatalogEnrichment(supportsVision = false))
+
+        val model = mapOpenAICompatibleModels(models, Service.PlusVibe, selectedModelId = "", catalog = catalog).single()
+
+        assertFalse(model.supportsVision)
+        assertEquals(false, model.declaredVision)
+    }
+
+    @Test
+    fun `mapOpenAICompatibleModels leaves declaredVision unknown without modalities or catalog`() {
+        val model = mapOpenAICompatibleModels(
+            listOf(OpenAICompatibleModelResponseDto.Model(id = "plain-text")),
+            Service.Polza,
+            selectedModelId = "",
+        ).single()
+
+        assertFalse(model.supportsVision)
+        assertNull(model.declaredVision)
+    }
+
+    @Test
+    fun `declaredVision reads endpoint modalities and merges them with the catalog`() {
+        val vision = OpenAICompatibleModelResponseDto.Model(
+            id = "vision-model",
+            architecture = OpenAICompatibleModelResponseDto.Model.Architecture(listOf("text", "image")),
+        )
+        val textOnly = OpenAICompatibleModelResponseDto.Model(
+            id = "text-model",
+            architecture = OpenAICompatibleModelResponseDto.Model.Architecture(listOf("text")),
+        )
+        val silent = OpenAICompatibleModelResponseDto.Model(id = "silent-model")
+
+        assertEquals(true, vision.declaredVision())
+        assertEquals(false, textOnly.declaredVision())
+        assertNull(silent.declaredVision())
+
+        assertEquals(true, declaredVision(endpoint = null, catalog = true))
+        assertEquals(true, declaredVision(endpoint = true, catalog = null))
+        assertEquals(true, declaredVision(endpoint = false, catalog = true))
+        assertEquals(false, declaredVision(endpoint = null, catalog = false))
+        assertEquals(false, declaredVision(endpoint = false, catalog = null))
+        assertNull(declaredVision(endpoint = null, catalog = null))
+    }
+
+    @Test
     fun `mapOpenAICompatibleModels catalog wins over OpenRouter context_length and name`() {
         val models = listOf(
             OpenAICompatibleModelResponseDto.Model(

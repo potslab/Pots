@@ -147,23 +147,35 @@ class HandsFreeCameraController(
     }
 
     /**
-     * Long press on the camera button: next lens, only when more than one camera exists.
-     * The choice is persisted through [persistLens] and reused on the next enable.
+     * Chooses [lens] from the lens menu. Only an available lens on an enabled camera restarts
+     * the gateway: an unknown lens, a camera that is off or the lens already in use is a no-op
+     * (the picker is the guard; the controller never switches to a lens it cannot start).
+     * The choice is persisted through [persistLens] and reused on the next enable; a failed
+     * restart reports [CameraError.StartFailed] and keeps the previous lens.
+     */
+    fun selectLens(lens: CameraLens) {
+        val current = _state.value
+        if (!current.enabled || lens !in current.availableLenses || lens == current.lens) return
+        scope.launch {
+            val started = runCatching { gateway.start(lens) }.isSuccess
+            if (started) {
+                persistLens(lens)
+                _state.update { it.copy(lens = lens, error = null) }
+            } else {
+                _state.update { it.copy(error = CameraError.StartFailed) }
+            }
+        }
+    }
+
+    /**
+     * Next lens, only when more than one camera exists. Kept for callers that cycle the lens;
+     * the UI opens the lens menu and calls [selectLens] instead so the choice is explicit.
      */
     fun switchLens() {
         val current = _state.value
         if (!current.enabled || current.availableLenses.size <= 1) return
         val index = current.availableLenses.indexOf(current.lens)
-        val next = current.availableLenses[(index + 1) % current.availableLenses.size]
-        scope.launch {
-            val started = runCatching { gateway.start(next) }.isSuccess
-            if (started) {
-                persistLens(next)
-                _state.update { it.copy(lens = next, error = null) }
-            } else {
-                _state.update { it.copy(error = CameraError.StartFailed) }
-            }
-        }
+        selectLens(current.availableLenses[(index + 1) % current.availableLenses.size])
     }
 
     /** Soft notice from the UI that the error was shown. */
@@ -226,9 +238,9 @@ class HandsFreeCameraController(
             // frame was delivered: a slow burst must not stretch the cooldown its caller sees.
             val startedAtMs = nowMs()
             val timed = withTimeoutOrNull(requestTimeoutMs) {
-                captureBest(kind, _state.value.lens, reason, shots, startedAtMs)
+                captureBest(kind, _state.value.lens, reason, shots, startedAtMs, agent)
             }
-            val result = timed ?: timeoutResult(kind, startedAtMs, shots)
+            val result = timed ?: timeoutResult(kind, startedAtMs, shots, agent)
             if (result is CameraCaptureResult.Failed && result.limit == null && result.error != CameraError.NotAvailable) {
                 _state.update { it.copy(error = result.error) }
             }
@@ -242,10 +254,15 @@ class HandsFreeCameraController(
      * The send budget ran out mid-burst: deliver the best shot already taken, flagged suspect
      * instead of dropping it, so the request still carries whatever the camera managed to see.
      */
-    private fun timeoutResult(kind: CameraCaptureKind, startedAtMs: Long, shots: List<CapturedShot>): CameraCaptureResult {
+    private fun timeoutResult(
+        kind: CameraCaptureKind,
+        startedAtMs: Long,
+        shots: List<CapturedShot>,
+        agent: Boolean,
+    ): CameraCaptureResult {
         val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
             ?: return CameraCaptureResult.Failed(CameraError.Timeout)
-        return deliver(kind, startedAtMs, winner.asSuspect(), lumaOf(winner.id, shots))
+        return deliver(kind, startedAtMs, winner.asSuspect(), lumaOf(winner.id, shots), agent)
     }
 
     /** Runs the quota check, the burst (up to `1 + maxRetries` shots) and the pick-best. */
@@ -255,6 +272,7 @@ class HandsFreeCameraController(
         reason: String?,
         shots: MutableList<CapturedShot>,
         startedAtMs: Long,
+        agent: Boolean,
     ): CameraCaptureResult {
         when (val check = quota.check(kind, startedAtMs)) {
             is CameraQuotaCheck.Denied -> return CameraCaptureResult.Failed(CameraError.NotAvailable, check.error)
@@ -285,7 +303,7 @@ class HandsFreeCameraController(
         }
         val winner = CameraQualityAnalyzer.best(shots.map { it.frame })
             ?: return CameraCaptureResult.Failed(CameraError.CaptureFailed)
-        return deliver(kind, startedAtMs, winner, lumaOf(winner.id, shots))
+        return deliver(kind, startedAtMs, winner, lumaOf(winner.id, shots), agent)
     }
 
     private fun lumaOf(frameId: String, shots: List<CapturedShot>): LumaPlane? = shots.firstOrNull { it.frame.id == frameId }?.luma
@@ -295,6 +313,7 @@ class HandsFreeCameraController(
         startedAtMs: Long,
         winner: CameraFrame,
         luma: LumaPlane?,
+        agent: Boolean,
     ): CameraCaptureResult {
         // Quota is spent here, on a frame that really exists: a failed shutter or an empty
         // burst must not burn the request slot, the cooldown or the global window.
@@ -305,6 +324,10 @@ class HandsFreeCameraController(
         _state.update {
             it.copy(
                 framesCaptured = it.framesCaptured + 1,
+                // The delivery stamp is the signal the camera button's dot keys its afterglow
+                // off: the shutter flicker ends before the next frame renders.
+                lastFrameDeliveredAtMs = nowMs(),
+                lastFrameDeliveredByAgent = agent,
                 lastFrameSuspect = winner.suspect,
                 error = null,
             )

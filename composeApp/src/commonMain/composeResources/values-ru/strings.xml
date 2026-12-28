@@ -1532,7 +1532,15 @@
     <string name="settings_virustotal_clear">Очистить ключ</string>
     <string name="settings_virustotal_saved">Ключ сохранён</string>
     <string name="hands_free_camera_content_description">Живая камера</string>
-    <string name="hands_free_camera_switch_lens_content_description">Переключить камеру (фронтальная/основная)</string>
+    <string name="hands_free_camera_switch_lens_content_description">Выбрать камеру</string>
+    <string name="hands_free_camera_lens_back">Основная камера</string>
+    <string name="hands_free_camera_lens_front">Фронтальная камера</string>
+    <string name="hands_free_camera_lens_requires_camera">Включите камеру, чтобы выбрать объектив</string>
+    <string name="hands_free_camera_lens_unavailable">Доступных камер нет</string>
+    <string name="hands_free_camera_state_off">Камера выключена</string>
+    <string name="hands_free_camera_state_ready">Камера готова</string>
+    <string name="hands_free_camera_frame_capturing">Съёмка кадра</string>
+    <string name="hands_free_camera_frame_delivered">Кадр получен</string>
     <string name="hands_free_camera_permission_denied">Нет разрешения на камеру — камера остаётся выключенной</string>
     <string name="hands_free_camera_unavailable">На устройстве нет доступной камеры</string>
     <string name="hands_free_camera_start_failed">Камера не запустилась</string>

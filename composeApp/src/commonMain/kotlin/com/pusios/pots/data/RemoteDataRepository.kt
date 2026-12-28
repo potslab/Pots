@@ -623,7 +623,11 @@ class RemoteDataRepository(
         else -> null
     }
 
-    private fun updateModelsForInstance(instanceId: String, models: List<SettingsModel>, service: Service) {
+    /**
+     * Publishes a fetched model list for [instanceId]. Internal so tests can seed the declared
+     * capabilities the resolver reads without a network connection.
+     */
+    internal fun updateModelsForInstance(instanceId: String, models: List<SettingsModel>, service: Service) {
         val selectedModelId = appSettings.getInstanceModelId(instanceId)
         val withSelected = ensureSelectedModelPresent(models, selectedModelId)
         val flow = modelsByInstance.getOrPut(instanceId) { MutableStateFlow(emptyList()) }
@@ -942,10 +946,18 @@ class RemoteDataRepository(
         val tools = if (supportsTools(creds.modelId)) toolsForRequest() else emptyList()
 
         if (tools.isEmpty()) {
-            return plainChat(service, creds, messages, systemPrompt, strictEmptyResponse = true)
+            return plainChat(service, creds, messages, systemPrompt, strictEmptyResponse = true, instanceId = instanceId)
         }
 
-        return handleOpenAICompatibleChatWithTools(service, creds, messages, ::toolsForRequest, systemPrompt, history)
+        return handleOpenAICompatibleChatWithTools(
+            service = service,
+            credentials = creds,
+            messages = messages,
+            toolsProvider = ::toolsForRequest,
+            systemPrompt = systemPrompt,
+            history = history,
+            instanceId = instanceId,
+        )
     }
 
     /**
@@ -993,6 +1005,7 @@ class RemoteDataRepository(
         requestTimeoutMs: Long? = null,
         retry: Boolean = true,
         strictEmptyResponse: Boolean = false,
+        instanceId: String? = null,
     ): AssistantTurn {
         suspend fun <T> call(block: suspend () -> T): T = if (retry) retryApiCall(block) else block()
         val reasoningEffort = appSettings.getAgentTuning().reasoningEffort.apiValue
@@ -1001,7 +1014,14 @@ class RemoteDataRepository(
             else -> {
                 // No tools on this request — strip any historic tool_calls so Groq's strict
                 // validator doesn't see calls to tools we no longer declare.
-                val openAIMessages = buildOpenAIMessages(service, messages, systemPrompt, credentials.modelId, declaredToolNames = emptySet())
+                val openAIMessages = buildOpenAIMessages(
+                    service,
+                    messages,
+                    systemPrompt,
+                    credentials.modelId,
+                    declaredToolNames = emptySet(),
+                    supportsImages = remoteModelVisionSupported(service, instanceId, credentials.modelId),
+                )
                 if (requiresResponsesApi(service, credentials.modelId, credentials.baseUrl)) {
                     val response = call {
                         requests.openAIResponses(
@@ -1407,9 +1427,13 @@ class RemoteDataRepository(
         toolsProvider: suspend () -> List<Tool>,
         systemPrompt: String? = null,
         history: MutableStateFlow<List<History>> = chatHistory,
+        instanceId: String? = null,
     ): AssistantTurn {
         val contextWindowTokens = ModelCatalog.estimateContextWindow(credentials.modelId)
         val reasoningEffort = appSettings.getAgentTuning().reasoningEffort.apiValue
+        // Resolved once for the whole turn: the provider's declared capability for this
+        // instance+model (DeepSeek V4.1 Flash is vision on PlusVibe) or the id heuristic.
+        val modelVisionSupported = remoteModelVisionSupported(service, instanceId, credentials.modelId)
         // GPT-5.6 and friends reject function tools on chat completions; the same messages are
         // translated to Responses API items instead. Everything before the wire call — prompt
         // assembly, tool-call pairing, context trimming — is shared.
@@ -1421,7 +1445,17 @@ class RemoteDataRepository(
                 // declare — so the newly activated tool has to reach the very next request.
                 val tools = toolsProvider()
                 val declaredToolNames = tools.map { it.schema.name }.toSet()
-                val msgs = trimMessagesForContext(buildOpenAIMessages(service, history, systemPrompt, credentials.modelId, declaredToolNames), contextWindowTokens)
+                val msgs = trimMessagesForContext(
+                    buildOpenAIMessages(
+                        service,
+                        history,
+                        systemPrompt,
+                        credentials.modelId,
+                        declaredToolNames,
+                        supportsImages = modelVisionSupported,
+                    ),
+                    contextWindowTokens,
+                )
                 if (useResponsesApi) {
                     val response = retryApiCall {
                         requests.openAIResponses(
@@ -1489,12 +1523,22 @@ class RemoteDataRepository(
 
             override suspend fun bailout(history: List<History>, systemPrompt: String?, reason: BailoutReason): String {
                 // Bailout sends no tools — strip historic tool_calls to satisfy strict validators.
-                val msgs = trimMessagesForContext(buildOpenAIMessages(service, history, systemPrompt, credentials.modelId, declaredToolNames = emptySet()), contextWindowTokens)
+                val msgs = trimMessagesForContext(
+                    buildOpenAIMessages(
+                        service,
+                        history,
+                        systemPrompt,
+                        credentials.modelId,
+                        declaredToolNames = emptySet(),
+                        supportsImages = modelVisionSupported,
+                    ),
+                    contextWindowTokens,
+                )
                 return makeFinalCallWithoutTools(service, credentials, msgs, reason, useResponsesApi)
             }
 
             override val visionSupported: Boolean
-                get() = service.supportsImages && modelSupportsImages(credentials.modelId)
+                get() = modelVisionSupported
         }
         return runToolLoop(strategy, systemPrompt, history)
     }
@@ -1601,18 +1645,40 @@ class RemoteDataRepository(
 
     /**
      * True when the active chat model accepts image attachments: a local vision bundle or a
-     * cloud service whose active model is multimodal. Decides whether a live-camera frame can
-     * ride on the user row or has to become a text observation.
+     * cloud model whose service and resolved capability accept images. Decides whether a
+     * live-camera frame can ride on the user row or has to become a text observation.
      */
     private fun activeChatVisionSupported(): Boolean {
-        val service = currentService() ?: return false
+        val instance = getConfiguredServiceInstances().firstOrNull() ?: return false
+        val service = Service.fromId(instance.serviceId) ?: return false
         val modelId = currentModelId()
         return if (service.isOnDevice) {
-            localInferenceEngine?.getAvailableModels()?.firstOrNull { it.id == modelId }?.supportsImages == true ||
-                com.pusios.pots.inference.MODEL_CATALOG.firstOrNull { it.id == modelId }?.supportsImages == true
+            localVisionSupported(modelId)
         } else {
-            service.supportsImages && modelSupportsImages(modelId)
+            remoteModelVisionSupported(service, instance.instanceId, modelId)
         }
+    }
+
+    /** Local bundles know their own modality; the curated catalog is the fallback. */
+    private fun localVisionSupported(modelId: String): Boolean = localInferenceEngine?.getAvailableModels()?.firstOrNull { it.id == modelId }?.supportsImages == true ||
+        com.pusios.pots.inference.MODEL_CATALOG.firstOrNull { it.id == modelId }?.supportsImages == true
+
+    /**
+     * Single source of truth for "can this remote model see images" — the camera route, the
+     * file picker, the tool loop and the OpenAI-compatible request builder all ask here.
+     *
+     * The capability the provider or its public catalog declared for this exact instance+model
+     * wins ([SettingsModel.declaredVision]): PlusVibe's catalog marks DeepSeek V4.1 Flash
+     * multimodal (`caps.vision=true`) while the id heuristic would strip it as a text-only
+     * DeepSeek, and an explicit `vision=false` (old `deepseek-v4-flash-0731`) is just as
+     * authoritative. With no metadata at all [modelSupportsImages] is the fallback.
+     */
+    internal fun remoteModelVisionSupported(service: Service, instanceId: String?, modelId: String): Boolean {
+        if (!service.supportsImages) return false
+        val declared = instanceId?.let { id ->
+            modelsByInstance[id]?.value?.firstOrNull { it.id == modelId }?.declaredVision
+        }
+        return modelSupportsImages(modelId, declaredVision = declared)
     }
 
     /**
@@ -2170,14 +2236,15 @@ class RemoteDataRepository(
     override fun supportedFileExtensions(): List<String> {
         val service = currentService() ?: return supportedFileExtensions - imageExtensions
         if (service.isOnDevice) {
-            val allowsImages = localInferenceEngine?.getAvailableModels()?.firstOrNull { it.id == currentModelId() }?.supportsImages == true ||
-                com.pusios.pots.inference.MODEL_CATALOG.firstOrNull { it.id == currentModelId() }?.supportsImages == true
+            val allowsImages = localVisionSupported(currentModelId())
             val extensionSet = if (allowsImages) supportedFileExtensions.toSet() else (supportedFileExtensions - imageExtensions)
             return extensionSet.toList()
         }
-        // Images are offered only when both the service and the active model accept them —
-        // mixed services (e.g. Z.AI) pair text-only models with multimodal ones.
-        val imagesSupported = service.supportsImages && modelSupportsImages(currentModelId())
+        // Images are offered only when the active model really sees them — the same resolver
+        // the camera and the request builder use, so a provider-declared DeepSeek vision model
+        // is not hidden behind the id heuristic (mixed services pair text and vision models).
+        val activeInstanceId = getConfiguredServiceInstances().firstOrNull()?.instanceId
+        val imagesSupported = remoteModelVisionSupported(service, activeInstanceId, currentModelId())
         val base = if (imagesSupported) supportedFileExtensions else supportedFileExtensions - imageExtensions
         return if (service.supportsPdf) base + "pdf" else base
     }
@@ -2974,7 +3041,7 @@ class RemoteDataRepository(
         val systemPrompt = getActiveSystemPrompt()
         val creds = instanceCredentials(instanceId, service)
 
-        return plainChat(service, creds, messages, systemPrompt, retry = false).content
+        return plainChat(service, creds, messages, systemPrompt, retry = false, instanceId = instanceId).content
     }
 
     override suspend fun askSilentlyWithInstance(instanceId: String, prompt: String, timeoutMs: Long): String {
@@ -2996,6 +3063,7 @@ class RemoteDataRepository(
             systemPrompt = null,
             requestTimeoutMs = timeoutMs.takeIf { it > 0 },
             retry = false,
+            instanceId = instanceId,
         ).content
     }
 
@@ -3035,6 +3103,7 @@ class RemoteDataRepository(
                     messages = messages,
                     systemPrompt = system,
                     retry = false,
+                    instanceId = resolvedInstanceId,
                 ).content
             }
             answer.takeIf { it.isNotBlank() }
