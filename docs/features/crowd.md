@@ -14,7 +14,9 @@
   `maxApiRetries` — null означает «наследовать `AgentTuning`»). Все числа клампятся при
   сохранении и чтении. Секция `ImportSection.CROWD` включена в экспорт/импорт настроек:
   экспортируется только при включённом режиме, импорт не трогает настройки, если ключей
-  `crowd_*` в файле нет.
+  `crowd_*` в файле нет. Применённый импорт этой секции уведомляет диспетчер
+  (`onSettingsChanged()`), как и `setCrowdSettings`: поток `crowdEnabled`, kill switch и
+  пробуждение очереди срабатывают по импорту так же, как по переключателю в настройках.
 - **Хранилище задач** (`CrowdTask`, `CrowdTaskStore`, `CrowdTaskPersistence`):
   версионированный JSON `{"version":1,"tasks":[...]}`; на JVM/Android — атомарная запись
   файла `crowd/tasks.json` под `getAppFilesDirectory()` (temp + `Files.move`), на iOS/wasmJs —
@@ -162,7 +164,10 @@
 `data/CrowdSettingsTest.kt`, `data/ChatSystemPromptCrowdTest.kt`,
 `tools/CrowdToolsTest.kt`, `desktopTest/.../tools/SubagentToolAllowlistTest.kt`,
 `desktopTest/.../crowd/CrowdCoreRegressionTest.kt` (HeadlessRunElement, снимок профиля,
-Hermes `subagent_backend_unsupported`, отмена на старте задачи, MCP-выбор профиля).
+Hermes `subagent_backend_unsupported`, отмена на старте задачи, MCP-выбор профиля),
+`desktopTest/.../crowd/CrowdSettingsImportSyncTest.kt` (импорт `crowd_enabled` на реальном
+`RemoteDataRepository` доходит до потока `crowdEnabled`; импорт `enabled=false` при включённом
+режиме гасит очередь).
 
 Тесты UI и интеграции: `commonTest/.../ui/chat/SubagentStripModelTest.kt` (таймер, 10 с
 удержание, fade, пульс, восстановление, парсинг карточки), `ui/chat/CrowdAutoTurnTest.kt`

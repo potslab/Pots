@@ -272,6 +272,9 @@ class RemoteDataRepository(
     // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
     // The argument selects whose profile switches/MCP selection gate the set (null = active).
     private val availableTools: (AgentProfile?) -> List<Tool> = { profile -> getAvailableTools(profile) },
+    // Queue store. Injected so a repository-level test never writes the real app files dir
+    // (`~/.pots/crowd/tasks.json`); the platform store is created lazily otherwise.
+    private val crowdPersistenceOverride: CrowdTaskPersistence? = null,
 ) : DataRepository {
 
     /**
@@ -459,7 +462,7 @@ class RemoteDataRepository(
 
     // Background runs outlive a single chat turn; cancellation is per task inside the dispatcher.
     private val crowdScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val crowdPersistence: CrowdTaskPersistence by lazy { createCrowdTaskPersistence(appSettings) }
+    private val crowdPersistence: CrowdTaskPersistence by lazy { crowdPersistenceOverride ?: createCrowdTaskPersistence(appSettings) }
     private val crowdDispatcher: CrowdDispatcher by lazy {
         CrowdDispatcher(
             store = CrowdTaskStore(crowdPersistence),
@@ -3255,7 +3258,14 @@ class RemoteDataRepository(
     override fun importSettingsFromJson(json: String, sections: Set<ImportSection>, replace: Boolean): Int {
         val jsonObject = SharedJson.parseToJsonElement(json).jsonObject
         val toolIds = getPlatformToolDefinitions().map { it.id }
-        return appSettings.importFromJson(jsonObject, toolIds, sections, replace)
+        val errors = appSettings.importFromJson(jsonObject, toolIds, sections, replace)
+        if (ImportSection.CROWD in sections) {
+            // The import writes crowd_* straight into AppSettings, so — like setCrowdSettings — it
+            // has to wake the dispatcher: the mode flow the chat reads, the kill switch and the
+            // queue wake-up all hang off onSettingsChanged().
+            crowdScope.launch { crowdDispatcher.onSettingsChanged() }
+        }
+        return errors
     }
 
     override suspend fun askWithTools(
