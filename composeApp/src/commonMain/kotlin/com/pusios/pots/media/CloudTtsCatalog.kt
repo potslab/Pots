@@ -38,8 +38,14 @@ fun MediaModel.cloudTtsVoiceParameter(): MediaParamDef? {
 /** Pickable voice values of [this] model, in catalog order. */
 fun MediaModel.cloudTtsVoiceOptions(): List<String> = cloudTtsVoiceParameter()?.options?.map { it.value }?.filter { it.isNotBlank() }?.distinct().orEmpty()
 
-/** The saved model when the fresh catalog still lists it, otherwise the first offer. */
-fun resolveCloudTtsModel(models: List<MediaModel>, saved: String): String? = models.firstOrNull { it.id == saved }?.id ?: models.firstOrNull()?.id
+/** The default Cloud TTS model: the cheapest OpenAI GPT-4o TTS in the PlusVibe catalog (`gpt-4o-mini-tts`). */
+const val DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"
+
+/** The saved model when the fresh catalog still lists it, else [DEFAULT_CLOUD_TTS_MODEL] when offered, else the first offer. */
+fun resolveCloudTtsModel(models: List<MediaModel>, saved: String): String? {
+    val listed = saved.takeIf { it.isNotBlank() }?.let { id -> models.firstOrNull { it.id == id }?.id }
+    return listed ?: models.firstOrNull { it.id == DEFAULT_CLOUD_TTS_MODEL }?.id ?: models.firstOrNull()?.id
+}
 
 /** The saved voice when the model still offers it, otherwise the parameter default, otherwise the first. */
 fun resolveCloudTtsVoice(model: MediaModel, saved: String): String? {

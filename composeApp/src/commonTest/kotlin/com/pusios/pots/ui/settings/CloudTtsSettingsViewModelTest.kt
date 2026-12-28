@@ -6,6 +6,8 @@ import app.cash.turbine.test
 import com.pusios.pots.DaemonController
 import com.pusios.pots.data.Service
 import com.pusios.pots.data.TaskScheduler
+import com.pusios.pots.data.TtsEngine
+import com.pusios.pots.media.DEFAULT_CLOUD_TTS_MODEL
 import com.pusios.pots.media.MediaCapValue
 import com.pusios.pots.media.MediaJobRequest
 import com.pusios.pots.media.MediaJobState
@@ -74,9 +76,11 @@ class CloudTtsSettingsViewModelTest {
         params = params.toList(),
     )
 
+    // qwen3-tts comes first on purpose: the default model must be picked by
+    // id (gpt-4o-mini-tts), not just taken from the top of the list.
     private fun catalog() = listOf(
-        ttsModel("gpt-4o-mini-tts", voice("voice", "alloy", "nova", "shimmer")),
         ttsModel("qwen3-tts", voice("qwen3_voice", "Cherry", "Ethan", default = "Ethan")),
+        ttsModel("gpt-4o-mini-tts", voice("voice", "alloy", "nova", "shimmer")),
         ttsModel("voice-clone-tts", voice("voice_id", type = "text")),
         ttsModel("music", voice("voice", "x"), task = "music"),
     )
@@ -242,7 +246,7 @@ class CloudTtsSettingsViewModelTest {
     }
 
     @Test
-    fun loadModelsFiltersCatalogAndPersistsTheFirstModel() = runTest {
+    fun loadModelsDefaultsToTheCheapestOpenAiTtsModelInsteadOfTheFirstListed() = runTest {
         repository.setConfiguredServices(Service.PlusVibe)
         repository.setInstanceApiKey("plusvibe", "key-plusvibe")
         provider.catalog = catalog()
@@ -254,9 +258,9 @@ class CloudTtsSettingsViewModelTest {
             testDispatcher.scheduler.advanceUntilIdle()
             val state = awaitWhere { it.ttsCloudModelsLoaded }
 
-            assertEquals(listOf("gpt-4o-mini-tts", "qwen3-tts"), state.ttsCloudModels)
-            assertEquals("gpt-4o-mini-tts", state.ttsCloudModel)
-            assertEquals("gpt-4o-mini-tts", repository.getTtsCloudModel())
+            assertEquals(listOf("qwen3-tts", "gpt-4o-mini-tts"), state.ttsCloudModels)
+            assertEquals(DEFAULT_CLOUD_TTS_MODEL, state.ttsCloudModel)
+            assertEquals(DEFAULT_CLOUD_TTS_MODEL, repository.getTtsCloudModel())
             assertFalse(state.isLoadingCloudTtsModels)
             assertFalse(state.ttsCloudModelsError)
             assertEquals(listOf("key-plusvibe"), provider.listModelsCalls)
@@ -284,7 +288,7 @@ class CloudTtsSettingsViewModelTest {
     }
 
     @Test
-    fun loadModelsFallsBackToTheFirstModelAndClearsAForeignVoice() = runTest {
+    fun loadModelsFallsBackToTheDefaultModelAndClearsAForeignVoice() = runTest {
         repository.setConfiguredServices(Service.PlusVibe)
         repository.setTtsCloudModel("gone-model")
         repository.setTtsCloudVoice("Cherry")
@@ -297,9 +301,42 @@ class CloudTtsSettingsViewModelTest {
             testDispatcher.scheduler.advanceUntilIdle()
             val state = awaitWhere { it.ttsCloudModelsLoaded }
 
-            assertEquals("gpt-4o-mini-tts", state.ttsCloudModel)
+            assertEquals(DEFAULT_CLOUD_TTS_MODEL, state.ttsCloudModel)
             assertEquals("", state.ttsCloudVoice)
             assertEquals("", repository.getTtsCloudVoice())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun loadModelsFallsBackToTheFirstModelWhenTheDefaultIsMissing() = runTest {
+        repository.setConfiguredServices(Service.PlusVibe)
+        provider.catalog = listOf(
+            ttsModel("qwen3-tts", voice("qwen3_voice", "Cherry", "Ethan")),
+            ttsModel("kokoro-tts", voice("voice", "af_bella")),
+        )
+        val vm = viewModel()
+
+        vm.state.test {
+            awaitItem()
+            vm.actions.onLoadCloudTtsModels()
+            testDispatcher.scheduler.advanceUntilIdle()
+            val state = awaitWhere { it.ttsCloudModelsLoaded }
+
+            assertEquals(listOf("qwen3-tts", "kokoro-tts"), state.ttsCloudModels)
+            assertEquals("qwen3-tts", state.ttsCloudModel)
+            assertEquals("qwen3-tts", repository.getTtsCloudModel())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun freshSettingsStartOnTheBundledPiperVoice() = runTest {
+        val vm = viewModel()
+
+        vm.state.test {
+            val state = awaitItem()
+            assertEquals(TtsEngine.Piper, state.ttsEngine)
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -59,10 +59,10 @@ enum class AppLanguage {
 /**
  * Which speech engine reads answers aloud.
  *
- * NATIVE is the platform engine (Android system TTS — the default, as before);
  * PIPER is the bundled offline engine (downloaded models, works on desktop and
- * mobile); CLOUD is a future server-side voice via an OpenAI-compatible
- * inference endpoint (placeholder for now).
+ * mobile) and the default; NATIVE is the platform engine (Android system TTS),
+ * still selectable by hand; CLOUD is a server-side voice via an
+ * OpenAI-compatible inference endpoint, enabled by hand in the settings.
  */
 enum class TtsEngine {
     Native,
@@ -908,10 +908,10 @@ class AppSettings(internal val settings: Settings) {
             return try {
                 TtsEngine.valueOf(raw)
             } catch (_: IllegalArgumentException) {
-                TtsEngine.Native
+                TtsEngine.Piper
             }
         }
-        return TtsEngine.Native
+        return TtsEngine.Piper
     }
 
     private val _ttsSystemVoiceFlow = MutableStateFlow(settings.getString(KEY_TTS_SYSTEM_VOICE, ""))

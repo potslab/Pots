@@ -1058,7 +1058,7 @@
     <string name="settings_tts_engine_native">Нативный (системный)</string>
     <string name="settings_tts_engine_piper">Piper (офлайн)</string>
     <string name="settings_tts_engine_cloud">Облачный (TTS)</string>
-    <string name="settings_tts_engine_native_description">Системный голос платформы, как раньше. По умолчанию на Android.</string>
+    <string name="settings_tts_engine_native_description">Системный голос платформы. Работает на всех платформах.</string>
     <string name="settings_tts_engine_piper_description">Встроенный голос Ирина — офлайн, без интернета. Только Android.</string>
     <string name="settings_tts_engine_cloud_description">Голос из подключённого сервиса с TTS-моделями. Синтез платный — по нажатию.</string>
     <string name="settings_tts_system_voice">Системный голос</string>

@@ -94,11 +94,26 @@ class CloudTtsCatalogTest {
     }
 
     @Test
-    fun resolveModelKeepsSavedWhenListedElseFirst() {
-        val models = listOf(ttsModel("first", voiceParam("voice", "a")), ttsModel("second", voiceParam("voice", "b")))
-        assertEquals("second", resolveCloudTtsModel(models, "second"))
-        assertEquals("first", resolveCloudTtsModel(models, "gone"))
+    fun resolveModelKeepsSavedWhenListedElseDefaultElseFirst() {
+        val models = listOf(
+            ttsModel("qwen3-tts", voiceParam("voice", "a")),
+            ttsModel(DEFAULT_CLOUD_TTS_MODEL, voiceParam("voice", "b")),
+        )
+        assertEquals("qwen3-tts", resolveCloudTtsModel(models, "qwen3-tts"), "the saved model wins over the default")
+        assertEquals(DEFAULT_CLOUD_TTS_MODEL, resolveCloudTtsModel(models, ""), "no saved model picks the default, not the first offer")
+        assertEquals(DEFAULT_CLOUD_TTS_MODEL, resolveCloudTtsModel(models, "gone"))
+
+        val withoutDefault = listOf(ttsModel("first", voiceParam("voice", "a")), ttsModel("second", voiceParam("voice", "b")))
+        assertEquals("first", resolveCloudTtsModel(withoutDefault, "gone"), "default absent from the catalog falls back to the first offer")
+        assertEquals("second", resolveCloudTtsModel(withoutDefault, "second"))
+
         assertNull(resolveCloudTtsModel(emptyList(), "saved"))
+        assertNull(resolveCloudTtsModel(emptyList(), ""))
+    }
+
+    @Test
+    fun defaultCloudTtsModelIsTheCheapestOpenAiTtsModel() {
+        assertEquals("gpt-4o-mini-tts", DEFAULT_CLOUD_TTS_MODEL)
     }
 
     @Test

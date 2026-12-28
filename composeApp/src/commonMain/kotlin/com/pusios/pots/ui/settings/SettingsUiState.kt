@@ -175,7 +175,7 @@ data class SettingsUiState(
     val notificationPendingCount: Int = 0,
     val uiScale: Float = 1.0f,
     val showUiScale: Boolean = false,
-    val ttsEngine: com.pusios.pots.data.TtsEngine = com.pusios.pots.data.TtsEngine.Native,
+    val ttsEngine: com.pusios.pots.data.TtsEngine = com.pusios.pots.data.TtsEngine.Piper,
     val ttsSystemVoice: String = "",
     val ttsPiperVoice: String = "",
     val ttsRate: Float = 1.0f,

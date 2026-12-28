@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-28 (3.27: cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
+**Last verified:** 2026-12-28 (3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (a Russian voice,
@@ -13,12 +13,18 @@ alternatives in the settings.
 
 Settings → General → Озвучивание offers three engines:
 
-- **Системный** — the platform TTS through `nl.marc-apps:tts`, as before.
-- **Piper (офлайн)** — the bundled offline voice, the default for a fully
-  offline phone.
+- **Piper (офлайн)** — the bundled offline voice and the **default** engine:
+  a fresh install (or an unreadable `tts_engine` value) speaks with Piper.
+- **Нативный (системный)** — the platform TTS through `nl.marc-apps:tts`,
+  picked by hand in the settings.
 - **Облачный (TTS)** — a cloud voice from a configured media service that
-  exposes TTS models (PlusVibe / PlusVibeReserve / GPTunnel family). Synthesis
-  is paid and runs only on a button press or when the chat actually speaks.
+  exposes TTS models (PlusVibe / PlusVibeReserve / GPTunnel family). Cloud is
+  always opt-in: the user switches to it by hand, and synthesis is paid and
+  runs only on a button press or when the chat actually speaks.
+
+A saved engine choice (`tts_engine`: `Native` / `Piper` / `Cloud`) is kept
+across restarts exactly as the user left it; only a missing or unknown value
+falls back to Piper.
 
 ### The bundled voice: Ирина
 
@@ -75,6 +81,16 @@ saved voice is kept while listed, otherwise the model's default or the first
 option. Changing the provider resets model, voice and both lists; changing the
 model resets the voice and its list.
 
+The default cloud model is `DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"` — the
+cheapest OpenAI GPT-4o TTS in the PlusVibe catalog (label «OpenAI
+gpt-4o-mini-tts», 0.07 ₽ / 1000 characters; the catalog has no separate
+`gpt-4o-tts` model). On every catalog load `resolveCloudTtsModel` picks, in
+order: the saved model when the fresh catalog still lists it; else
+`gpt-4o-mini-tts` when the chosen provider offers it; else the first offered
+TTS model. The settings screen starts with whatever model is saved (empty on a
+fresh install) and never fetches a catalog until the user presses `Загрузить
+модели`.
+
 Synthesis (`ui/tts/CloudTextToSpeech.kt`) re-reads the target on every call,
 caches the provider catalog per `instance:model` for the lifetime of the engine
 (`App` recreates it when engine/provider/model/voice change or the configured
@@ -109,11 +125,12 @@ card.
 
 Piper is Android-only in this phase. Everywhere else, and whenever the bundled
 voice cannot be loaded, the app silently falls back to the system voice — a
-Piper setting never leaves the app mute. When Piper is the chosen engine, the
-cube dialogue (`audio_down` packets for the companion device) is synthesized
-with Piper as well, falling back to the system engine if Piper fails. Cloud is
-deliberately different: an unconfigured or failed cloud voice is **not**
-replaced by another voice.
+Piper setting never leaves the app mute, so the default Piper engine speaks
+with the platform voice on desktop and iOS. When Piper is the chosen engine,
+the cube dialogue (`audio_down` packets for the companion device) is
+synthesized with Piper as well, falling back to the system engine if Piper
+fails. Cloud is deliberately different: an unconfigured or failed cloud voice
+is **not** replaced by another voice.
 
 ## Speech recognition (STT)
 
