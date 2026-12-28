@@ -445,8 +445,8 @@ internal fun buildChatSystemPrompt(
         }
     }
 
-    // Live camera of the Hands-Free mode: only rendered while the camera is actually on and
-    // the model can call camera_capture. Off outside Hands-Free, so the prompt is unchanged.
+    // Live camera of the chat: only rendered while the camera is actually on and the model
+    // can call camera_capture. Off while the camera is off, so the prompt is unchanged.
     if (cameraActive && "camera_capture" in toolNames) {
         appendOptional(optionalBudget) {
             append("\n\n")

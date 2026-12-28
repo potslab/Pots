@@ -17,11 +17,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * `camera_capture` — lets the agent ask for a fresh frame from the live camera while the
- * Hands-Free meeting is running («наведи камеру и сними ещё раз»).
+ * `camera_capture` — lets the agent ask for a fresh frame from the live camera of the chat
+ * («наведи камеру и сними ещё раз»).
  *
- * Works only while the user switched the camera on in active Hands-Free; otherwise the
- * call returns a structured `camera_unavailable` error. Rate limits (initial + up to two
+ * Works only while the user switched the camera on in the active chat screen (plain chat or
+ * Hands-Free alike); otherwise the call returns a structured `camera_unavailable` error.
+ * Rate limits (initial + up to two
  * retakes per user request, global cooldown/quota) are owned by
  * [HandsFreeCameraController] and surface as `camera_limit_reached`.
  *
@@ -39,7 +40,7 @@ object CameraCaptureTool {
     val toolInfo = ToolInfo(
         id = ID,
         name = "Capture camera frame",
-        description = "Take a fresh frame from the live camera (works only while the camera is on in Hands-Free)",
+        description = "Take a fresh frame from the live camera of the chat (works while the camera is switched on)",
         nameRes = Res.string.tool_camera_capture_name,
         descriptionRes = Res.string.tool_camera_capture_description,
         isEnabled = true,
@@ -56,7 +57,7 @@ object CameraCaptureTool {
             description = "Take a fresh frame from the live camera and add it to the conversation context " +
                 "as a [camera observation] message (the image itself when the active model sees images; a " +
                 "local vision description or an honest text note otherwise — see image_attached in the result). " +
-                "Works only while the camera is switched on in active Hands-Free; otherwise returns " +
+                "Works only while the camera is switched on in the chat screen; otherwise returns " +
                 "camera_unavailable. Limits: at most 2 retakes per user request, at most 3 images per " +
                 "request context, a global cooldown and quota (6 frames per 10 minutes, pause >= 2.5 s); " +
                 "over the limit it returns a structured camera_limit_reached error with retry_after_ms. " +
@@ -168,7 +169,7 @@ object CameraCaptureTool {
 
     private fun cameraUnavailable(): Map<String, Any> = failure(
         code = "camera_unavailable",
-        message = "Камера выключена. Включи её кнопкой камеры в верхней панели активного Hands-Free, и повтори вызов.",
+        message = "Камера выключена. Включи её кнопкой камеры в верхней панели чата и повтори вызов.",
         retryAfterMs = null,
     )
 

@@ -37,7 +37,7 @@ actual fun rememberCameraGateway(): CameraGateway {
  * CameraX implementation of [CameraGateway] (Camera2 pipe underneath).
  *
  * Only one camera is bound at a time, and only while the user switched the live camera on
- * inside the Hands-Free screen: `bindToLifecycle` makes CameraX close the device itself
+ * inside the chat screen: `bindToLifecycle` makes CameraX close the device itself
  * when the screen pauses, and [stop] unbinds everything the moment the mode ends.
  * Captured frames are re-encoded from a Bitmap, so EXIF/GPS metadata of the original file
  * is dropped; orientation is applied from [ImageProxy]'s rotation and the front camera is

@@ -340,7 +340,7 @@
     <string name="settings_dynamic_ui">Динамический интерфейс</string>
     <string name="settings_dynamic_ui_description">Разрешить ИИ создавать интерактивные элементы интерфейса, такие как кнопки, формы и карточки в ответах. Изменение применяется к новым разговорам.</string>
     <string name="settings_camera_local_analysis">Локальный разбор кадров камеры</string>
-    <string name="settings_camera_local_analysis_description">Когда активна облачная текстовая модель, описывать кадр камеры в Hands-Free локальной vision-моделью, если она уже загружена (ради этого она не загружается). Кадр и его описание укладываются в один общий бюджет отправки ~1.2 с.</string>
+    <string name="settings_camera_local_analysis_description">Когда активна облачная текстовая модель, описывать кадр живой камеры чата локальной vision-моделью, если она уже загружена (ради этого она не загружается). Кадр и его описание укладываются в один общий бюджет отправки ~1.2 с.</string>
     <string name="settings_memories">Воспоминания</string>
     <string name="settings_memories_description">Воспоминания, сохранённые ИИ во время разговоров. Они включаются в каждое сообщение для обеспечения контекста.</string>
     <string name="settings_memories_delete">Удалить воспоминание</string>
@@ -1546,7 +1546,7 @@
     <string name="hands_free_camera_start_failed">Камера не запустилась</string>
     <string name="hands_free_camera_sent_without_frame">Кадр не получен — запрос отправлен без фото</string>
     <string name="tool_camera_capture_name">Кадр с камеры</string>
-    <string name="tool_camera_capture_description">Сделать свежий кадр с живой камеры во время активного Hands-Free</string>
+    <string name="tool_camera_capture_description">Сделать свежий кадр с живой камеры чата, пока она включена</string>
 
     <!-- Device control settings section -->
     <string name="settings_tab_device_control">Контроль устройств</string>

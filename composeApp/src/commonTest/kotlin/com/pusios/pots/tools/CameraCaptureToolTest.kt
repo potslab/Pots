@@ -62,6 +62,21 @@ class CameraCaptureToolTest {
     }
 
     @Test
+    fun `tool contract speaks about the chat and never about Hands-Free`() = runTest(dispatcher) {
+        val tool = setUp()
+
+        assertFalse("Hands-Free" in CameraCaptureTool.toolInfo.description)
+        assertFalse("Hands-Free" in tool.schema.description)
+
+        val result = tool.call("reason" to "посмотреть")
+
+        assertEquals("camera_unavailable", result.errorCode())
+        val message = (result["error"] as Map<*, *>)["message"] as String
+        assertFalse("Hands-Free" in message)
+        assertTrue("кнопкой камеры" in message, message)
+    }
+
+    @Test
     fun `camera off returns a structured camera_unavailable error`() = runTest(dispatcher) {
         val tool = setUp()
 
