@@ -238,7 +238,7 @@ interface DataRepository {
     fun isDynamicUiEnabled(): Boolean
     fun setDynamicUiEnabled(enabled: Boolean)
 
-    // Live camera (Hands-Free)
+    // Live camera of the chat
 
     /** Whether a text-only cloud chat may describe a frame with the local vision model. */
     fun isCameraLocalAnalysisEnabled(): Boolean

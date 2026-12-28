@@ -998,7 +998,7 @@ class AppSettings(internal val settings: Settings) {
         _potsikLookFlow.value = look
     }
 
-    // Live camera in Hands-Free: the chosen lens survives restarts; the local-analysis
+    // Live camera of the chat: the chosen lens survives restarts; the local-analysis
     // switch lets a text-only cloud chat get a local vision description of a frame.
     fun getHandsFreeCameraLens(): CameraLens = when (settings.getString(KEY_CAMERA_LENS, CameraLens.Back.name)) {
         CameraLens.Front.name -> CameraLens.Front

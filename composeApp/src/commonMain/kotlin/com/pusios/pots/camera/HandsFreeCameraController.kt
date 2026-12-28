@@ -17,12 +17,14 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 /**
- * Owns the live camera mode of the hands-free dialogue.
+ * Owns the live camera of the chat.
  *
- * The mode is a user-controlled switch in the top bar. While it is on, every sent request
- * takes a fresh frame (within [requestTimeoutMs], never blocking the request longer), the
- * agent may re-shoot through the `camera_capture` tool under [limits], and leaving
- * hands-free switches the camera off and releases it.
+ * The camera is a user-controlled switch in the top bar, available in the plain chat and in
+ * hands-free alike: it belongs to the chat screen, not to a voice mode. While it is on, every
+ * sent request takes a fresh frame (within [requestTimeoutMs], never blocking the request
+ * longer) and the agent may re-shoot through the `camera_capture` tool under [limits].
+ * Leaving the chat screen ([setChatActive] with false) switches the camera off and releases
+ * it; toggling hands-free never touches it.
  *
  * All captures are serialized: the camera has one shutter and the quota is one counter, so
  * a send-time capture and an agent re-shoot cannot race each other.
@@ -49,7 +51,7 @@ class HandsFreeCameraController(
     private var gateway: CameraGateway = UnsupportedCameraGateway
     private val quota = CameraQuota(limits)
     private val captureMutex = Mutex()
-    private var handsFreeActive: Boolean = false
+    private var chatActive: Boolean = false
     private var enablingJob: Job? = null
     private var requestCounter = 0L
     private var frameCounter = 0L
@@ -84,11 +86,12 @@ class HandsFreeCameraController(
     }
 
     /**
-     * Follows the hands-free loop. Leaving it always turns the camera off: the mode exists
-     * only while the dialogue is on screen, never in the background.
+     * Follows the chat screen's lifetime. The camera exists only while the chat is on screen —
+     * never in the background and never in another mode (interactive, Pots Build, mini-app).
+     * Leaving releases the camera; entering never turns it on, only a user tap does that.
      */
-    fun setHandsFreeActive(active: Boolean) {
-        handsFreeActive = active
+    fun setChatActive(active: Boolean) {
+        chatActive = active
         if (!active) {
             enablingJob?.cancel()
             enablingJob = null
@@ -107,7 +110,7 @@ class HandsFreeCameraController(
 
     private fun enable() {
         val current = _state.value
-        if (current.enabled || !current.supported || !handsFreeActive) return
+        if (current.enabled || !current.supported || !chatActive) return
         enablingJob?.cancel()
         enablingJob = scope.launch {
             if (!runCatching { gateway.requestPermission() }.getOrDefault(false)) {
@@ -209,7 +212,7 @@ class HandsFreeCameraController(
         if (!current.supported) {
             return CameraCaptureResult.Failed(CameraError.NotAvailable)
         }
-        if (!current.enabled || !handsFreeActive) {
+        if (!current.enabled || !chatActive) {
             return CameraCaptureResult.Failed(CameraError.NotAvailable)
         }
         val cappedWait = waitMs.coerceIn(0L, maxToolWaitMs)

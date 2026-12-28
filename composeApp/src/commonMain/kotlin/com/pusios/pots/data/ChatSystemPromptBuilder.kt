@@ -215,12 +215,12 @@ internal const val DEFAULT_MEDIA_SECTION =
         "Mention generation prices only when the user asks about cost."
 
 /**
- * Compact behavior block for the live camera of the Hands-Free mode (rendered only while the
- * user switched the camera on and the model can call `camera_capture`).
+ * Compact behavior block for the live camera of the chat (rendered only while the user
+ * switched the camera on and the model can call `camera_capture`).
  */
 internal const val DEFAULT_LIVE_CAMERA_SECTION =
     "## Live camera\n" +
-        "The user switched the live camera on in Hands-Free: you can see what they are showing. " +
+        "The user switched the live camera on in the chat: you can see what they are showing. " +
         "The latest frame is attached to their request as a `[camera observation]`. " +
         "Call `camera_capture(reason, note?, wait_ms?)` for a fresh frame when the image is blurry, dark, " +
         "covered or the scene changed, or when you need a closer look. Limits: up to 2 retakes per user request, " +

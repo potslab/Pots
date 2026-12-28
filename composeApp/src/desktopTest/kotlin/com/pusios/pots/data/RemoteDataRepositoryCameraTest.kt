@@ -208,7 +208,7 @@ class RemoteDataRepositoryCameraTest {
             nowMs = { 0L },
         )
         controller.bindGateway(FakeCameraGateway())
-        controller.setHandsFreeActive(true)
+        controller.setChatActive(true)
         controller.toggle()
         return controller
     }

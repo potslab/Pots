@@ -198,8 +198,8 @@ fun buildAgentToolSet(
 
 /**
  * Whether `camera_capture` is offered to the model in this turn: only while the user
- * switched the live camera on (it can only be on inside active Hands-Free) and the tool
- * switch is enabled.
+ * switched the live camera on in the chat (plain chat or Hands-Free) and the tool switch
+ * is enabled.
  */
 internal fun shouldOfferCameraTool(
     cameraController: com.pusios.pots.camera.HandsFreeCameraController?,

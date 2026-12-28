@@ -127,7 +127,7 @@ internal fun TopBar(
     navigationTabBar: (@Composable () -> Unit)? = null,
     handsFreeStatus: HandsFreeStatus? = null,
     onToggleHandsFree: (() -> Unit)? = null,
-    /** Live camera of the Hands-Free mode; the button appears only while Hands-Free is active. */
+    /** Live camera of the chat: the button is shown whenever the platform supports a camera. */
     cameraState: HandsFreeCameraState? = null,
     onToggleCamera: (() -> Unit)? = null,
     onSelectCameraLens: ((CameraLens) -> Unit)? = null,
@@ -167,8 +167,6 @@ internal fun TopBar(
                 HandsFreeButton(status = handsFreeStatus, onClick = onToggleHandsFree)
             }
             if (
-                handsFreeStatus != null &&
-                handsFreeStatus != HandsFreeStatus.Idle &&
                 cameraState != null &&
                 cameraState.supported &&
                 onToggleCamera != null &&
@@ -455,7 +453,7 @@ private fun HandsFreeButton(
 }
 
 /**
- * Live camera toggle for the active Hands-Free mode.
+ * Live camera toggle of the chat (plain chat and Hands-Free alike).
  *
  * Tap switches the camera on or off. A long press opens the lens menu (back / front, the
  * current one marked); with the camera off the menu opens on a hint row instead of silently

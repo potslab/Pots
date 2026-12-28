@@ -27,7 +27,7 @@ class HandsFreeCameraControllerTest {
     private fun TestScope.createController(
         gateway: CameraGateway = FakeCameraGateway(),
         initialLens: CameraLens = CameraLens.Back,
-        handsFreeActive: Boolean = true,
+        chatActive: Boolean = true,
         requestTimeoutMs: Long = HandsFreeCameraController.DEFAULT_REQUEST_TIMEOUT_MS,
     ): HandsFreeCameraController {
         val controller = HandsFreeCameraController(
@@ -38,7 +38,7 @@ class HandsFreeCameraControllerTest {
             nowMs = { now },
         )
         controller.bindGateway(gateway)
-        controller.setHandsFreeActive(handsFreeActive)
+        controller.setChatActive(chatActive)
         return controller
     }
 
@@ -102,9 +102,9 @@ class HandsFreeCameraControllerTest {
     }
 
     @Test
-    fun `camera cannot be enabled outside hands-free`() = runTest(dispatcher) {
+    fun `camera cannot be enabled while the chat screen is not active`() = runTest(dispatcher) {
         val gateway = FakeCameraGateway()
-        val controller = createController(gateway, handsFreeActive = false)
+        val controller = createController(gateway, chatActive = false)
 
         controller.toggle()
         runCurrent()
@@ -114,16 +114,47 @@ class HandsFreeCameraControllerTest {
     }
 
     @Test
-    fun `leaving hands-free switches the camera off and releases it`() = runTest(dispatcher) {
+    fun `leaving the chat screen switches the camera off and releases it`() = runTest(dispatcher) {
         val gateway = FakeCameraGateway()
         val controller = createController(gateway)
         controller.toggle()
         runCurrent()
 
-        controller.setHandsFreeActive(false)
+        controller.setChatActive(false)
 
         assertFalse(controller.state.value.enabled)
         assertEquals(1, gateway.stops)
+    }
+
+    @Test
+    fun `leaving the chat screen cancels an enable that has not finished yet`() = runTest(dispatcher) {
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway)
+
+        controller.toggle()
+        controller.setChatActive(false)
+        runCurrent()
+
+        assertFalse(controller.state.value.enabled)
+        assertTrue(gateway.started.isEmpty())
+    }
+
+    @Test
+    fun `plain chat with the screen alive enables the camera and serves the send path and the agent`() = runTest(dispatcher) {
+        // No hands-free anywhere: the only gate is the chat screen being on screen.
+        val gateway = FakeCameraGateway()
+        val controller = createController(gateway, chatActive = true)
+        gateway.queued += sharpImage(tag = 1)
+        gateway.queued += sharpImage(tag = 2)
+
+        controller.toggle()
+        runCurrent()
+
+        assertTrue(controller.state.value.enabled)
+        assertIs<CameraCaptureResult.Attached>(controller.captureForRequest())
+        now = 3_000L
+        assertIs<CameraCaptureResult.Attached>(controller.captureByAgent("посмотри"))
+        assertEquals(2, gateway.captures)
     }
 
     @Test
@@ -367,7 +398,7 @@ class HandsFreeCameraControllerTest {
     }
 
     @Test
-    fun `agent capture requires an enabled camera in active hands-free`() = runTest(dispatcher) {
+    fun `agent capture requires an enabled camera on an active chat screen`() = runTest(dispatcher) {
         val gateway = FakeCameraGateway()
         val controller = createController(gateway)
 
@@ -377,9 +408,9 @@ class HandsFreeCameraControllerTest {
 
         controller.toggle()
         runCurrent()
-        controller.setHandsFreeActive(false)
-        val leftMode = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("нужно посмотреть"))
-        assertEquals(CameraError.NotAvailable, leftMode.error)
+        controller.setChatActive(false)
+        val leftScreen = assertIs<CameraCaptureResult.Failed>(controller.captureByAgent("нужно посмотреть"))
+        assertEquals(CameraError.NotAvailable, leftScreen.error)
         assertEquals(0, gateway.captures)
     }
 
