@@ -42,13 +42,25 @@ class AdbGate(val confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT_SECONDS.sec
     private var deferred: CompletableDeferred<Boolean>? = null
 
     override suspend fun confirm(tool: String, summary: String): Boolean {
-        if (coroutineContext[HeadlessRunElement] != null) return false
+        if (coroutineContext[HeadlessRunElement] != null) {
+            PotsAdbLog.step("gate", "confirm headless: $tool")
+            return false
+        }
         val request = AdbConfirmRequest(Uuid.random().toString(), tool, summary.take(SUMMARY_LIMIT))
         _pending.value = request
+        // Masks again here: callers already mask their summaries, and the gate is the last place
+        // every gated action passes through before a line lands in the persistent log.
+        PotsAdbLog.step("gate", "confirm requested: $tool — ${maskAdbSecrets(request.summary)}")
         val waiting = CompletableDeferred<Boolean>()
         deferred = waiting
         try {
-            return withTimeoutOrNull(confirmTimeout) { waiting.await() } ?: false
+            val allowed = withTimeoutOrNull(confirmTimeout) { waiting.await() }
+            when {
+                allowed == null -> PotsAdbLog.step("gate", "confirm timeout: $tool")
+                allowed -> PotsAdbLog.step("gate", "confirm allowed: $tool")
+                else -> PotsAdbLog.step("gate", "confirm denied: $tool")
+            }
+            return allowed ?: false
         } finally {
             if (_pending.value?.id == request.id) _pending.value = null
             deferred = null

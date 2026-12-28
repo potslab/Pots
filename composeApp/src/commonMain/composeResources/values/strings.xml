@@ -1459,6 +1459,11 @@
     <string name="adb_status_error">Error: %1$s</string>
     <string name="adb_diagnostics_title">ADB log</string>
     <string name="adb_diagnostics_empty">Nothing logged yet — press «Diagnose» or «Connect».</string>
+    <string name="adb_diagnostics_note">The last 200 steps are saved in the app\'s private adb/adb-log.txt, so the previous session is still here after a restart. The same lines are in logcat: adb logcat -s PotsAdb.</string>
+    <string name="adb_confirm_title">ADB action</string>
+    <string name="adb_confirm_tool">Tool: %1$s</string>
+    <string name="adb_confirm_allow">Allow</string>
+    <string name="adb_confirm_deny">Deny</string>
     <string name="adb_tv_steps">TV steps: 1) enable «Network debugging» in Developer options (on Android 11 TVs «USB debugging» is enough, the port 5555 is always up); 2) connect once and, when the dialog appears on the TV, tick «Always allow from this computer» and press «Allow» — without the tick the TV asks again after every reconnect; 3) never press «Revoke USB debugging authorizations» unless you want to start over.</string>
     <string name="adb_diag_auth_required">The port answers as ADB and waits for you to confirm this phone\'s key on the device.</string>
     <string name="adb_diag_tls_required">The port is a wireless-debugging TLS daemon: pair it with the six-digit code first.</string>

@@ -22,6 +22,7 @@ import com.pusios.pots.adb.AdbException
 import com.pusios.pots.adb.AdbPairResult
 import com.pusios.pots.adb.AdbProbeResult
 import com.pusios.pots.adb.AdbTimeouts
+import com.pusios.pots.adb.PotsAdbLog
 import com.pusios.pots.adb.adbDeviceId
 import com.pusios.pots.adb.adbProbeSummary
 import com.pusios.pots.adb.isPrivateAdbHost
@@ -282,8 +283,8 @@ class AdbSettingsViewModel(
      * Pairs with the code the owner typed, then connects to the endpoint.
      *
      * The pairing port is a separate, short-lived one that the device shows next to the code; the
-     * connect port is the one from the wireless-debugging screen. Pairing success is what makes the
-     * device trusted — nothing else in the app sets that flag.
+     * connect port is the one from the wireless-debugging screen. Pairing success marks the device
+     * trusted itself; a legacy device becomes trusted when its connect succeeds (see [connect]).
      */
     fun onPairAndConnect() {
         val current = _state.value
@@ -455,11 +456,16 @@ class AdbSettingsViewModel(
                 setStatus(device.id, AdbDeviceStatus(AdbDeviceState.ERROR, "no answer"))
                 AdbNotice.NoAnswer(device.endpoint)
             } else {
+                // The device accepted this phone's key (the owner pressed «Allow» on the TV, or it
+                // already knew the key): record it as trusted so changing commands are gated
+                // instead of refused as read-only. A failed connect leaves the flag untouched.
+                store.setTrusted(device.id, true)
                 store.touch(
                     device.id,
                     lastModel = backend.readProductModelOrNull(device.host, device.port),
                     lastSeenEpochMs = Clock.System.now().toEpochMilliseconds(),
                 )
+                PotsAdbLog.step("connect", "${device.endpoint} authorized; trusted=true")
                 AdbNotice.Connected(device.endpoint)
             }
         } catch (cancelled: CancellationException) {

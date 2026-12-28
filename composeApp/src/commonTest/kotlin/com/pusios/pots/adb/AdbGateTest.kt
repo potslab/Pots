@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 class AdbGateTest {
@@ -57,5 +58,58 @@ class AdbGateTest {
         assertNotNull(gate.pending.value, "a stale answer must not clear the pending request")
         gate.respond(assertNotNull(gate.pending.value).id, allowed = false)
         assertEquals(false, call.await())
+    }
+
+    @Test
+    fun theGateLogsTheRequestAndTheAllowForTheLastSession() = runTest {
+        PotsAdbLog.clear()
+        val gate = AdbGate()
+        val call = async { gate.confirm("adb_shell", "Run on TV: settings put global x 1") }
+        runCurrent()
+        assertTrue(
+            PotsAdbLog.snapshot().any { line ->
+                line.step == "gate" && line.message.contains("confirm requested") && line.message.contains("adb_shell")
+            },
+            "the request must be in the step log: ${PotsAdbLog.snapshot()}",
+        )
+        gate.respond(assertNotNull(gate.pending.value).id, allowed = true)
+        assertEquals(true, call.await())
+        assertTrue(PotsAdbLog.snapshot().any { line -> line.message.contains("confirm allowed: adb_shell") })
+        PotsAdbLog.clear()
+    }
+
+    @Test
+    fun theGateLogsDenialTimeoutAndHeadlessRefusals() = runTest {
+        PotsAdbLog.clear()
+        val deniedGate = AdbGate()
+        val denied = async { deniedGate.confirm("adb_uninstall", "Uninstall com.example.app") }
+        runCurrent()
+        deniedGate.respond(assertNotNull(deniedGate.pending.value).id, allowed = false)
+        assertEquals(false, denied.await())
+        assertTrue(PotsAdbLog.snapshot().any { line -> line.message.contains("confirm denied: adb_uninstall") })
+
+        PotsAdbLog.clear()
+        val headless = AdbGate()
+        withTimeout(2.seconds) {
+            withContext(HeadlessRunElement()) { headless.confirm("adb_install", "Install an APK") }
+        }
+        assertTrue(PotsAdbLog.snapshot().any { line -> line.message.contains("confirm headless: adb_install") })
+
+        PotsAdbLog.clear()
+        val timeoutGate = AdbGate(confirmTimeout = 1.seconds)
+        assertEquals(false, timeoutGate.confirm("adb_shell", "Run: id"))
+        assertTrue(PotsAdbLog.snapshot().any { line -> line.message.contains("confirm timeout: adb_shell") })
+        PotsAdbLog.clear()
+    }
+
+    @Test
+    fun theGateMasksSecretsInTheLoggedSummary() = runTest {
+        PotsAdbLog.clear()
+        val gate = AdbGate(confirmTimeout = 1.seconds)
+        gate.confirm("adb_shell", "Run: curl token=SECRET-VALUE http://x")
+        val logged = PotsAdbLog.snapshot().joinToString("\n") { line -> line.toString() }
+        assertFalse(logged.contains("SECRET-VALUE"))
+        assertTrue(logged.contains("***"))
+        PotsAdbLog.clear()
     }
 }

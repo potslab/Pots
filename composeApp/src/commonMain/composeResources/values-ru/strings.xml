@@ -1460,6 +1460,11 @@
     <string name="adb_status_error">Ошибка: %1$s</string>
     <string name="adb_diagnostics_title">Лог ADB</string>
     <string name="adb_diagnostics_empty">Пока пусто — нажмите «Диагностика» или «Подключить».</string>
+    <string name="adb_diagnostics_note">Последние 200 шагов сохраняются в приватном файле приложения adb/adb-log.txt, поэтому прошлая сессия видна и после перезапуска. Эти же строки есть в logcat: adb logcat -s PotsAdb.</string>
+    <string name="adb_confirm_title">Действие ADB</string>
+    <string name="adb_confirm_tool">Инструмент: %1$s</string>
+    <string name="adb_confirm_allow">Разрешить</string>
+    <string name="adb_confirm_deny">Отклонить</string>
     <string name="adb_tv_steps">Шаги для телевизора: 1) включите «Отладку по сети» в настройках разработчика (на Android 11 достаточно «Отладки по USB», порт 5555 поднят всегда); 2) подключитесь один раз и, когда на ТВ появится диалог, отметьте «Всегда разрешать с этого компьютера» и нажмите «Разрешить» — без галочки ТВ спрашивает заново после каждого переподключения; 3) не нажимайте «Отозвать авторизацию отладки по USB», если не хотите начинать заново.</string>
     <string name="adb_diag_auth_required">Порт отвечает как ADB и ждёт, пока вы подтвердите ключ этого телефона на устройстве.</string>
     <string name="adb_diag_tls_required">Это TLS-демон отладки по сети: сначала сопрягите его шестизначным кодом.</string>

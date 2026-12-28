@@ -229,14 +229,65 @@ class AdbToolsTest {
     }
 
     @Test
-    fun connectGatesANewEndpointAndStoresItUntrusted() = runTest {
+    fun connectGatesANewEndpointAndMarksItTrustedOnceTheDeviceAcceptsTheKey() = runTest {
         val fixture = Fixture(devices = emptyList())
         val result = fixture.run("adb_connect", mapOf("endpoint" to "192.168.1.77:5555"))
         assertEquals(true, result["success"])
         assertEquals("adb_connect", fixture.gate.calls.single().first)
         val stored = fixture.store.all().single()
         assertEquals("192.168.1.77:5555", stored.id)
+        assertTrue(stored.trusted)
+        assertEquals(true, result["trusted"])
+    }
+
+    @Test
+    fun connectOfANewEndpointThatNeverAcceptedTheKeyStaysUntrusted() = runTest {
+        val fixture = Fixture(devices = emptyList())
+        fixture.backend.connectFailure = AdbException(
+            AdbErrorKind.TIMEOUT,
+            "the device did not confirm the connection within 120s",
+        )
+        val result = fixture.run("adb_connect", mapOf("endpoint" to "192.168.1.77:5555"))
+        assertEquals(false, result["success"])
+        val stored = fixture.store.all().single()
         assertFalse(stored.trusted)
+    }
+
+    @Test
+    fun connectByTheEndpointOfAKnownTrustedDeviceDoesNotAskAndKeepsTrust() = runTest {
+        // A TV the owner already added, passed by address instead of device_id: it is the same
+        // device, so no "add a new device" confirmation and no trusted=false overwrite.
+        val fixture = Fixture()
+        val result = fixture.run("adb_connect", mapOf("endpoint" to TEST_DEVICE.endpoint))
+        assertEquals(true, result["success"])
+        assertEquals(TEST_DEVICE.id, result["device_id"])
+        assertEquals(true, result["trusted"])
+        assertTrue(fixture.gate.calls.isEmpty())
+        val stored = fixture.store.all().single()
+        assertEquals(TEST_DEVICE.id, stored.id)
+        assertTrue(stored.trusted)
+        // Already trusted: the short deadline, not the two-minute first-contact window.
+        assertEquals(listOf(false), fixture.backend.firstContacts)
+    }
+
+    @Test
+    fun writeCommandOnATvThatAcceptedTheKeyReachesTheGateAfterConnect() = runTest {
+        // After the TV answer «Allow», the device is trusted; a changing command is then gated
+        // instead of refused as read-only before it ever reaches the TV.
+        val untrusted = TEST_DEVICE.copy(trusted = false)
+        val fixture = Fixture(devices = listOf(untrusted), gateAllowed = false)
+        val connected = fixture.run("adb_connect", mapOf("device_id" to TEST_DEVICE.id))
+        assertEquals(true, connected["success"])
+        assertTrue(fixture.store.all().single().trusted)
+
+        val result = fixture.run(
+            "adb_shell",
+            mapOf("device_id" to TEST_DEVICE.id, "command" to "settings put global window_animation_scale 0.5"),
+        )
+        assertEquals(false, result["success"])
+        assertEquals("denied by user", result["error"])
+        assertEquals(listOf("adb_shell"), fixture.gate.calls.map { it.first })
+        assertTrue(fixture.backend.shellCalls.none { command -> command.contains("settings put") })
     }
 
     @Test
@@ -352,6 +403,25 @@ class AdbToolsTest {
             val result = withTimeout(tool.timeout) { tool.execute(args) } as Map<String, Any>
             assertEquals(true, result["success"], "$name must survive a 60 s answer")
         }
+    }
+
+    @Test
+    fun untrustedRefusalAndConnectResultAreLoggedForTheLastSession() = runTest {
+        PotsAdbLog.clear()
+        val untrusted = TEST_DEVICE.copy(trusted = false)
+        val fixture = Fixture(devices = listOf(untrusted))
+        fixture.run("adb_shell", mapOf("device_id" to TEST_DEVICE.id, "command" to "settings put global x 1"))
+        assertTrue(
+            PotsAdbLog.snapshot().any { line ->
+                line.message.contains("untrusted refusal") && line.message.contains(TEST_DEVICE.id)
+            },
+            "the refusal must be in the step log: ${PotsAdbLog.snapshot()}",
+        )
+
+        PotsAdbLog.clear()
+        fixture.run("adb_connect", mapOf("device_id" to TEST_DEVICE.id))
+        assertTrue(PotsAdbLog.snapshot().any { line -> line.step == "connect" && line.message.contains("trusted=true") })
+        PotsAdbLog.clear()
     }
 
     @Test

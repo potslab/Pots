@@ -2,6 +2,7 @@ package com.pusios.pots.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pusios.pots.adb.AdbGate
 import com.pusios.pots.camera.CameraCaptureResult
 import com.pusios.pots.camera.CameraDeadline
 import com.pusios.pots.camera.CameraFrame
@@ -122,6 +123,9 @@ class ChatViewModel(
     // Live camera of the Hands-Free mode: when the user switched it on, every sent request
     // carries a fresh frame within ~1.2 s; a failure never blocks the send.
     private val cameraController: HandsFreeCameraController? = null,
+    // Android-only per-action confirmation gate for the ADB tools; null on desktop and previews,
+    // where no ADB dialog is ever shown.
+    private val adbGate: AdbGate? = null,
 ) : ViewModel() {
 
     private val actions = ChatActions(
@@ -136,6 +140,7 @@ class ChatViewModel(
         regenerate = ::regenerate,
         cancel = ::cancel,
         respondBackendApproval = ::respondBackendApproval,
+        respondAdbConfirm = ::respondAdbConfirm,
         selectService = ::selectService,
         activateAgentProfile = ::activateAgentProfile,
         loadConversation = ::loadConversation,
@@ -235,6 +240,15 @@ class ChatViewModel(
         viewModelScope.launch {
             dataRepository.observeBackendApproval().collect { request ->
                 _state.update { it.copy(pendingBackendApproval = request) }
+            }
+        }
+        // An ADB action is blocked in AdbGate until the owner answers this request; follow the gate
+        // so the dialog appears the moment it asks and closes when it is answered or times out.
+        adbGate?.let { gate ->
+            viewModelScope.launch {
+                gate.pending.collect { request ->
+                    _state.update { it.copy(pendingAdbConfirm = request) }
+                }
             }
         }
         // The character's look can change from the settings while the chat is
@@ -869,6 +883,16 @@ class ChatViewModel(
         viewModelScope.launch(backgroundDispatcher) {
             dataRepository.respondBackendApproval(requestId, choice)
         }
+    }
+
+    /**
+     * The owner's answer to an ADB confirmation. Closing the dialog is a denial, so this is the
+     * only path: the gate's waiting call gets the answer at once (no 120 s wait), and a stale
+     * request id is ignored by the gate itself.
+     */
+    private fun respondAdbConfirm(requestId: String, allowed: Boolean) {
+        _state.update { it.copy(pendingAdbConfirm = null) }
+        adbGate?.respond(requestId, allowed)
     }
 
     private fun selectService(instanceId: String) {
