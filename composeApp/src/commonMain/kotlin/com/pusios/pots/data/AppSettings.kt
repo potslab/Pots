@@ -719,7 +719,7 @@ class AppSettings(internal val settings: Settings) {
         val normalized = id.trim().ifBlank { AgentPersonaPresets.ASSISTANT }
         updateActiveAgentProfile {
             val base = copy(personaId = normalized)
-            // The «Сисадмин» character ships with its five profile skills: make sure they are
+            // The «Сисадмин» character ships with its seven profile skills: make sure they are
             // enabled when the user switched a profile that already has an explicit skill
             // selection. An untouched selection means "all installed", so nothing is added there.
             if (normalized == AgentPersonaPresets.SYSADMIN && skillSelectionConfigured) {
