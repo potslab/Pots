@@ -367,8 +367,12 @@ class ChatViewModel(
         }
         syncCrowdTicker()
         if (!enabled) {
-            // Off is the kill switch: the cancelled cards of the aborted queue must not pile up
-            // and greet the user as fresh results after the mode is switched back on.
+            // Off is the kill switch: a main turn that was already waiting on the debounce is
+            // cancelled too, or a result delivered a moment before the switch would still wake
+            // the main agent (and speak in Hands-Free) with the mode already off.
+            crowdAutoTurn.cancel()
+            // The cancelled cards of the aborted queue must not pile up and greet the user as
+            // fresh results after the mode is switched back on.
             viewModelScope.launch(backgroundDispatcher) {
                 crowdDeliveryMutex.withLock { discardCrowdResults() }
             }

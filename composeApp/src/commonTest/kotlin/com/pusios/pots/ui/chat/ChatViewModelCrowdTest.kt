@@ -293,6 +293,36 @@ class ChatViewModelCrowdTest {
     }
 
     @Test
+    fun `turning the crowd off cancels a main turn already waiting on the debounce`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.RUNNING, startedAt = now)))
+            runCurrent()
+
+            val finished = task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now)
+            fakeRepository.setCrowdTasks(listOf(finished))
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            runCurrent()
+            assertEquals(listOf("t1"), fakeRepository.appendedCrowdResults)
+
+            // the kill switch flips while the automatic turn is still inside the debounce window
+            fakeRepository.setCrowdSettings(CrowdSettings(enabled = false))
+            fakeRepository.setCrowdTasks(
+                listOf(task("t1", CrowdTaskStatus.CANCELLED, startedAt = now, finishedAt = now).copy(cancelRequested = true)),
+            )
+            runCurrent()
+
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS + 100)
+            runCurrent()
+
+            assertFalse(viewModel.state.value.crowdEnabled)
+            // with the mode off the waiting reaction is gone: the main agent is not woken by it
+            assertEquals(0, fakeRepository.askCalls.size)
+        }
+    }
+
+    @Test
     fun `cancelling from the circle details reaches the repository`() {
         fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
         runCrowdTest { viewModel ->

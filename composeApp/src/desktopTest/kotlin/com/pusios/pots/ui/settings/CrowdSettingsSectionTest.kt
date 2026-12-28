@@ -8,9 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +41,7 @@ import pots.composeapp.generated.resources.settings_crowd_timeout
 import pots.composeapp.generated.resources.settings_crowd_timeout_value
 import pots.composeapp.generated.resources.settings_crowd_use_profiles
 import pots.composeapp.generated.resources.settings_crowd_use_profiles_description
+import pots.composeapp.generated.resources.settings_crowd_use_profiles_empty
 import pots.composeapp.generated.resources.settings_soul_save
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +107,34 @@ class CrowdSettingsSectionTest {
             text(Res.string.settings_crowd_use_profiles_description, "Потсик, Инженер"),
         ).assertExists()
         onNodeWithText(text(Res.string.settings_crowd_use_profiles)).assertExists()
+    }
+
+    @Test
+    fun `with no profiles configured the section explains it instead of offering a switch`() = runComposeUiTest {
+        setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    CrowdSettingsSection(
+                        settings = CrowdSettings(enabled = true, useProfiles = true),
+                        profiles = emptyList(),
+                        baseTuning = AgentTuning.Default,
+                        onChange = {},
+                        onResetSubPrompt = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText(text(Res.string.settings_crowd_use_profiles)).assertExists()
+        onNodeWithText(
+            text(
+                Res.string.settings_crowd_use_profiles_description,
+                text(Res.string.settings_crowd_use_profiles_empty),
+            ),
+        ).assertExists()
+        // only the master switch row is clickable; the profile row is plain text with nothing to pick
+        onNodeWithText(text(Res.string.settings_crowd)).assert(hasClickAction())
+        onNodeWithText(text(Res.string.settings_crowd_use_profiles))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
     }
 
     @Test

@@ -30,6 +30,7 @@ import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.crowd_details_brief
 import pots.composeapp.generated.resources.crowd_details_cancel
+import pots.composeapp.generated.resources.crowd_details_cancel_requested
 import pots.composeapp.generated.resources.crowd_details_close
 import pots.composeapp.generated.resources.crowd_details_error
 import pots.composeapp.generated.resources.crowd_details_no_profile
@@ -182,6 +183,26 @@ class SubagentStripComposeTest {
         assertEquals("a", cancelled)
         onNodeWithText(text(Res.string.crowd_details_close)).performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `the details of a task whose cancellation was already requested report that state`() = runComposeUiTest {
+        var cancelled = false
+        val stopping = task("c", CrowdTaskStatus.RUNNING, startedAt = now - 5_000).copy(cancelRequested = true)
+        setContent {
+            MaterialTheme {
+                SubagentDetailsContent(
+                    task = stopping,
+                    nowMs = now,
+                    onCancel = { cancelled = true },
+                    onDismiss = {},
+                )
+            }
+        }
+        onNodeWithText(text(Res.string.crowd_details_cancel_requested)).assertIsDisplayed()
+        // a second press would change nothing: no live cancel button is offered
+        onAllNodesWithText(text(Res.string.crowd_details_cancel)).assertCountEquals(0)
+        assertTrue(!cancelled)
     }
 
     @Test

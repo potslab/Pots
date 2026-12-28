@@ -46,6 +46,7 @@ import org.jetbrains.compose.resources.stringResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.crowd_details_brief
 import pots.composeapp.generated.resources.crowd_details_cancel
+import pots.composeapp.generated.resources.crowd_details_cancel_requested
 import pots.composeapp.generated.resources.crowd_details_close
 import pots.composeapp.generated.resources.crowd_details_error
 import pots.composeapp.generated.resources.crowd_details_no_profile
@@ -314,8 +315,16 @@ internal fun SubagentDetailsContent(
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!task.status.isTerminal) {
-                TextButton(onClick = onCancel, modifier = Modifier.handCursor()) {
-                    Text(stringResource(Res.string.crowd_details_cancel))
+                if (task.cancelRequested) {
+                    // The cancel was accepted and the dispatcher is stopping the task: a second
+                    // press would change nothing, so the row reports the state instead.
+                    TextButton(onClick = {}, enabled = false) {
+                        Text(stringResource(Res.string.crowd_details_cancel_requested))
+                    }
+                } else {
+                    TextButton(onClick = onCancel, modifier = Modifier.handCursor()) {
+                        Text(stringResource(Res.string.crowd_details_cancel))
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))

@@ -102,12 +102,29 @@ internal fun CrowdSettingsSection(
         } else {
             profiles.joinToString(", ") { it.name }
         }
-        ToggleableHeadline(
-            title = stringResource(Res.string.settings_crowd_use_profiles),
-            description = stringResource(Res.string.settings_crowd_use_profiles_description, profileNames),
-            checked = settings.useProfiles,
-            onCheckedChange = { onChange(settings.copy(useProfiles = it)) },
-        )
+        val profilesDescription = stringResource(Res.string.settings_crowd_use_profiles_description, profileNames)
+        if (profiles.isEmpty()) {
+            // Nothing to pick from: a switch here would promise a choice that does not exist.
+            // Sub-agents fall back to the main agent's profile snapshot (spec §4 п.3).
+            Text(
+                text = stringResource(Res.string.settings_crowd_use_profiles),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = profilesDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        } else {
+            ToggleableHeadline(
+                title = stringResource(Res.string.settings_crowd_use_profiles),
+                description = profilesDescription,
+                checked = settings.useProfiles,
+                onCheckedChange = { onChange(settings.copy(useProfiles = it)) },
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
         HorizontalDivider()

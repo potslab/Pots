@@ -1,5 +1,6 @@
 package com.pusios.pots.data
 
+import com.pusios.pots.inference.InferenceMessage
 import com.pusios.pots.inference.LocalContextOverflowException
 import com.pusios.pots.ui.chat.History
 
@@ -56,7 +57,9 @@ fun localPromptBudgetCharsFor(contextTokens: Int): Int = if (contextTokens <= 0)
  * into "shorten the message or raise the context".
  *
  * Tool rows are filtered out rather than trimmed: the local engine sends only user and assistant
- * turns anyway, so a partially kept tool round could never be replayed.
+ * turns anyway, so a partially kept tool round could never be replayed. A sub-agent result is
+ * kept: it is the only place the on-device main can read what a finished sub-agent came back
+ * with, and dropping it here would run an automatic turn over an empty observation.
  *
  * The budget is `(contextTokens - LOCAL_RESPONSE_RESERVE_TOKENS) * LOCAL_CHARS_PER_TOKEN` minus
  * everything else that rides in the same window: [systemPromptChars] and [toolSchemaChars]. The
@@ -70,7 +73,9 @@ internal fun trimLocalChatHistory(
     systemPromptChars: Int,
     toolSchemaChars: Int = 0,
 ): List<History> {
-    val conversational = messages.filter { it.role == History.Role.USER || it.role == History.Role.ASSISTANT }
+    val conversational = messages.filter {
+        it.role == History.Role.USER || it.role == History.Role.ASSISTANT || it.role == History.Role.SUBAGENT_RESULT
+    }
     if (contextTokens <= 0) return conversational
 
     val lastUserIndex = conversational.indexOfLast { it.role == History.Role.USER }
@@ -90,4 +95,20 @@ internal fun trimLocalChatHistory(
         used += message.content.length
     }
     return kept
+}
+
+/**
+ * Turns trimmed history rows into the user/assistant turns the on-device engine speaks.
+ *
+ * A sub-agent result is an observation for the main agent, not a reply of the user, but the
+ * local engine knows only `user` and `assistant`, so it goes on the user side — the same side
+ * the remote providers get. Tool rows stay out: they are not part of this protocol.
+ */
+internal fun localInferenceMessages(messages: List<History>): List<InferenceMessage> = messages.mapNotNull { msg ->
+    when (msg.role) {
+        History.Role.USER -> InferenceMessage(role = "user", content = msg.content, attachments = msg.attachments)
+        History.Role.SUBAGENT_RESULT -> InferenceMessage(role = "user", content = msg.content)
+        History.Role.ASSISTANT -> InferenceMessage(role = "assistant", content = msg.content)
+        else -> null
+    }
 }

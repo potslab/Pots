@@ -84,6 +84,27 @@ class LocalChatContextTest {
         }
     }
 
+    private fun subagentResult(content: String) = History(role = History.Role.SUBAGENT_RESULT, content = content)
+
+    @Test
+    fun `a sub-agent result survives trimming and reaches the on-device engine as a user turn`() {
+        val messages = listOf(
+            user("собери отчёт"),
+            assistant("взял в работу"),
+            subagentResult("subagent_result\ntask_id: t1\n---\nотчёт готов"),
+            user("спасибо"),
+        )
+
+        val trimmed = trimLocalChatHistory(messages, contextTokens = 4_096, systemPromptChars = 1_000)
+        // The observation is part of the conversational history: the main agent has nowhere else
+        // to read it, and the on-device engine speaks only user/assistant turns.
+        assertEquals(messages, trimmed)
+
+        val inference = localInferenceMessages(trimmed)
+        assertEquals(listOf("user", "assistant", "user", "user"), inference.map { it.role })
+        assertEquals(messages[2].content, inference[2].content)
+    }
+
     @Test
     fun `tool rows are not replayed`() {
         val messages = listOf(

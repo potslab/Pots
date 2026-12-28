@@ -53,7 +53,6 @@ import com.pusios.pots.httpClient
 import com.pusios.pots.inference.DownloadError
 import com.pusios.pots.inference.DownloadedModel
 import com.pusios.pots.inference.EngineState
-import com.pusios.pots.inference.InferenceMessage
 import com.pusios.pots.inference.LocalEmptyResponseException
 import com.pusios.pots.inference.LocalInferenceEngine
 import com.pusios.pots.inference.LocalInferenceException
@@ -1013,13 +1012,7 @@ class RemoteDataRepository(
             toolSchemaChars = localTools.sumOf { it.descriptionJsonString.length },
         )
 
-        val inferenceMessages = trimmedMessages.mapNotNull { msg ->
-            when (msg.role) {
-                History.Role.USER -> InferenceMessage(role = "user", content = msg.content, attachments = msg.attachments)
-                History.Role.ASSISTANT -> InferenceMessage(role = "assistant", content = msg.content)
-                else -> null
-            }
-        }
+        val inferenceMessages = localInferenceMessages(trimmedMessages)
 
         var toolsDropped = false
         val result = try {
