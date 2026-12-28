@@ -1,6 +1,10 @@
 package com.pusios.pots.devicecontrol
 
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -23,6 +27,7 @@ object DeviceProvisionedPackage {
     const val README_ENTRY = "README.txt"
     const val LINUX_WRAPPER = "install-from-package.sh"
     const val WINDOWS_WRAPPER = "install-from-package.ps1"
+    private const val COPY_BUFFER_BYTES = 64 * 1024
 
     /** Name of the file the share serves (and the signed manifest commits to). */
     fun servedFilename(
@@ -66,6 +71,79 @@ object DeviceProvisionedPackage {
         }
     }
 
+    /**
+     * Builds the served package for a Linux or Windows [record] into [target], streaming both the
+     * catalogued payload and the ZIP: the installer is copied in chunks while its size and SHA-256
+     * are checked against the catalog, so an Android controller never holds a 30–40 MB package in
+     * a `ByteArray`. A partial file is deleted on any failure or catalog mismatch.
+     */
+    fun buildToFile(
+        record: DeviceArtifactFile,
+        provisioning: DeviceProvisioning,
+        version: String = "",
+        target: File,
+        openPayload: () -> InputStream,
+    ): File {
+        val os = DeviceOs.fromWire(record.os) ?: throw DeviceArtifactException("unsupported artifact OS '${record.os}'")
+        val wrapper =
+            when (os) {
+                DeviceOs.Linux -> {
+                    requireKind(record, setOf("tar.gz"), "Linux")
+                    linuxWrapper(record.filename)
+                }
+
+                DeviceOs.Windows -> {
+                    requireKind(record, setOf("zip"), "Windows")
+                    windowsWrapper(record.filename)
+                }
+
+                DeviceOs.MacOS -> throw DeviceArtifactException("macOS packages are not supported in 3.26")
+
+                DeviceOs.Android -> throw DeviceArtifactException("Android packages are served as the APK itself")
+            }
+        target.parentFile?.mkdirs()
+        val part = File(target.parentFile, "${target.name}.part")
+        part.delete()
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            ZipOutputStream(BufferedOutputStream(part.outputStream())).use { zip ->
+                putEntry(zip, PROVISIONING_ENTRY, provisioningJson(provisioning))
+                val entry = ZipEntry(record.filename).apply { time = 0L }
+                zip.putNextEntry(entry)
+                openPayload().use { input ->
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        digest.update(buffer, 0, read)
+                        zip.write(buffer, 0, read)
+                        total += read
+                    }
+                }
+                zip.closeEntry()
+                // The catalog owns the expected bytes: a tampered or half-copied package is refused
+                // before the wrapper script and README are committed to the ZIP.
+                if (total != record.size || DeviceCrypto.toHex(digest.digest()) != record.sha256) {
+                    throw DeviceArtifactException("payload ${record.filename} does not match its catalog entry")
+                }
+                putEntry(zip, wrapper.first, wrapper.second.encodeToByteArray())
+                putEntry(zip, README_ENTRY, readme(record).encodeToByteArray())
+            }
+            if (target.exists() && !target.delete()) {
+                throw DeviceArtifactException("cannot replace ${target.absolutePath}")
+            }
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            return target
+        } catch (e: Exception) {
+            part.delete()
+            throw e
+        }
+    }
+
     private fun requireKind(
         record: DeviceArtifactFile,
         allowed: Set<String>,
@@ -76,6 +154,20 @@ object DeviceProvisionedPackage {
         }
     }
 
+    private fun provisioningJson(provisioning: DeviceProvisioning): ByteArray = DeviceControlJson.json.encodeToString(DeviceProvisioning.serializer(), provisioning).encodeToByteArray()
+
+    private fun putEntry(
+        zip: ZipOutputStream,
+        name: String,
+        content: ByteArray,
+    ) {
+        val entry = ZipEntry(name)
+        entry.time = 0L
+        zip.putNextEntry(entry)
+        zip.write(content)
+        zip.closeEntry()
+    }
+
     private fun bundleZip(
         record: DeviceArtifactFile,
         payload: ByteArray,
@@ -84,23 +176,10 @@ object DeviceProvisionedPackage {
     ): ByteArray {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { zip ->
-            fun put(
-                name: String,
-                content: ByteArray,
-            ) {
-                val entry = ZipEntry(name)
-                entry.time = 0L
-                zip.putNextEntry(entry)
-                zip.write(content)
-                zip.closeEntry()
-            }
-            put(
-                PROVISIONING_ENTRY,
-                DeviceControlJson.json.encodeToString(DeviceProvisioning.serializer(), provisioning).encodeToByteArray(),
-            )
-            put(record.filename, payload)
-            put(wrapper.first, wrapper.second.encodeToByteArray())
-            put(README_ENTRY, readme(record).encodeToByteArray())
+            putEntry(zip, PROVISIONING_ENTRY, provisioningJson(provisioning))
+            putEntry(zip, record.filename, payload)
+            putEntry(zip, wrapper.first, wrapper.second.encodeToByteArray())
+            putEntry(zip, README_ENTRY, readme(record).encodeToByteArray())
         }
         return bytes.toByteArray()
     }

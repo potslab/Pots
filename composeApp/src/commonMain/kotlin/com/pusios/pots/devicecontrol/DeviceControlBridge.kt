@@ -28,6 +28,16 @@ data class DeviceInstallerShare(
 )
 
 /**
+ * Raised when the picked OS has no installer package in this build (no bundled package for that
+ * OS, or macOS, which is deferred). The UI turns it into a localized OS-specific message instead
+ * of a platform-generic failure.
+ */
+class DeviceInstallerUnavailableException(
+    val os: DeviceOs,
+    cause: Throwable? = null,
+) : IllegalStateException("${os.wire} installer is not bundled in this build", cause)
+
+/**
  * Controller-side device control: the persisted list of devices this installation provisioned, LAN
  * discovery, the pinned mTLS connection and tool calls. Implemented on the JVM (desktop) first;
  * other platforms fall back to [UnsupportedDeviceControlBridge] until their agents exist.
@@ -67,7 +77,8 @@ interface DeviceControlBridge {
     /**
      * Publishes a provisioned package (carrying this installation's signed provisioning block) for
      * [os] on the LAN and returns the one-time link for the QR code. Platforms without a package
-     * server fail the result instead of pretending to share.
+     * server fail the result instead of pretending to share; a platform that has a server but no
+     * package for [os] fails with [DeviceInstallerUnavailableException].
      */
     fun shareInstaller(os: DeviceOs): Result<DeviceInstallerShare> = Result.failure(
         IllegalStateException("Installer sharing is not available on this platform"),

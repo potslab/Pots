@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeMultiplatform)
@@ -84,6 +86,86 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+}
+
+// The APK bundles the Linux and Windows device-agent packages so an Android controller can share
+// them over the LAN (the Android package itself is served from the installed APK's sourceDir).
+// The binaries live in src/main/assets/device-control/artifacts (same pattern as the Piper model);
+// this check fails the build with a clear message when the catalog and the files drift, instead
+// of shipping a Share button that cannot serve that OS.
+val verifyDeviceControlAssets =
+    tasks.register("verifyDeviceControlAssets") {
+        group = "verification"
+        description = "Verifies bundled device-control packages against assets/device-control/artifacts/manifest.json."
+        val assetsDir = layout.projectDirectory.dir("src/main/assets/device-control/artifacts")
+        val marker = layout.buildDirectory.file("device-control-assets/verified.txt")
+        inputs.dir(assetsDir)
+        outputs.file(marker)
+        doLast {
+            val dir = assetsDir.asFile
+            val manifest = dir.resolve("manifest.json")
+            if (!manifest.isFile) {
+                throw GradleException(
+                    "Device-control assets are missing: ${manifest.absolutePath}. " +
+                        "Stage the Linux tar.gz, the Windows zip and manifest.json from dist/device-agent " +
+                        "(docs/features/device-control.md, Android installer sharing).",
+                )
+            }
+            @Suppress("UNCHECKED_CAST")
+            val root = groovy.json.JsonSlurper().parse(manifest) as Map<String, Any?>
+
+            @Suppress("UNCHECKED_CAST")
+            val artifacts = root["artifacts"] as? List<Map<String, Any?>> ?: emptyList()
+            val problems = mutableListOf<String>()
+            val summary = StringBuilder()
+            for (artifact in artifacts) {
+                val name = artifact["filename"] as? String ?: continue
+                val stored = (artifact["asset"] as? String)?.takeIf { it.isNotBlank() } ?: name
+                if (stored.contains('/') || stored.contains('\\')) {
+                    problems += "$name: asset name '$stored' must be a plain file name"
+                    continue
+                }
+                val file = dir.resolve(stored)
+                if (!file.isFile) {
+                    problems += "missing $stored"
+                    continue
+                }
+                val size = (artifact["size"] as? Number)?.toLong()
+                if (size != null && file.length() != size) {
+                    problems += "$stored: size ${file.length()} != catalog $size"
+                }
+                val expected = artifact["sha256"] as? String
+                val md = MessageDigest.getInstance("SHA-256")
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        md.update(buffer, 0, read)
+                    }
+                }
+                val actual = md.digest().joinToString("") { "%02x".format(it) }
+                if (expected != null && actual != expected) {
+                    problems += "$stored: sha256 $actual != catalog $expected"
+                }
+                summary.appendLine("$stored ${file.length()} $actual")
+            }
+            for (os in listOf("linux", "windows")) {
+                if (artifacts.none { it["os"] == os && it["primary"] == true }) {
+                    problems += "no primary $os package in manifest.json"
+                }
+            }
+            if (problems.isNotEmpty()) {
+                throw GradleException("Device-control assets are out of sync: ${problems.joinToString("; ")}")
+            }
+            val out = marker.get().asFile
+            out.parentFile.mkdirs()
+            out.writeText(summary.toString())
+        }
+    }
+
+tasks.named("preBuild") {
+    dependsOn(verifyDeviceControlAssets)
 }
 
 dependencies {

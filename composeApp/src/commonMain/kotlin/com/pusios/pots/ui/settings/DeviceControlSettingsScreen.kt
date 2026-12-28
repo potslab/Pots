@@ -47,6 +47,7 @@ import com.pusios.pots.devicecontrol.DeviceControlBridge
 import com.pusios.pots.devicecontrol.DeviceControlDeviceRow
 import com.pusios.pots.devicecontrol.DeviceControlDeviceStatus
 import com.pusios.pots.devicecontrol.DeviceInstallerShare
+import com.pusios.pots.devicecontrol.DeviceInstallerUnavailableException
 import com.pusios.pots.devicecontrol.DeviceOs
 import com.pusios.pots.devicecontrol.deviceControlDeviceRow
 import com.pusios.pots.devicecontrol.filterDeviceControlRows
@@ -97,6 +98,7 @@ import pots.composeapp.generated.resources.device_control_qr_unavailable
 import pots.composeapp.generated.resources.device_control_search_placeholder
 import pots.composeapp.generated.resources.device_control_share_expires
 import pots.composeapp.generated.resources.device_control_share_failed
+import pots.composeapp.generated.resources.device_control_share_os_unavailable
 import pots.composeapp.generated.resources.device_control_share_starting
 import pots.composeapp.generated.resources.device_control_show_qr
 import pots.composeapp.generated.resources.device_control_status_disabled
@@ -123,6 +125,7 @@ fun DeviceControlSettingsScreen(
     var sharing by remember { mutableStateOf(false) }
     var share by remember { mutableStateOf<DeviceInstallerShare?>(null) }
     var shareError by remember { mutableStateOf<String?>(null) }
+    val unavailableForSelectedOs = stringResource(Res.string.device_control_share_os_unavailable, selectedOs.label)
     val rows = remember(devices) { devices.map { deviceControlDeviceRow(it) } }
 
     // Leaving the section closes the one-time LAN share, as the sharing session is bound to it.
@@ -172,14 +175,21 @@ fun DeviceControlSettingsScreen(
                 scope.launch {
                     sharing = true
                     shareError = null
-                    bridge.shareInstaller(selectedOs)
+                    // Preparing a package hashes and wraps tens of megabytes (the APK 260+ MB):
+                    // disk and socket work, never on the Main dispatcher.
+                    val result = withContext(Dispatchers.IO) { bridge.shareInstaller(selectedOs) }
+                    result
                         .onSuccess { created ->
                             share = created
                             shareError = null
-                        }
-                        .onFailure { failure ->
+                        }.onFailure { failure ->
                             share = null
-                            shareError = failure.message ?: failure::class.simpleName ?: "error"
+                            shareError =
+                                if (failure is DeviceInstallerUnavailableException) {
+                                    unavailableForSelectedOs
+                                } else {
+                                    failure.message ?: failure::class.simpleName ?: "error"
+                                }
                         }
                     sharing = false
                 }
