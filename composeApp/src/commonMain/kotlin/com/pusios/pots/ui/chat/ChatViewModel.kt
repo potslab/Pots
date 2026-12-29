@@ -181,6 +181,14 @@ class ChatViewModel(
         onboardingDismiss = ::onboardingDismiss,
     )
     private var currentJob: Job? = null
+
+    /**
+     * Identifies the main turn that owns [ChatUiState.isLoading]. A stopped turn unwinds asynchronously
+     * and may resume after the user already sent the next message, so releasing the busy flag or
+     * handing a deferred reaction to [CrowdAutoTurn] is only allowed for the current turn.
+     */
+    private var turnSeq = 0L
+    private var activeTurnId = 0L
     private var pendingConversationDeleteJob: Job? = null
     private val _state = MutableStateFlow(
         ChatUiState(
@@ -196,9 +204,12 @@ class ChatViewModel(
         scope = viewModelScope,
         isMainBusy = { _state.value.isLoading },
         startMainTurn = ::startCrowdAutoTurn,
+        // The kill switch is a hard stop: no reaction is armed or started once the mode is off.
         // Hermes keeps its own session on the server and its turn resends the last user text,
         // so an automatic turn there would duplicate a message instead of reading the result.
-        canStartTurn = { dataRepository.getActiveAgentProfile().backend != AgentBackend.HERMES },
+        canStartTurn = {
+            dataRepository.crowdEnabled.value && dataRepository.getActiveAgentProfile().backend != AgentBackend.HERMES
+        },
     )
     private val crowdDeliveryMutex = Mutex()
     private var crowdTickJob: Job? = null
@@ -365,9 +376,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             dataRepository.currentConversationId.collect {
-                if (_state.value.crowdEnabled) {
-                    viewModelScope.launch(backgroundDispatcher) { deliverCrowdResults() }
-                }
+                if (_state.value.crowdEnabled) scheduleCrowdDelivery()
             }
         }
     }
@@ -402,9 +411,17 @@ class ChatViewModel(
                 crowdDeliveryMutex.withLock { discardCrowdResults() }
             }
         } else {
-            viewModelScope.launch(backgroundDispatcher) {
-                crowdDeliveryMutex.withLock { deliverCrowdResults() }
-            }
+            scheduleCrowdDelivery()
+        }
+    }
+
+    /**
+     * One delivery sweep at a time: the queue and the mode flow fire independently and a chat
+     * switch fires too, so two sweeps could otherwise interleave on the same cards.
+     */
+    private fun scheduleCrowdDelivery() {
+        viewModelScope.launch(backgroundDispatcher) {
+            crowdDeliveryMutex.withLock { deliverCrowdResults() }
         }
     }
 
@@ -439,10 +456,17 @@ class ChatViewModel(
     private suspend fun deliverCrowdResults() {
         val conversationId = dataRepository.currentConversationId.value
         for (card in dataRepository.pendingCrowdResults()) {
+            // The kill switch can flip between any two suspensions of this sweep (it runs on a
+            // background dispatcher while the mode flow is collected on Main): check it before
+            // consuming, before the suspending append, and before arming a reaction, or a mode
+            // that is already off would still post results and start a main turn.
+            if (!dataRepository.crowdEnabled.value) return
             val parent = dataRepository.crowdTasks.value.firstOrNull { it.id == card.taskId }?.parentConversationId
             if (parent != null && parent != conversationId) continue
             val consumed = dataRepository.consumeCrowdResult(card.taskId) ?: continue
+            if (!dataRepository.crowdEnabled.value) return
             dataRepository.appendSubagentResult(consumed)
+            if (!dataRepository.crowdEnabled.value) return
             crowdAutoTurn.onResultDelivered()
         }
     }
@@ -542,6 +566,9 @@ class ChatViewModel(
         // pending automatic reaction is no longer wanted.
         if (!autoCrowdTurn) crowdAutoTurn.onUserTurnStarted()
 
+        val turnId = ++turnSeq
+        activeTurnId = turnId
+
         // Capture files before launching coroutine to avoid race with files being cleared
         val files = _state.value.files
 
@@ -565,19 +592,19 @@ class ChatViewModel(
         }
 
         currentJob = viewModelScope.launch(backgroundDispatcher) {
-            // Android 17+ blocks LAN traffic without the local network permission — without
-            // asking first, requests to self-hosted servers silently never leave the device.
-            if (!ensureLocalNetworkPermission()) {
-                _state.update {
-                    it.copy(
-                        error = UiError.Resource(Res.string.error_local_network_permission),
-                        showFreeProviderSuggestions = false,
-                        isLoading = false,
-                    )
-                }
-                return@launch
-            }
             try {
+                // Android 17+ blocks LAN traffic without the local network permission — without
+                // asking first, requests to self-hosted servers silently never leave the device.
+                if (!ensureLocalNetworkPermission()) {
+                    _state.update {
+                        it.copy(
+                            error = UiError.Resource(Res.string.error_local_network_permission),
+                            showFreeProviderSuggestions = false,
+                            isLoading = false,
+                        )
+                    }
+                    return@launch
+                }
                 // Live camera: when it is switched on, a fresh frame goes with the request
                 // (button or voice auto-send — both funnel through here). The controller
                 // bounds the shutter to the send budget; on failure the text still goes out.
@@ -615,8 +642,11 @@ class ChatViewModel(
                     it.copy(isLoading = false)
                 }
             } catch (exception: Exception) {
-                // CancellationException must be re-thrown to properly propagate coroutine cancellation
-                if (exception is CancellationException) throw exception
+                // CancellationException must be re-thrown to properly propagate coroutine cancellation.
+                // The busy flag is not touched here: [finally] releases it for the owning turn only.
+                if (exception is CancellationException) {
+                    throw exception
+                }
 
                 val showUpsell = shouldShowFreeProviderSuggestions(
                     noConfiguredServices = dataRepository.getConfiguredServiceInstances().isEmpty(),
@@ -628,6 +658,16 @@ class ChatViewModel(
                         showFreeProviderSuggestions = showUpsell,
                         isLoading = false,
                     )
+                }
+            } finally {
+                // Only the turn that owns the busy flag releases it: a stopped turn that unwinds
+                // after the user already sent the next message must neither clear the new turn's
+                // flag nor plan a reaction on top of it.
+                if (activeTurnId == turnId) {
+                    _state.update { it.copy(isLoading = false) }
+                    // Results that arrived while this turn ran now get their own reaction — the
+                    // call is idempotent and the debt survives a completed, failed or stopped turn.
+                    crowdAutoTurn.onMainTurnFinished()
                 }
             }
         }

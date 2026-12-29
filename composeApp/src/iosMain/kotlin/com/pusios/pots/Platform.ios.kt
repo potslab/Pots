@@ -159,7 +159,7 @@ private object IosKoinHelper : KoinComponent {
     val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
-actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToolSet(
+actual fun getAvailableTools(profile: AgentProfile?, forSubagent: Boolean): List<Tool> = buildAgentToolSet(
     appSettings = IosKoinHelper.appSettings,
     memoryStore = IosKoinHelper.memoryStore,
     taskStore = IosKoinHelper.taskStore,
@@ -170,6 +170,7 @@ actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToo
     miniAppRepository = IosKoinHelper.miniAppRepository,
     vault = IosKoinHelper.vault,
     crowd = IosKoinHelper.crowd,
+    forSubagent = forSubagent,
 )
 
 @Suppress("CAST_NEVER_SUCCEEDS")

@@ -1171,7 +1171,14 @@ class FakeDataRepository : DataRepository {
         return card
     }
 
+    /**
+     * When non-null, [appendSubagentResult] suspends on this gate. Tests use it to hold a
+     * delivery sweep mid-flight and flip the mode switch (or cancel the turn) underneath it.
+     */
+    var appendCrowdResultGate: CompletableDeferred<Unit>? = null
+
     override suspend fun appendSubagentResult(card: CrowdResultCard) {
+        appendCrowdResultGate?.await()
         appendedCrowdResults += card.taskId
         chatHistory.update { it + History(role = History.Role.SUBAGENT_RESULT, content = card.content) }
     }

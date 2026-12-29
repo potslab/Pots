@@ -18,6 +18,7 @@ import com.pusios.pots.data.TaskStore
 import com.pusios.pots.data.ToolExecutor
 import com.pusios.pots.data.createConversationPersistence
 import com.pusios.pots.data.getConfiguredServiceInstances
+import com.pusios.pots.data.isCrowdEnabled
 import com.pusios.pots.data.miniapp.MiniAppRepository
 import com.pusios.pots.data.miniapp.MiniAppServer
 import com.pusios.pots.data.miniapp.MiniAppServerController
@@ -112,7 +113,8 @@ val appModule = module {
         createMiniAppServerController()
     }
     single<ToolExecutor> {
-        ToolExecutor()
+        val settings = get<AppSettings>()
+        ToolExecutor(crowdMainMode = { settings.isCrowdEnabled() })
     }
     single {
         VaultStore(createVaultFileAccess(), createVaultCryptoEngine())

@@ -69,9 +69,11 @@ expect fun moveAppStorageFolder(fromRelativePath: String, toRelativePath: String
 
 /**
  * The tool set of the platform. [profile] selects whose tool switches and MCP selection gate
- * it (null = the active profile); a crowd sub-agent passes its frozen profile snapshot.
+ * it (null = the active profile); a crowd sub-agent passes its frozen profile snapshot and
+ * [forSubagent] = true so the «Толпа» mode keeps it on the ordinary tools while the main chat
+ * agent carries only the crowd orchestration tools.
  */
-expect fun getAvailableTools(profile: AgentProfile? = null): List<Tool>
+expect fun getAvailableTools(profile: AgentProfile? = null, forSubagent: Boolean = false): List<Tool>
 
 /**
  * Returns all raw tool definitions available on this platform.

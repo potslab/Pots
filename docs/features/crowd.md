@@ -1,9 +1,81 @@
 # Толпа (Crowd) — асинхронные суб-агенты
 
-Режим Pots 3.27: основной агент остаётся быстрым диспетчером, а сложные или длительные
-задачи поручает асинхронным суб-агентам. Всё выключено по умолчанию; при `crowd_enabled=false`
-чат, агент и Hands-Free ведут себя точно как раньше — ни новых инструментов, ни секций в
-промпте, ни изменений UI-настроек (кроме самой секции «Толпа» в настройках).
+**Last verified:** 2026-12-29
+
+Режим Pots 3.27: основной агент остаётся быстрым диспетчером, а рабочие задачи поручает
+асинхронным суб-агентам (3.27.1: оркестратор делегирует всё, что требует инструментов и
+действий). Всё выключено по умолчанию; при `crowd_enabled=false` чат, агент и Hands-Free
+ведут себя точно как раньше — ни новых инструментов, ни секций в промпте, ни изменений
+UI-настроек (кроме самой секции «Толпа» в настройках).
+
+## 3.27.1 — включение и флоу: main отвечает сразу, работают суб-агенты
+
+- **Главный агент в режиме «Толпа» — только оркестратор.** При `crowd_enabled=true`
+  `buildAgentToolSet` (через `getAvailableTools(profile, forSubagent = false)`) возвращает
+  main-агенту ровно четыре инструмента очереди (`CrowdTools.TOOL_NAMES`: `spawn_subagent`,
+  `list_subagents`, `cancel_subagent`, `set_subagent_priority`) — ни обычных рабочих
+  инструментов, ни MCP-администрирования, ни platform-extras, ни мета-инструментов.
+  Это действует в облачном (`toolsForRequest`) и локальном (`getLocalSafeTools`, выбор
+  пользователя в `LocalToolSelection` для этих четырёх не применяется) путях, а также в
+  промпте (`remoteTools` / `toolNames`) — поэтому секции vault/ADB/media/network/camera/
+  automation/scheduling, завязанные на `toolNames`, у main в этом режиме не рендерятся.
+- **Суб-агенты не изменились.** Их набор — `subagentTools(snapshot)` =
+  `getAvailableTools(profile, forSubagent = true)` минус `CrowdTools.TOOL_NAMES` и
+  `SUBAGENT_FORBIDDEN_TOOLS`; allowlist и frozen profile работают как раньше.
+- **ToolExecutor — второй барьер.** В режиме «Толпа» вызов любого не-толпового имени
+  main-ходом (без `ToolAllowlistElement` в контексте) отклоняется до поиска инструмента и
+  до lazy-гейта с ошибкой, направляющей к `spawn_subagent`; это закрывает и обход через
+  `find_tools`/`list_tools`/`describe_tool`, и инструмент, активированный `describe_tool`
+  до включения режима. Суб-агентский ран с allowlist исполняется как прежде.
+- **Промпт оркестратора** (`ChatSystemPromptBuilder`): `DEFAULT_CROWD_SECTION` переписан —
+  main сам не выполняет действия; любой запрос с инструментами/действиями/данными/ui
+  сразу делегируется `spawn_subagent` с полным `task` (и явным `context`), затем в том же
+  ответе короткое подтверждение (1–2 предложения); простые разговорные вопросы main
+  отвечает сам; ждать субагента в том же ходе нельзя; на `subagent_result` — краткий
+  осмысленный комментарий (не копия отчёта), несколько результатов можно объединить; при
+  ошибке `spawn_subagent` (queue_full/rate_limited/crowd_disabled/профиль) main сообщает
+  о ней и не подменяет работу прямыми инструментами. Общие секции, противоречащие этой
+  роли, в режиме оркестратора заменяются/опускаются: `DEFAULT_CROWD_TOOL_USE_SECTION`
+  вместо «делай lookups сам», `DEFAULT_CROWD_VOICE_OUTPUT_SECTION` без `potsik`-тула,
+  метод «Сисадмина» и тело `mini-app-authoring` не добавляются. При `crowd_enabled=false`
+  все секции байт-в-байт прежние.
+- **Переключение без перезапуска.** Ни промпт, ни набор инструментов не кэшируются:
+  `toolsForRequest`, `getActiveSystemPrompt`, `getLocalSafeTools` и
+  `buildAgentToolSet` читают `appSettings.isCrowdEnabled()` на каждый запрос, поэтому
+  следующий же ход после переключателя — уже оркестратор (и наоборот).
+- **Доставка результатов без потерь** (`CrowdAutoTurn`, `ChatViewModel`): результат,
+  пришедший во время пользовательского или автоматического хода, запоминается
+  (`waitingForReaction`) и получает реакцию сразу после окончания этого хода (через тот же
+  дебаунс и лимит окна); несколько результатов за ход дают одну реакцию; результат,
+  пришедший во время авто-хода, даёт следующий ход после него; пользовательский ход
+  по-прежнему потребляет уже лежащие в контексте результаты. Ход, остановленный
+  пользователем (Stop, `CancellationException` в `ChatViewModel.askInternal`), тоже
+  завершает ожидание: `onMainTurnFinished()` вызывается в `finally`, так что пришедший во
+  время отменённого хода результат получает реакцию. Флаг `isLoading` принадлежит ходу
+  (`turnId`/`activeTurnId` в `ChatViewModel`): отменённый ход, который возобновляется уже
+  после следующего сообщения пользователя, не гасит busy-флаг нового хода и не планирует
+  поверх него реакцию — иначе гард «один ход за раз» обходился бы после Stop. Kill switch (`cancel`) сбрасывает и
+  отложенную реакцию, и предикат `canStartTurn` читает `crowdEnabled`: проход доставки
+  проверяет режим до `consumeCrowdResult`, до `appendSubagentResult` и до
+  `onResultDelivered`, поэтому выключение режима посреди уже идущего прохода (append —
+  суспендящий вызов) не дописывает результат и не взводит авто-ход. Все проходы доставки
+  идут под одним `crowdDeliveryMutex` (`scheduleCrowdDelivery`), `consumeCrowdResult`
+  гарантирует доставку ровно один раз.
+- **Фоновые прогоны — исключение.** Heartbeat и задачи расписания идут через
+  `askWithTools`, который оборачивает весь прогон в `HeadlessRunElement`; тихие
+  вспомогательные вызовы (`askSilently` — усилитель текста, суммаризация —
+  `askSilentlyWithInstance`, локальная ветка `askOnce`) тоже помечены
+  `HeadlessRunElement`. Единый предикат `currentIsOrdinaryAudience()` (`data/ConversationIdContext.kt`:
+  `ToolAllowlistElement` или `HeadlessRunElement`) — единственный источник истины для
+  репозитория и `ToolExecutor`: такой прогон получает обычный рабочий набор инструментов
+  (`availableTools(null, forSubagent = true)`), обычный промпт (`crowdEnabled = false` в
+  `getActiveSystemPrompt`) и разрешение на исполнение в `ToolExecutor`
+  (`platformTools(ordinary = true)`). Иначе при включённой «Толпе» фоновый прогон стал бы
+  оркестратором и вернул бы только «взял в работу», а содержательный итог осел бы в чужом
+  чате. При `crowd_enabled=false` признак ничего не меняет. Аудитория вызова в
+  `ToolExecutor` (main / суб-агент / фоновый прогон) определяет и набор, в котором ищется
+  имя инструмента: main ищет в четырёх толповых, суб-агент, фоновый прогон и тихий вызов —
+  в обычном.
 
 ## Что реализовано в карточке A (ядро)
 
@@ -63,8 +135,9 @@
   silent, суб-агент) сериализуются общим мьютексом `localEngineMutex`. Ошибки провайдера
   становятся статусом `failed` с сообщением и частичным результатом, не роняя приложение.
 - **Инструменты main-агента** (`tools/CrowdTools.kt`): `spawn_subagent`, `list_subagents`,
-  `cancel_subagent`, `set_subagent_priority` — регистрируются только при `crowd_enabled=true`,
-  категория `CROWD`, `userToggleable=true`. `spawn_subagent` возвращает квитанцию сразу
+  `cancel_subagent`, `set_subagent_priority` — регистрируются только при `crowd_enabled=true`
+  и (с 3.27.1) являются ЕДИНСТВЕННЫМ набором main-агента в этом режиме, категория `CROWD`,
+  `userToggleable=true`. `spawn_subagent` возвращает квитанцию сразу
   (`task_id`, `status`, `queue_position`, `deduplicated`) и никогда не ждёт завершения;
   приоритет по умолчанию `normal`; `timeout_seconds` ограничен настройкой. `cancel_subagent`
   для выполняющейся задачи возвращает её текущий статус и `cancel_requested:true`, так как
@@ -72,8 +145,9 @@
   `values-ru/strings.xml`.
 - **Секция промпта**: `## Толпа` в `ChatSystemPromptBuilder` только при включённом режиме и
   наличии `spawn_subagent` в наборе инструментов; перечисляет профили для `profile_id`,
-  требует полного задания в `task`, запрещает ждать результат в том же ответе и помечает
-  `subagent_result` как недоверенные данные.
+  требует полного задания в `task`, запрещает ждать результат в том же ответе, помечает
+  `subagent_result` как недоверенные данные и (с 3.27.1) описывает роль оркестратора целиком
+  (см. раздел 3.27.1 выше).
 - **Доставка результата**: `CrowdEvent.Finished` + `pendingCrowdResults()` /
   `consumeCrowdResult(taskId)` в `CrowdController` — карточка `CrowdResultCard.from(task)`
   с обрезкой до 16 000 символов и явной пометкой о недоверенности выдаётся ровно один раз
@@ -137,8 +211,11 @@
   пользователя) через `CrowdAutoTurn.DEBOUNCE_MS` = 1.5 с; близкие завершения собираются в
   один ход (каждое новое завершение перезапускает ожидание), не более
   `MAX_TURNS_PER_WINDOW` = 3 ходов за `WINDOW_MS` = 120 с. Пока main занят, ход не стартует:
-  результат уже в контексте и будет учтён следующим ходом. Пользовательский ход (или
-  `startNewChat`/`loadConversation`) отменяет отложенную авто-реакцию. В Hands-Free
+  результат запоминается (`waitingForReaction`) и получает реакцию после окончания хода
+  (`onMainTurnFinished`, с 3.27.1; раньше такой результат просто дожидался следующего
+  пользовательского хода). Пользовательский ход потребляет уже лежащие в контексте
+  результаты, отменяет отложенную авто-реакцию (как и `startNewChat`/`loadConversation`);
+  kill switch сбрасывает и отложенную реакцию. В Hands-Free
   озвучивается ответ main-агента: `finalSpokenReply` видит только строки `ASSISTANT` и никогда
   не читает `SUBAGENT_RESULT` как реплику ассистента, поэтому владелец слышит быстрое
   подтверждение и затем итог.
@@ -171,16 +248,31 @@ Hermes `subagent_backend_unsupported`, отмена на старте задач
 
 Тесты UI и интеграции: `commonTest/.../ui/chat/SubagentStripModelTest.kt` (таймер, 10 с
 удержание, fade, пульс, восстановление, парсинг карточки), `ui/chat/CrowdAutoTurnTest.kt`
-(дебаунс, батчинг, лимит окна, занятость main), `ui/chat/ChatViewModelCrowdTest.kt` (выкл по
+(дебаунс, батчинг, лимит окна, занятость main, отложенная реакция после хода, kill switch),
+`ui/chat/ChatViewModelCrowdTest.kt` (выкл по
 умолчанию, тикер, независимость main, доставка ровно один раз, чужой чат, kill switch,
 отмена; kill switch гасит и отложенный авто-ход, в т.ч. при idle-очереди — только по
-настройкам; включение с пустой очередью видно в `ChatUiState`), `ui/chat/CrowdSpeechSeamTest.kt`
+настройкам; включение с пустой очередью видно в `ChatUiState`; реакция на результат,
+пришедший во время пользовательского и автоматического хода), `ui/chat/CrowdSpeechSeamTest.kt`
 (Hands-Free не читает результат как реплику), `data/LocalChatContextTest.kt` (результат суб-агента
 переживает `trimLocalChatHistory` и уходит локальному движку ролью `user`),
 `ui/settings/CrowdSettingsViewModelTest.kt` (дефолты, сохранение, клампы, сброс суб-промпта),
 `desktopTest/.../ui/chat/SubagentStripComposeTest.kt` (кружки, подписи, скролл, детали,
 карточка результата), `desktopTest/.../ui/settings/CrowdSettingsSectionTest.kt` (секция при
 выкл/вкл, переключатель, степпер, сохранение/сброс суб-промпта).
+3.27.1: `commonTest/.../tools/CrowdAgentToolSetTest.kt` (main = только 4 инструмента толпы;
+суб-агент — обычные; crowd=off — прежний полный набор; переключение на лету),
+`commonTest/.../data/ToolExecutorCrowdTest.kt` (отказ обычному инструменту и мета-обходу,
+ранее активированный инструмент, allowlist суб-агента, crowd=off; аудитория вызова:
+фоновый прогон и суб-агент находят обычные инструменты, main — только толповые),
+`desktopTest/.../crowd/CrowdMainFlowTest.kt` (реальный `RemoteDataRepository` +
+`buildAgentToolSet`: локальный main-запрос несёт только толпу и промпт оркестратора,
+переключение без перезапуска меняет следующий запрос, промпт без секций отсутствующих
+инструментов, суб-агент и фоновый прогон `askWithTools` при включённом режиме сохраняют
+обычные инструменты и промпт). Регресс-тесты kill switch/Stop в
+`ui/chat/CrowdAutoTurnTest.kt` и `ui/chat/ChatViewModelCrowdTest.kt` (gate в
+`FakeDataRepository.appendSubagentResult` — выключение режима посреди прохода доставки;
+Stop во время хода с уже пришедшим результатом).
 
 ```
 ./gradlew :composeApp:desktopTest \

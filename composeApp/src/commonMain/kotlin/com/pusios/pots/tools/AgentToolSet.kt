@@ -65,8 +65,18 @@ fun buildAgentToolSet(
     // The «Толпа» queue controller; null before crowd wiring exists. Tools register only while
     // the crowd mode is switched on.
     crowd: com.pusios.pots.crowd.CrowdController? = null,
+    // True only for a crowd sub-agent run: it keeps the ordinary working tools and never the
+    // crowd orchestration names. The main chat agent keeps the default (false).
+    forSubagent: Boolean = false,
     platformExtras: MutableList<Tool>.() -> Unit = {},
 ): List<Tool> = buildList {
+    // «Толпа» while the mode is on: the main chat agent is an orchestrator and carries ONLY the
+    // four queue tools. Every working tool (media, files, network, ADB, vault, MCP, …) belongs
+    // to a sub-agent; the executor refuses anything else for the main agent too.
+    if (crowd != null && appSettings.isCrowdEnabled() && !forSubagent) {
+        addAll(CrowdTools.getCrowdTools(crowd, appSettings, profile))
+        return@buildList
+    }
     addAll(CommonTools.getCommonTools(appSettings, profile))
 
     if (appSettings.isMemoryEnabled()) {
@@ -195,11 +205,8 @@ fun buildAgentToolSet(
         addAll(DeviceControlTools.create(deviceControl, mcpServerManager.gate))
     }
 
-    // «Толпа»: the main agent's handle on the sub-agent queue. Off while the mode is disabled;
-    // a sub-agent never receives these names (its allowlist forbids them).
-    if (crowd != null && appSettings.isCrowdEnabled()) {
-        addAll(CrowdTools.getCrowdTools(crowd, appSettings, profile))
-    }
+    // «Толпа»: the main agent's handle on the sub-agent queue is the early return at the top;
+    // a sub-agent run never receives these names (its allowlist forbids them as well).
 
     platformExtras()
 

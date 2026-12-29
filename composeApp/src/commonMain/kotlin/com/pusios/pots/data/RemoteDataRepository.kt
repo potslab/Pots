@@ -163,6 +163,7 @@ import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.default_soul
 import pots.composeapp.generated.resources.local_tools_fallback_note
+import kotlin.coroutines.coroutineContext
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Clock
@@ -270,8 +271,12 @@ class RemoteDataRepository(
     private val cameraFrameInbox: CameraFrameInbox? = null,
     // The platform's tool set. Injected so a repository-level test can exercise the camera
     // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
-    // The argument selects whose profile switches/MCP selection gate the set (null = active).
-    private val availableTools: (AgentProfile?) -> List<Tool> = { profile -> getAvailableTools(profile) },
+    // The first argument selects whose profile switches/MCP selection gate the set (null =
+    // active); the second is true only for a crowd sub-agent run, which keeps the ordinary
+    // tools while the main chat agent carries only the crowd orchestration tools.
+    private val availableTools: (AgentProfile?, Boolean) -> List<Tool> = { profile, forSubagent ->
+        getAvailableTools(profile, forSubagent)
+    },
     // Queue store. Injected so a repository-level test never writes the real app files dir
     // (`~/.pots/crowd/tasks.json`); the platform store is created lazily otherwise.
     private val crowdPersistenceOverride: CrowdTaskPersistence? = null,
@@ -338,8 +343,14 @@ class RemoteDataRepository(
      * than every connected server's tools. The final list is capped at
      * [LocalToolSelection.MAX_TOOLS] with the chat-priority tools kept first.
      */
-    private fun getLocalSafeTools(): List<Tool> {
-        val available = availableTools(null)
+    private fun getLocalSafeTools(background: Boolean = false): List<Tool> {
+        val available = availableTools(null, background)
+        // «Толпа»: the on-device main agent is an orchestrator too — the user's local tool
+        // selection must not hand it working tools, and the four crowd tools are not part of
+        // that selection, so the cap/filter below is skipped for them.
+        if (!background && appSettings.isCrowdEnabled()) {
+            return available.filter { it.schema.name in CrowdTools.TOOL_NAMES }
+        }
         val mcpTools = available.filterIsInstance<McpTool>()
         val builtInTools = available.filterNot { it is McpTool }
         // The live camera tool is offered out of the box while the camera is on (its own
@@ -374,6 +385,15 @@ class RemoteDataRepository(
     private fun selectionServerIds(): List<String> = LocalToolSelection.effective(appSettings.getLocalToolSelection()).mcpServerIds
 
     /**
+     * True for a run that is not the chat's main agent: a crowd sub-agent (allowlist) or a run
+     * with no user in the dialogue — heartbeat, scheduled task, silent helper. Such a run keeps
+     * the ordinary working tools and the ordinary prompt while «Толпа» is on instead of becoming
+     * an orchestrator: its answer is never read out in the dialogue. With the mode off this flag
+     * changes nothing. One definition for the whole app, see [currentIsOrdinaryAudience].
+     */
+    private suspend fun isBackgroundRun(): Boolean = currentIsOrdinaryAudience()
+
+    /**
      * Whether the on-device model may be handed tools at all.
      *
      * Metadata first: the bundle's own `supportsFunctionCalling` decides, with the LFM ids
@@ -382,8 +402,9 @@ class RemoteDataRepository(
      * has no tool section does not ignore tools — it fabricates their output, which is the
      * "local model answers with errors" report this gate exists for.
      */
-    private suspend fun localModelDeclaresTools(modelId: String, tools: List<Tool> = getLocalSafeTools()): Boolean {
-        if (tools.isEmpty()) return false
+    private suspend fun localModelDeclaresTools(modelId: String, tools: List<Tool>? = null): Boolean {
+        val declared = tools ?: getLocalSafeTools(isBackgroundRun())
+        if (declared.isEmpty()) return false
         val supportsFunctionCalling = localInferenceEngine?.modelCapabilities(modelId)?.supportsFunctionCalling
         return LocalToolSelection.modelSupportsToolCalling(supportsFunctionCalling, modelId)
     }
@@ -689,7 +710,7 @@ class RemoteDataRepository(
      */
     private fun subagentTools(snapshot: CrowdProfileSnapshot?): List<Tool> {
         val forbidden = CrowdTools.TOOL_NAMES + SUBAGENT_FORBIDDEN_TOOLS
-        return availableTools(snapshot?.toAgentProfile()).filter { it.schema.name !in forbidden }
+        return availableTools(snapshot?.toAgentProfile(), true).filter { it.schema.name !in forbidden }
     }
 
     override fun addConfiguredService(serviceId: String): ServiceInstance {
@@ -976,7 +997,7 @@ class RemoteDataRepository(
         // answers with what it has. The cap follows the same tuning the remote loop uses.
         val maxRepeatedCalls = (options.tuning ?: appSettings.getAgentTuning()).maxRepeatedToolCalls
         val callCounts = mutableMapOf<String, Int>()
-        val localToolCandidates = options.localToolsProvider?.invoke() ?: getLocalSafeTools()
+        val localToolCandidates = options.localToolsProvider?.invoke() ?: getLocalSafeTools(isBackgroundRun())
         val localTools: List<LocalTool> = if (localModelDeclaresTools(model.id, localToolCandidates)) {
             localToolCandidates.map { tool ->
                 LocalTool(
@@ -1278,7 +1299,9 @@ class RemoteDataRepository(
      * `find_tools` / `describe_tool`, and a described tool is delivered in full from then on.
      */
     private suspend fun toolsForRequest(): List<Tool> {
-        val available = availableTools(null)
+        // A background run (heartbeat / scheduled task) keeps the ordinary working set while
+        // «Толпа» is on: its answer has no dialogue to react in.
+        val available = availableTools(null, isBackgroundRun())
         if (available.isEmpty()) return available
         val conversationId = activeConversationId()
         val plan = ToolDelivery.plan(available, ToolActivation.activatedNames(conversationId))
@@ -2914,14 +2937,20 @@ class RemoteDataRepository(
             else -> ChatPromptUiMode.NONE
         }
 
+        // A background run (heartbeat / scheduled task) is never a «Толпа» orchestrator: it has
+        // no dialogue to react in, so it keeps the ordinary tools and the ordinary prompt.
+        val backgroundRun = isBackgroundRun()
+        val crowdEnabled = appSettings.isCrowdEnabled() && !backgroundRun
+
         // Feature sections in the prompt are gated on the tools the request will
         // actually carry, so mirror the exact tool set here: remote uses the full set
         // (when the model supports tools), local uses the user's selection (when the
         // model can declare tools at all).
-        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools(null) else emptyList()
+        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools(null, backgroundRun) else emptyList()
+        val localSafeTools = if (variant == SystemPromptVariant.CHAT_LOCAL) getLocalSafeTools(backgroundRun) else emptyList()
         val toolNames: Set<String> = when (variant) {
             SystemPromptVariant.CHAT_REMOTE -> remoteTools.mapTo(mutableSetOf()) { it.schema.name }
-            SystemPromptVariant.CHAT_LOCAL -> if (localModelDeclaresTools(modelId)) getLocalSafeTools().mapTo(mutableSetOf()) { it.schema.name } else emptySet()
+            SystemPromptVariant.CHAT_LOCAL -> if (localModelDeclaresTools(modelId, localSafeTools)) localSafeTools.mapTo(mutableSetOf()) { it.schema.name } else emptySet()
         }
         val hasTools = toolNames.isNotEmpty()
         // Gating stays on the full set on purpose: a feature section (vault, ADB, media) describes
@@ -2964,14 +2993,16 @@ class RemoteDataRepository(
                 LOCAL_PROMPT_BUDGET_CHARS
             },
             cameraActive = cameraController?.state?.value?.let { it.enabled && it.supported } == true,
-            crowdEnabled = appSettings.isCrowdEnabled(),
-            crowdProfiles = if (appSettings.isCrowdEnabled() && appSettings.getCrowdSettings().useProfiles) {
+            crowdEnabled = crowdEnabled,
+            crowdProfiles = if (crowdEnabled && appSettings.getCrowdSettings().useProfiles) {
                 appSettings.getAgentProfiles().map { CrowdProfileOption(it.id, it.name) }
             } else {
                 emptyList()
             },
         )
-        val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring") {
+        // «Толпа»: the main agent has no mini_app_data tool in this mode, so the authoring body
+        // would teach UI creation to a model that cannot render or persist it.
+        val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring" && !crowdEnabled) {
             skillManager.getSkill("mini-app-authoring")
         } else {
             null
@@ -3361,7 +3392,6 @@ class RemoteDataRepository(
             ?: throw NoConfiguredServiceException("unknown service ${targetInstance.serviceId}")
         val targetInstanceId = targetInstance.instanceId
         val messages = listOf(History(role = History.Role.USER, content = prompt))
-        val systemPrompt = getActiveSystemPrompt()
         // Use a local history to avoid polluting the current conversation's chatHistory
         val localHistory = MutableStateFlow(messages)
         // Every askWithTools run is headless (heartbeat / scheduled task): tools that need
@@ -3376,12 +3406,18 @@ class RemoteDataRepository(
             HeadlessRunElement()
         }
         return withContext(runContext) {
+            // Built inside the headless context on purpose: a background run keeps the ordinary
+            // prompt and tools even while «Толпа» is on (see [isBackgroundRun]).
+            val systemPrompt = getActiveSystemPrompt()
             askWithService(service, messages, systemPrompt, targetInstanceId, localHistory, modelIdOverride).content
         }
     }
 
-    override suspend fun askSilently(question: String): String {
-        val target = getOrderedFallbackEntries().firstOrNull() ?: return ""
+    override suspend fun askSilently(question: String): String = withContext(HeadlessRunElement()) {
+        // A silent helper call (text enhancer, summarizer) is not the chat's main agent: it runs
+        // headless so it keeps the ordinary prompt and tools while «Толпа» is on, exactly as in
+        // 3.27.0 — without a dialogue it could never delegate or react.
+        val target = getOrderedFallbackEntries().firstOrNull() ?: return@withContext ""
         val service = target.service
         val instanceId = target.instanceId
         val messages = listOf(History(role = History.Role.USER, content = question))
@@ -3391,13 +3427,12 @@ class RemoteDataRepository(
             // visible chatHistory for a "silent" call. LOCAL variant of the system
             // prompt so small on-device models get the right section set.
             val localPrompt = getActiveSystemPrompt(SystemPromptVariant.CHAT_LOCAL)
-            return askWithLocalEngine(messages, localPrompt, instanceId, MutableStateFlow(messages)).content
+            askWithLocalEngine(messages, localPrompt, instanceId, MutableStateFlow(messages)).content
+        } else {
+            val systemPrompt = getActiveSystemPrompt()
+            val creds = instanceCredentials(instanceId, service)
+            plainChat(service, creds, messages, systemPrompt, retry = false, instanceId = instanceId).content
         }
-
-        val systemPrompt = getActiveSystemPrompt()
-        val creds = instanceCredentials(instanceId, service)
-
-        return plainChat(service, creds, messages, systemPrompt, retry = false, instanceId = instanceId).content
     }
 
     override suspend fun askSilentlyWithInstance(instanceId: String, prompt: String, timeoutMs: Long): String {
@@ -3407,7 +3442,11 @@ class RemoteDataRepository(
         val messages = listOf(History(role = History.Role.USER, content = prompt))
 
         if (service.isOnDevice) {
-            return askWithLocalEngine(messages, null, instanceId, MutableStateFlow(messages)).content
+            // Headless: a silent call is not the chat's main agent, so under «Толпа» it still gets
+            // the ordinary local tools instead of the four orchestration ones.
+            return withContext(HeadlessRunElement()) {
+                askWithLocalEngine(messages, null, instanceId, MutableStateFlow(messages)).content
+            }
         }
 
         val creds = instanceCredentials(instanceId, service)
@@ -3451,7 +3490,11 @@ class RemoteDataRepository(
         val messages = listOf(History(role = History.Role.USER, content = user))
         return try {
             val answer = if (service.isOnDevice) {
-                askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
+                // Headless: this helper call is not the chat's main agent, so under «Толпа» it
+                // keeps the ordinary local tools (as for every run without a dialogue).
+                withContext(HeadlessRunElement()) {
+                    askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
+                }
             } else {
                 plainChat(
                     service = service,
