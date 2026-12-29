@@ -11,6 +11,7 @@ import com.pusios.pots.data.AppSettings
 import com.pusios.pots.data.ConversationPersistence
 import com.pusios.pots.data.ConversationStorage
 import com.pusios.pots.data.EmailStore
+import com.pusios.pots.data.HeadlessRunElement
 import com.pusios.pots.data.HeartbeatManager
 import com.pusios.pots.data.MemoryStore
 import com.pusios.pots.data.NotificationStore
@@ -48,6 +49,7 @@ import com.pusios.pots.ui.potsik.PotsikStage
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -245,6 +247,35 @@ class CrowdMainFlowTest {
         assertFalse(off.contains("## Толпа"))
         assertTrue(off.contains("## Media Generation"), "with the mode off the sections come back")
         assertTrue(off.contains("## Network & Security Tools"))
+    }
+
+    @Test
+    fun `crowd on - a background run keeps the ordinary tools and the ordinary prompt`() = runBlocking {
+        val appSettings = AppSettings(MapSettings()).apply {
+            setCrowdSettings(CrowdSettings(enabled = true))
+            configureLocalModel()
+        }
+        val engine = scriptedEngine()
+        val repository = buildRepository(appSettings, engine)
+
+        // Heartbeat / scheduled task path: headless, no user in the dialogue.
+        repository.askWithTools(prompt = "Проверь почту и напомни", instanceId = "litert")
+
+        val tools = engine.chatTools.single().map { it.name }
+        assertTrue("get_local_time" in tools, "background run lost its ordinary tools: $tools")
+        assertTrue(CrowdTools.TOOL_NAMES.none { it in tools }, "background run must not become an orchestrator: $tools")
+        val prompt = engine.chatSystemPrompts.single().orEmpty()
+        assertFalse(prompt.contains("## Толпа"), "background run must keep the ordinary prompt")
+
+        // The remote prompt mirrors the same audience: a headless build keeps the tool sections
+        // a visible main-chat turn loses in crowd mode, while the visible chat stays orchestrator.
+        val remoteHeadless = withContext(HeadlessRunElement()) {
+            repository.getActiveSystemPrompt(SystemPromptVariant.CHAT_REMOTE)
+        }.orEmpty()
+        assertFalse(remoteHeadless.contains("## Толпа"))
+        assertTrue(remoteHeadless.contains("## Media Generation"))
+        val remoteMain = repository.getActiveSystemPrompt(SystemPromptVariant.CHAT_REMOTE).orEmpty()
+        assertTrue(remoteMain.contains("## Толпа"), "the visible main chat is still the orchestrator")
     }
 
     @Test

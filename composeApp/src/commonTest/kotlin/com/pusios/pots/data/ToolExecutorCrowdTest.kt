@@ -86,6 +86,37 @@ class ToolExecutorCrowdTest {
     }
 
     @Test
+    fun `a background run and a sub-agent resolve the ordinary tools while the main agent gets the queue tools`() = runBlocking {
+        val executed = mutableListOf<String>()
+        val ordinary = listOf(tool("web_search", executed))
+        val crowd = listOf(tool("spawn_subagent", executed))
+        // Same audience rule as the platform: ordinary tools for a sub-agent / background run,
+        // only the queue tools for the main chat agent.
+        val executor = ToolExecutor(
+            crowdMainMode = { true },
+            platformTools = { isOrdinary -> if (isOrdinary) ordinary else crowd },
+        )
+
+        // Heartbeat / scheduled task: headless, no allowlist.
+        val background = withContext(HeadlessRunElement()) {
+            executor.executeTool("web_search", "{}", "heartbeat-chat")
+        }
+        assertEquals("done-web_search", background)
+
+        // Sub-agent: allowlist, and the lookup must see the ordinary set at crowd on.
+        val subagent = withContext(ToolAllowlistElement(setOf("web_search"))) {
+            executor.executeTool("web_search", "{}", "subagent-task-2")
+        }
+        assertEquals("done-web_search", subagent)
+
+        // Main chat at crowd on: refused before resolution, its own queue tool resolves.
+        val refused = executor.executeTool("web_search", "{}", "chat-crowd-4")
+        assertTrue(refused.contains("spawn_subagent"), refused)
+        assertEquals("done-spawn_subagent", executor.executeTool("spawn_subagent", "{}", "chat-crowd-4"))
+        assertEquals(listOf("web_search", "web_search", "spawn_subagent"), executed)
+    }
+
+    @Test
     fun `with the crowd mode off the main agent executes its tools as before`() = runBlocking {
         val executed = mutableListOf<String>()
         val executor = ToolExecutor(toolsProvider = { listOf(tool("web_search", executed)) }, crowdMainMode = { false })

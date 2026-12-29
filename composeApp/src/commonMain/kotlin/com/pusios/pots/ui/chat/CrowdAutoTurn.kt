@@ -40,7 +40,12 @@ internal class CrowdAutoTurn(
 
     /** A sub-agent result just reached the main context. */
     fun onResultDelivered() {
-        if (!canStartTurn()) return
+        if (!canStartTurn()) {
+            // The mode is off (kill switch) or this backend cannot take an automatic turn: no
+            // reaction is owed, and a flag left over from before must not wake one later.
+            waitingForReaction = false
+            return
+        }
         waitingForReaction = true
         if (isMainBusy()) {
             // The running turn cannot read a result that arrived after it was planned; keep the
@@ -51,13 +56,18 @@ internal class CrowdAutoTurn(
     }
 
     /**
-     * The main turn in flight ended (completed or failed). Reacts to results that arrived while
-     * it ran. Idempotent: with no result waiting this is a no-op, and a second call does not
-     * start a duplicate turn.
+     * The main turn in flight ended (completed, failed or was stopped by the user). Reacts to
+     * results that arrived while it ran. Idempotent: with no result waiting this is a no-op, and
+     * a second call does not start a duplicate turn.
      */
     fun onMainTurnFinished() {
         if (!waitingForReaction) return
-        if (!canStartTurn() || isMainBusy()) return
+        if (!canStartTurn()) {
+            // Kill switch while the turn ran: the debt is dropped, not deferred.
+            waitingForReaction = false
+            return
+        }
+        if (isMainBusy()) return
         scheduleReaction()
     }
 
@@ -65,6 +75,10 @@ internal class CrowdAutoTurn(
         pending?.cancel()
         pending = scope.launch {
             delay(debounceMs)
+            if (!canStartTurn()) {
+                waitingForReaction = false
+                return@launch
+            }
             if (isMainBusy()) return@launch
             val now = clock()
             turnTimes.removeAll { it <= now - windowMs }

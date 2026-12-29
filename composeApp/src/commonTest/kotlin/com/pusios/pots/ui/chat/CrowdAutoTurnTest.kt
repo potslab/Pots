@@ -233,6 +233,49 @@ class CrowdAutoTurnTest {
     }
 
     @Test
+    fun `turning the mode off before the debounce ends starts no turn`() = runTest {
+        var turns = 0
+        var allowed = true
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            canStartTurn = { allowed },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS / 2)
+        allowed = false
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(0, turns, "the kill switch must win over a reaction already on its way")
+    }
+
+    @Test
+    fun `a result delivered while the mode is off arms nothing`() = runTest {
+        var turns = 0
+        var allowed = false
+        val auto = CrowdAutoTurn(
+            scope = backgroundScope,
+            isMainBusy = { false },
+            startMainTurn = { turns++ },
+            canStartTurn = { allowed },
+            clock = { testScheduler.currentTime },
+        )
+        auto.onResultDelivered()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+
+        // Switching the mode back on must not resurrect a reaction that was refused.
+        allowed = true
+        auto.onMainTurnFinished()
+        advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+        runCurrent()
+        assertEquals(0, turns)
+    }
+
+    @Test
     fun `a user turn consumes the results already in the context`() = runTest {
         var turns = 0
         var busy = false

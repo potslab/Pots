@@ -50,8 +50,14 @@ class ToolExecutor(
     // The universe of callable names, not just `getAvailableTools()`: the three meta-tools
     // (`list_tools`, `find_tools`, `describe_tool`) are built over that list rather than being in
     // it, and a request in lazy mode carries them. Looking them up in the raw list is what made
-    // 3.21.1 answer "Unknown tool" to the very tools it told the model to use.
-    private val toolsProvider: () -> List<Tool> = { callableTools(getAvailableTools()) },
+    // 3.21.1 answer "Unknown tool" to the very tools it told it to use. Null resolves the
+    // platform set for the audience of the call (see [platformTools]).
+    private val toolsProvider: (() -> List<Tool>)? = null,
+    // The platform set for the call's audience: true for a sub-agent allowlist or a headless
+    // background run (heartbeat / scheduled task), which keep the ordinary working tools while
+    // «Толпа» is on; false for the main chat agent, which carries only the queue tools. Injected
+    // so a test can prove the audience without starting Koin.
+    private val platformTools: (ordinary: Boolean) -> List<Tool> = { ordinary -> getAvailableTools(null, ordinary) },
 ) {
 
     private val jsonParser = Json { ignoreUnknownKeys = true }
@@ -71,14 +77,18 @@ class ToolExecutor(
         }
         // The main agent in «Толпа» mode is an orchestrator: no working tool, no meta-tool and no
         // tool activated before the switch may run for it — only the four crowd queue tools.
-        if (allowlist == null && crowdMainMode() && name !in CrowdTools.TOOL_NAMES) {
+        // A background run (heartbeat / scheduled task) is not a chat turn and keeps the ordinary
+        // tools, exactly like a sub-agent.
+        val backgroundRun = coroutineContext[HeadlessRunElement] != null
+        if (allowlist == null && !backgroundRun && crowdMainMode() && name !in CrowdTools.TOOL_NAMES) {
             return toolErrorJson(
                 "Tool '$name' is not available to the main agent while «Толпа» is on. " +
                     "Delegate the work with spawn_subagent(title=..., task=...) and tell the user briefly that you took it.",
             )
         }
 
-        val tools = toolsProvider()
+        val ordinaryAudience = allowlist != null || backgroundRun
+        val tools = toolsProvider?.invoke() ?: callableTools(platformTools(ordinaryAudience))
         val tool = tools.find { it.schema.name == name }
             ?: return toolErrorJson(
                 "Unknown tool: $name. Call find_tools to search the enabled tools, " +
