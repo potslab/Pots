@@ -295,6 +295,18 @@ class MediaStudioViewModel(
     private var activeProjectCreatedAtMs = nowMs()
     private var autosaveStarted = false
 
+    /**
+     * Session identity of the open project: it advances on every project
+     * switch ([newProject], [applyProject]). A job is stamped with the epoch
+     * current at submit ([jobEpochs], journal entries in [journalEpochs]);
+     * only Success jobs of the current epoch auto-place on the canvas, so a
+     * closed project's results never show up in the next one while the
+     * journal keeps everything.
+     */
+    private var projectEpoch = 0L
+    private val jobEpochs = mutableMapOf<String, Long>()
+    private val journalEpochs = mutableMapOf<String, Long>()
+
     fun consumeFinished() {
         _justFinished.value = null
     }
@@ -304,8 +316,8 @@ class MediaStudioViewModel(
         viewModelScope.launch {
             repository.jobs.collect { map ->
                 _jobs.value = map
-                // Auto-place finished results on the canvas once — every track of a multi-track result.
-                map.values.filter { it.status == MediaJobStatus.Success }
+                // Auto-place finished results of THIS project on the canvas once — every track of a multi-track result.
+                map.values.filter { it.status == MediaJobStatus.Success && isCurrentProjectJob(it.jobId) }
                     .forEach { state ->
                         var placedAny = false
                         state.resultUrls.indices.forEach { index ->
@@ -437,6 +449,7 @@ class MediaStudioViewModel(
     private fun generate(prompt: String, opts: Map<String, String>, kind: MediaKind) {
         if (isGenerationBusy()) return
         val instanceId = instanceIdProvider()
+        val session = projectEpoch
         val model = resolveModel(kind, instanceId)
         if (model == null) {
             _error.value = MediaStudioError(
@@ -453,7 +466,7 @@ class MediaStudioViewModel(
         }
         // Local engines synthesize offline: no API key, no provider job (spec §14).
         if (model.isLocalTts) {
-            generateLocalTts(model, prompt, applyMediaOptDefaults(opts, model, null))
+            generateLocalTts(model, prompt, applyMediaOptDefaults(opts, model, null), session)
             return
         }
         val key = apiKeyProvider()
@@ -485,7 +498,7 @@ class MediaStudioViewModel(
         _isStarting.value = true
         viewModelScope.launch {
             try {
-                submitGeneration(key, entry.localId, model.id, prompt, finalOpts, references, kind)
+                submitGeneration(key, entry.localId, model.id, prompt, finalOpts, references, kind, session = session)
             } finally {
                 _isStarting.value = false
             }
@@ -501,7 +514,10 @@ class MediaStudioViewModel(
         references: List<MediaReference>,
         kind: MediaKind,
         savedQuoteId: String? = null,
+        /** Project session the request belongs to; results of another session never auto-place. */
+        session: Long = projectEpoch,
     ) {
+        journalEpochs[localId] = session
         // An empty list measures nothing: skipping the hop keeps the whole submit on the
         // caller's dispatcher, so nothing has to wait on the real-time pool.
         val oversized = if (references.isEmpty()) null else withContext(pixelDispatcher) { oversizedReferenceIndex(references) }
@@ -534,10 +550,12 @@ class MediaStudioViewModel(
                     }
                 },
             ) { state ->
+                jobEpochs[state.jobId] = session
                 _jobs.update { m -> m + (state.jobId to state) }
                 history.modify(localId) { it.copy(jobId = state.jobId) }
             }
         }.onSuccess { state ->
+            jobEpochs[state.jobId] = session
             history.modify(localId) { it.copy(jobId = state.jobId, status = MediaHistoryStatus.Processing) }
         }.onFailure { error ->
             history.modify(localId) { it.copy(status = MediaHistoryStatus.Failed, failMsg = journalFailureText(error)) }
@@ -556,7 +574,7 @@ class MediaStudioViewModel(
      * result lands on the canvas like any audio element. No key, no billing,
      * no polling — the journal entry is persisted once, in its terminal state.
      */
-    private fun generateLocalTts(model: MediaModel, prompt: String, opts: Map<String, String>) {
+    private fun generateLocalTts(model: MediaModel, prompt: String, opts: Map<String, String>, session: Long = projectEpoch) {
         if (_isLocalSynthesizing.value) return
         val synthesizer = createLocalTtsSynthesizer(model.id)
         if (synthesizer == null) {
@@ -615,7 +633,12 @@ class MediaStudioViewModel(
                     priceRub = 0.0,
                 ),
             )
-            importFromGallery(path, isVideo = false, isAudio = true)
+            // A result that finishes after a project switch stays in the journal only.
+            if (session == projectEpoch) {
+                importFromGallery(path, isVideo = false, isAudio = true)
+            } else {
+                MediaLog.i("Local TTS finished after project switch: journal only ($path)")
+            }
             MediaLog.i("Local TTS ready: ${bytes!!.size} bytes at $path")
         }
     }
@@ -627,10 +650,11 @@ class MediaStudioViewModel(
     fun repeat(localId: String) {
         val source = history.entries.value.firstOrNull { it.localId == localId } ?: return
         if (!source.canRepeat || isGenerationBusy()) return
+        val session = projectEpoch
         // Local entries repeat offline — no key, no provider.
         if (source.model.isLocalTtsId()) {
             val model = com.pusios.pots.media.localTtsCatalog().firstOrNull { it.id == source.model } ?: return
-            generateLocalTts(model, source.prompt, source.opts)
+            generateLocalTts(model, source.prompt, source.opts, session)
             return
         }
         val key = apiKeyProvider()
@@ -668,6 +692,7 @@ class MediaStudioViewModel(
                     references,
                     kind = source.mediaKind(),
                     savedQuoteId = newEntry.quoteId,
+                    session = session,
                 )
             } finally {
                 _isStarting.value = false
@@ -722,8 +747,25 @@ class MediaStudioViewModel(
         if (_elements.value.findJobTrackLayer(jobId, url, localPath) == null) addElement(state, trackIndex)
     }
 
-    /** True while a submit is in flight, a job is still running, or a local synthesis is busy; the create button stays locked meanwhile. */
-    fun isGenerationBusy(): Boolean = _isStarting.value || _isLocalSynthesizing.value || _jobs.value.values.any { !it.isTerminal } || history.entries.value.any { it.isActive }
+    /**
+     * True while a submit is in flight, a local synthesis is busy, or a job
+     * of the CURRENT project is still running; the create button stays locked
+     * meanwhile. Jobs of a project the user already left do not block the new one.
+     */
+    fun isGenerationBusy(): Boolean = _isStarting.value || _isLocalSynthesizing.value ||
+        _jobs.value.values.any { !it.isTerminal && isCurrentProjectJob(it.jobId) } ||
+        history.entries.value.any { it.isActive && isCurrentProjectJournalEntry(it.localId) }
+
+    /** A job stamped with the current project session (see [projectEpoch]). */
+    private fun isCurrentProjectJob(jobId: String?): Boolean = jobId != null && jobEpochs[jobId] == projectEpoch
+
+    /** A journal entry submitted in the current project session. */
+    private fun isCurrentProjectJournalEntry(localId: String): Boolean = journalEpochs[localId] == projectEpoch
+
+    /** A project boundary: the previous project's jobs stop auto-placing from here on. */
+    private fun beginProjectSession() {
+        projectEpoch += 1
+    }
 
     private fun oversizedReferenceIndex(references: List<MediaReference>): Int? = references.indexOfFirst { ref ->
         val path = ref.localPath
@@ -1049,13 +1091,30 @@ class MediaStudioViewModel(
 
     /** Restores the last session from the active snapshot. */
     private fun restoreActiveProject() {
-        val project = projectStore.load(MediaProjectStore.ACTIVE_ID) ?: return
-        applyProject(project)
-        MediaLog.i("Active project restored: elements=${project.elements.size} clips=${project.sequence.clips.size}")
+        val project = projectStore.load(MediaProjectStore.ACTIVE_ID)
+        if (project != null) {
+            applyProject(project)
+            MediaLog.i("Active project restored: elements=${project.elements.size} clips=${project.sequence.clips.size}")
+        }
+        adoptActiveJournalJobs()
+    }
+
+    /**
+     * Jobs still in flight when the app closed belong to the project this
+     * session reopens: stamp them with the current session so their result
+     * still lands on the restored canvas. Finished entries are not adopted —
+     * they stay in the journal only.
+     */
+    private fun adoptActiveJournalJobs() {
+        history.entries.value.filter { it.isActive }.forEach { entry ->
+            journalEpochs[entry.localId] = projectEpoch
+            entry.jobId?.let { jobEpochs[it] = projectEpoch }
+        }
     }
 
     /** Applies a project to the studio state; open and import share this path. */
     private fun applyProject(project: MediaProjectFile) {
+        beginProjectSession()
         val settings = project.settings
         _selectedId.value = null
         _elements.value = project.elements.toCanvasLayers()
@@ -1113,6 +1172,7 @@ class MediaStudioViewModel(
     fun newProject() {
         val dirty = _elements.value.isNotEmpty() || _sequence.value.clips.isNotEmpty()
         if (dirty && !saveProjectNow()) return
+        beginProjectSession()
         _selectedId.value = null
         _elements.value = emptyList()
         _sequence.value = MediaSequenceState()
@@ -1409,6 +1469,7 @@ class MediaStudioViewModel(
      */
     internal fun askModelAboutCanvas(request: CanvasPromptRequest): Boolean {
         if (isGenerationBusy() || _isPreparingCanvasPrompt.value) return false
+        val session = projectEpoch
         if (request.instruction.isBlank()) {
             _error.value = MediaStudioError(
                 "Нет инструкции",
@@ -1462,6 +1523,12 @@ class MediaStudioViewModel(
                 }
                 if (references.isEmpty()) {
                     _error.value = MediaStudioError.fromInfo(mediaStorageError())
+                    return@launch
+                }
+                // The screenshots were made for the project that asked: a project switch
+                // while they were being encoded drops the request instead of moving it.
+                if (session != projectEpoch) {
+                    MediaLog.w("Canvas prompt dropped: project switched while screenshots were prepared")
                     return@launch
                 }
                 _references.value = references
