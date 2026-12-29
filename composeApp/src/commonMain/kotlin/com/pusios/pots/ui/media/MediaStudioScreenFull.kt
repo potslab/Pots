@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -87,6 +89,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import kotlin.math.roundToInt
 
 @Composable
 fun MediaStudioScreenFull(
@@ -204,9 +207,13 @@ fun MediaStudioScreenFull(
     var editingTextId by remember { mutableStateOf<String?>(null) }
     var editingTextSnapshot by remember { mutableStateOf<TextLayer?>(null) }
     var canvasViewport by remember { mutableStateOf(IntSize.Zero) }
+    // Bottom edge of the studio's top capsule, px: the floating layer toolbar
+    // keeps below it, so a cloud clamped to the top is not covered by it.
+    var topOverlayBottomPx by remember { mutableStateOf(0) }
     val canvasFonts = rememberCanvasFonts()
     val textMeasurer = rememberTextMeasurer()
-    val canvasDensity = LocalDensity.current.density
+    val densityScope = LocalDensity.current
+    val canvasDensity = densityScope.density
     val editingText = elements.firstOrNull { it.id == editingTextId } as? TextLayer
     val editingTextBox = editingText?.let { canvasLayerBox(it, null, textMeasurer, canvasFonts) }
 
@@ -601,6 +608,7 @@ fun MediaStudioScreenFull(
                 // back, so a user who armed it by mistake is not left in a
                 // canvas that reads every drag as a selection.
                 onCancelRegion = { exportUi = exportUi.cancelRegion() },
+                toolbarTopInset = with(densityScope) { topOverlayBottomPx.toDp() } + CanvasToolbarMargin,
             )
 
             // Потсик's place in the studio: left of the top toolbar, twice a
@@ -613,7 +621,10 @@ fun MediaStudioScreenFull(
             )
 
             MediaStudioTopBar(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .onGloballyPositioned { topOverlayBottomPx = it.boundsInParent().bottom.roundToInt() },
                 onImport = { importPicker.launch() },
                 onDraw = {
                     // Draw mode, not a dialog: the same canvas, the ink on top.
