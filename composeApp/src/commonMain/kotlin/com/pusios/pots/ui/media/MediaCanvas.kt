@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,11 +46,14 @@ import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.FlipToFront
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -92,6 +98,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.rememberAsyncImagePainter
 import com.pusios.pots.media.MediaJobState
@@ -108,17 +115,27 @@ import kotlin.math.roundToInt
  */
 private val CanvasCardShape = RoundedCornerShape(CANVAS_CARD_CORNER_DP.dp)
 
+// Floating toolbar of the selected layer: one fixed dp size for every button,
+// independent of the layer's scale and the canvas zoom, so the touch target
+// stays the same whatever the layer looks like.
+internal val CanvasToolbarButtonSize = 48.dp
+internal val CanvasToolbarIconSize = 22.dp
+internal val CanvasToolbarSpacing = 4.dp
+internal val CanvasToolbarPadding = 6.dp
+internal val CanvasToolbarGap = 8.dp
+internal val CanvasToolbarMargin = 8.dp
+
 /**
  * The creative surface: a dotted-grid canvas with pan/zoom, draggable rounded
- * layers, selection ring with quick-transform chips, generation skeletons
- * and an inviting empty state.
+ * layers, a selection ring, a floating action cloud for the selected layer,
+ * generation skeletons and an inviting empty state.
  *
  * The layers themselves are drawn by [renderLayers] on one [Canvas] — the same
  * renderer an export will call. The composition keeps what is not content: the
  * grid, the drop shadows, hit targets, gestures, the selection ring and the
- * chips. Frames are decoded by Coil and handed to the renderer as painters, so
- * the Coil cache stays the only copy of the bitmap (a decoded 2048² ImageBitmap
- * in state would be 16 MB per layer).
+ * floating toolbar cloud. Frames are decoded by Coil and handed to the
+ * renderer as painters, so the Coil cache stays the only copy of the bitmap (a
+ * decoded 2048² ImageBitmap in state would be 16 MB per layer).
  *
  * The video player cannot live in a [DrawScope], so it stays a composable above
  * the canvas, clipped to [CanvasCardShape] to match the card the renderer
@@ -174,9 +191,19 @@ internal fun MediaCanvas(
     onRegion: (ExportScope.Region) -> Unit = {},
     /** «Отмена» while the frame tool is armed: the screen disarms it and reopens the export dialog. */
     onCancelRegion: () -> Unit = {},
+    /**
+     * Top edge the floating toolbar must stay under, in dp from the canvas top:
+     * the studio's top capsule lives above the canvas and would cover a cloud
+     * clamped to the very top.
+     */
+    toolbarTopInset: Dp = CanvasToolbarMargin,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current.density
+    val densityScope = LocalDensity.current
+    val density = densityScope.density
+    // The visible canvas in px: the toolbar is placed inside it, in screen
+    // coordinates, so it can never end up under the chrome or off the screen.
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     // Font() is @Composable, so families are resolved here and handed to the
     // renderer; it cannot load one itself.
     val fonts = rememberCanvasFonts()
@@ -218,6 +245,7 @@ internal fun MediaCanvas(
     Box(
         modifier
             .fillMaxSize()
+            .onSizeChanged { viewport = it }
             .background(MaterialTheme.colorScheme.surface)
             .semantics { contentDescription = "Медиа-канвас" }
             .then(
@@ -323,21 +351,12 @@ internal fun MediaCanvas(
                 selected = draw == null && !regionTool && layer.id == selectedId,
                 canvasScale = canvasScale,
                 canvasOffset = canvasOffset,
-                frame = frames[layer.id],
                 interactive = draw == null && !regionTool,
                 onSelect = { onSelect(layer.id) },
                 onEditText = onEditText,
-                onTextWidth = onTextWidth,
                 onMove = onMove,
                 onRotate = onRotate,
                 onScale = onScale,
-                onAction = onAction,
-                onExportToGallery = onExportToGallery,
-                onOpenLightbox = onOpenLightbox,
-                onEditAudio = onEditAudio,
-                onMakeClip = onMakeClip,
-                onEditImage = onEditImage,
-                onEditVideo = onEditVideo,
             )
         }
 
@@ -403,6 +422,66 @@ internal fun MediaCanvas(
                     }
                 }
             }
+        }
+
+        // The selected layer's cloud. It is composed here, at the root, outside
+        // the layer's graphicsLayer: its buttons keep their fixed dp size at any
+        // layer scale, rotation or canvas zoom, and the cloud is placed from the
+        // layer's screen AABB inside the safe canvas area, so it never leaves
+        // the visible canvas and is never clipped by the layer's own bounds.
+        val selectedLayer = if (draw == null && !regionTool) visibleLayers.firstOrNull { it.id == selectedId } else null
+        if (selectedLayer != null && viewport.width > 0 && viewport.height > 0) {
+            val box = canvasLayerBox(selectedLayer, frames[selectedLayer.id], measurer, fonts)
+            val actions = layerToolbarActions(
+                layer = selectedLayer,
+                onAction = onAction,
+                onEditText = onEditText,
+                onTextWidth = onTextWidth,
+                onRotate = onRotate,
+                onScale = onScale,
+                onExportToGallery = onExportToGallery,
+                onOpenLightbox = onOpenLightbox,
+                onEditAudio = onEditAudio,
+                onMakeClip = onMakeClip,
+                onEditImage = onEditImage,
+                onEditVideo = onEditVideo,
+            )
+            val metrics = with(densityScope) {
+                LayerToolbarMetrics(
+                    buttonPx = CanvasToolbarButtonSize.toPx(),
+                    spacingPx = CanvasToolbarSpacing.toPx(),
+                    paddingPx = CanvasToolbarPadding.toPx(),
+                    gapPx = CanvasToolbarGap.toPx(),
+                )
+            }
+            val marginPx = with(densityScope) { CanvasToolbarMargin.toPx() }
+            val topPx = with(densityScope) { toolbarTopInset.toPx() }.coerceAtLeast(marginPx)
+            val safeArea = Rect(
+                left = marginPx,
+                top = topPx,
+                right = (viewport.width - marginPx).coerceAtLeast(marginPx),
+                bottom = (viewport.height - marginPx).coerceAtLeast(topPx),
+            )
+            val plan = planLayerToolbar(actions.size, safeArea.width, metrics)
+            val aabb = layerScreenAabb(
+                transform = selectedLayer.transform,
+                box = box,
+                density = density,
+                canvasScale = canvasScale,
+                canvasOffset = canvasOffset,
+                stroke = selectedLayer is StrokeLayer,
+            )
+            val placement = placeLayerToolbar(
+                layerAabb = aabb,
+                toolbarSize = Size(plan.widthPx, plan.heightPx),
+                safeArea = safeArea,
+                gapPx = metrics.gapPx,
+            )
+            LayerToolbarCloud(
+                actions = actions,
+                layout = plan,
+                modifier = Modifier.offset { IntOffset(placement.x.roundToInt(), placement.y.roundToInt()) },
+            )
         }
     }
 }
@@ -663,22 +742,13 @@ private fun CanvasLayerOverlay(
     selected: Boolean,
     canvasScale: Float,
     canvasOffset: Offset,
-    frame: Painter?,
     /** False while the draw mode is on: the finger inks, it does not select or drag. */
     interactive: Boolean,
     onSelect: () -> Unit,
     onEditText: (TextLayer) -> Unit,
-    onTextWidth: (String, Float) -> Unit,
     onMove: (String, Float, Float) -> Unit,
     onRotate: (String, Float) -> Unit,
     onScale: (String, Float) -> Unit,
-    onAction: (String, CanvasAction) -> Unit,
-    onExportToGallery: (String) -> Unit,
-    onOpenLightbox: (MediaLayer) -> Unit,
-    onEditAudio: (AudioLayer) -> Unit,
-    onMakeClip: (AudioLayer) -> Unit,
-    onEditImage: (ImageLayer) -> Unit,
-    onEditVideo: (VideoLayer) -> Unit,
 ) {
     // A hidden layer keeps its data and its place in the draw order; it just
     // is not composited.
@@ -767,83 +837,9 @@ private fun CanvasLayerOverlay(
             // Frames are painted by the renderer; text and strokes too (text is
             // measured there with the same TextMeasurer this overlay boxes it
             // with). Arrows are the next card. Nothing to compose here — the
-            // overlay only carries the box, the ring and the chips.
+            // overlay only carries the box and the ring; the action cloud is
+            // composed at the canvas root, outside the layer's transform.
             is ImageLayer, is TextLayer, is StrokeLayer, is ArrowLayer -> Unit
-        }
-
-        if (selected && interactive) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(6.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                tonalElevation = 4.dp,
-            ) {
-                Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
-                    if (layer is AudioLayer) {
-                        // Audio card: playback lives in the card itself; the panel
-                        // keeps layer/save/delete. No reference or transform actions.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ElementChip(Icons.Filled.FlipToFront, "Выше по слоям") { onAction(layer.id, CanvasAction.BringForward) }
-                            ElementChip(Icons.Filled.FlipToBack, "Ниже по слоям") { onAction(layer.id, CanvasAction.SendBack) }
-                            ElementChip(Icons.Filled.ContentCopy, "Дублировать") { onAction(layer.id, CanvasAction.Duplicate) }
-                            ElementChip(Icons.Filled.Edit, "Редактировать") { onEditAudio(layer) }
-                            if (videoEditingPlatformSupported()) {
-                                // Audio-reactive clip (spec §11): desktop-only like the
-                                // video editor — the render rides the system ffmpeg.
-                                ElementChip(Icons.Filled.MovieFilter, "Сделать клип") { onMakeClip(layer) }
-                            }
-                            ElementChip(Icons.Filled.Fullscreen, "Открыть плеер") { media?.let(onOpenLightbox) }
-                            ElementChip(Icons.Filled.SaveAlt, "Сохранить в галерею") { onExportToGallery(layer.id) }
-                            ElementChip(Icons.Filled.Delete, "Удалить", tint = MaterialTheme.colorScheme.error) {
-                                onAction(layer.id, CanvasAction.Delete)
-                            }
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ElementChip(Icons.AutoMirrored.Filled.RotateLeft, "Повернуть влево") { onRotate(layer.id, -15f) }
-                            ElementChip(Icons.AutoMirrored.Filled.RotateRight, "Повернуть вправо") { onRotate(layer.id, 15f) }
-                            ElementChip(Icons.Filled.Remove, "Уменьшить") { onScale(layer.id, 0.85f) }
-                            ElementChip(Icons.Filled.Add, "Увеличить") { onScale(layer.id, 1.2f) }
-                            // A text layer has no frame to open in the lightbox.
-                            if (media != null) {
-                                ElementChip(Icons.Filled.Fullscreen, "Открыть на весь экран") { onOpenLightbox(media) }
-                            }
-                        }
-                        if (layer is TextLayer) {
-                            // The box width is the wrapping width, so it is a
-                            // control of its own: scale would move the text,
-                            // narrowing it re-wraps.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                ElementChip(Icons.Filled.Edit, "Изменить текст") { onEditText(layer) }
-                                ElementChip(Icons.Filled.ArrowBack, "Уже") { onTextWidth(layer.id, 0.85f) }
-                                ElementChip(Icons.Filled.ArrowForward, "Шире") { onTextWidth(layer.id, 1.2f) }
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (layer is ImageLayer) {
-                                // Image-only action: the pixel editor. Drawing
-                                // moved to the canvas itself — the old pencil
-                                // sheet that baked strokes into a PNG is gone.
-                                ElementChip(Icons.Filled.Edit, "Редактировать") { onEditImage(layer) }
-                            } else if (layer is VideoLayer && videoEditingPlatformSupported()) {
-                                // Video editor (trim/speed/audio track) runs on the
-                                // desktop ffmpeg; other targets never show it.
-                                ElementChip(Icons.Filled.Edit, "Редактировать") { onEditVideo(layer) }
-                            }
-                            ElementChip(Icons.Filled.FlipToFront, "Выше по слоям") { onAction(layer.id, CanvasAction.BringForward) }
-                            ElementChip(Icons.Filled.FlipToBack, "Ниже по слоям") { onAction(layer.id, CanvasAction.SendBack) }
-                            ElementChip(Icons.Filled.ContentCopy, "Дублировать") { onAction(layer.id, CanvasAction.Duplicate) }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ElementChip(Icons.Filled.Link, "Использовать как референс") { onAction(layer.id, CanvasAction.UseAsReference) }
-                            ElementChip(Icons.Filled.SaveAlt, "Сохранить в галерею") { onExportToGallery(layer.id) }
-                            ElementChip(Icons.Filled.Delete, "Удалить", tint = MaterialTheme.colorScheme.error) {
-                                onAction(layer.id, CanvasAction.Delete)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -868,15 +864,176 @@ private fun CanvasDotGrid(canvasOffset: Offset) {
     }
 }
 
+/** One button of the selected layer's floating toolbar. */
+internal data class LayerToolbarAction(
+    val icon: ImageVector,
+    val label: String,
+    val tint: Color,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Actions of the selected layer's toolbar, primary first: the order is the
+ * overflow priority — on a narrow screen the tail moves into the «…» menu, so
+ * the quick transform and edit actions stay one tap away.
+ *
+ * The set is the studio's full action set, platform gates included: the audio
+ * card keeps layers/duplicate/edit/clip/player/save/delete, a video editor and
+ * an audio clip appear only where `videoEditingPlatformSupported()`.
+ */
 @Composable
-private fun ElementChip(
+internal fun layerToolbarActions(
+    layer: CanvasLayer,
+    onAction: (String, CanvasAction) -> Unit,
+    onEditText: (TextLayer) -> Unit,
+    onTextWidth: (String, Float) -> Unit,
+    onRotate: (String, Float) -> Unit,
+    onScale: (String, Float) -> Unit,
+    onExportToGallery: (String) -> Unit,
+    onOpenLightbox: (MediaLayer) -> Unit,
+    onEditAudio: (AudioLayer) -> Unit,
+    onMakeClip: (AudioLayer) -> Unit,
+    onEditImage: (ImageLayer) -> Unit,
+    onEditVideo: (VideoLayer) -> Unit,
+): List<LayerToolbarAction> {
+    val media = layer as? MediaLayer
+    val normal = MaterialTheme.colorScheme.onSurface
+    val error = MaterialTheme.colorScheme.error
+    val actions = mutableListOf<LayerToolbarAction>()
+    if (layer is AudioLayer) {
+        // Audio card: playback lives in the card itself; the cloud keeps
+        // layer/save/delete. No reference or transform actions.
+        actions += LayerToolbarAction(Icons.Filled.FlipToFront, "Выше по слоям", normal) { onAction(layer.id, CanvasAction.BringForward) }
+        actions += LayerToolbarAction(Icons.Filled.FlipToBack, "Ниже по слоям", normal) { onAction(layer.id, CanvasAction.SendBack) }
+        actions += LayerToolbarAction(Icons.Filled.ContentCopy, "Дублировать", normal) { onAction(layer.id, CanvasAction.Duplicate) }
+        actions += LayerToolbarAction(Icons.Filled.Edit, "Редактировать", normal) { onEditAudio(layer) }
+        if (videoEditingPlatformSupported()) {
+            // Audio-reactive clip (spec §11): desktop-only like the video
+            // editor — the render rides the system ffmpeg.
+            actions += LayerToolbarAction(Icons.Filled.MovieFilter, "Сделать клип", normal) { onMakeClip(layer) }
+        }
+        actions += LayerToolbarAction(Icons.Filled.Fullscreen, "Открыть плеер", normal) { media?.let(onOpenLightbox) }
+        actions += LayerToolbarAction(Icons.Filled.SaveAlt, "Сохранить в галерею", normal) { onExportToGallery(layer.id) }
+        actions += LayerToolbarAction(Icons.Filled.Delete, "Удалить", error) { onAction(layer.id, CanvasAction.Delete) }
+        return actions
+    }
+    actions += LayerToolbarAction(Icons.AutoMirrored.Filled.RotateLeft, "Повернуть влево", normal) { onRotate(layer.id, -15f) }
+    actions += LayerToolbarAction(Icons.AutoMirrored.Filled.RotateRight, "Повернуть вправо", normal) { onRotate(layer.id, 15f) }
+    actions += LayerToolbarAction(Icons.Filled.Remove, "Уменьшить", normal) { onScale(layer.id, 0.85f) }
+    actions += LayerToolbarAction(Icons.Filled.Add, "Увеличить", normal) { onScale(layer.id, 1.2f) }
+    when (layer) {
+        is TextLayer -> {
+            // The box width is the wrapping width, so it is a control of its
+            // own: scale would move the text, narrowing it re-wraps.
+            actions += LayerToolbarAction(Icons.Filled.Edit, "Изменить текст", normal) { onEditText(layer) }
+            actions += LayerToolbarAction(Icons.Filled.ArrowBack, "Уже", normal) { onTextWidth(layer.id, 0.85f) }
+            actions += LayerToolbarAction(Icons.Filled.ArrowForward, "Шире", normal) { onTextWidth(layer.id, 1.2f) }
+        }
+
+        is ImageLayer -> {
+            // Image-only action: the pixel editor.
+            actions += LayerToolbarAction(Icons.Filled.Edit, "Редактировать", normal) { onEditImage(layer) }
+        }
+
+        is VideoLayer -> if (videoEditingPlatformSupported()) {
+            // Video editor (trim/speed/audio track) runs on the desktop
+            // ffmpeg; other targets never show it.
+            actions += LayerToolbarAction(Icons.Filled.Edit, "Редактировать", normal) { onEditVideo(layer) }
+        }
+
+        is AudioLayer, is StrokeLayer, is ArrowLayer -> Unit
+    }
+    // A text layer has no frame to open in the lightbox.
+    if (media != null) {
+        actions += LayerToolbarAction(Icons.Filled.Fullscreen, "Открыть на весь экран", normal) { onOpenLightbox(media) }
+    }
+    actions += LayerToolbarAction(Icons.Filled.ContentCopy, "Дублировать", normal) { onAction(layer.id, CanvasAction.Duplicate) }
+    actions += LayerToolbarAction(Icons.Filled.FlipToFront, "Выше по слоям", normal) { onAction(layer.id, CanvasAction.BringForward) }
+    actions += LayerToolbarAction(Icons.Filled.FlipToBack, "Ниже по слоям", normal) { onAction(layer.id, CanvasAction.SendBack) }
+    actions += LayerToolbarAction(Icons.Filled.SaveAlt, "Сохранить в галерею", normal) { onExportToGallery(layer.id) }
+    actions += LayerToolbarAction(Icons.Filled.Link, "Использовать как референс", normal) { onAction(layer.id, CanvasAction.UseAsReference) }
+    actions += LayerToolbarAction(Icons.Filled.Delete, "Удалить", error) { onAction(layer.id, CanvasAction.Delete) }
+    return actions
+}
+
+/**
+ * The floating cloud itself: a rounded tonal capsule with fixed-size buttons,
+ * laid out by [LayerToolbarLayout]. It carries no gesture handler of its own,
+ * so only the buttons take the pointer — a drag outside them still reaches the
+ * canvas. When the actions overflow, the last slot becomes «…» with a menu of
+ * the remaining actions (icon + label).
+ */
+@Composable
+internal fun LayerToolbarCloud(
+    actions: List<LayerToolbarAction>,
+    layout: LayerToolbarLayout,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(CanvasToolbarPadding),
+            verticalArrangement = Arrangement.spacedBy(CanvasToolbarSpacing),
+        ) {
+            layout.rows.forEachIndexed { rowIndex, row ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(CanvasToolbarSpacing),
+                ) {
+                    row.forEach { index ->
+                        val action = actions[index]
+                        ToolbarIconButton(action.icon, action.label, action.tint, action.onClick)
+                    }
+                    if (rowIndex == layout.rows.lastIndex && layout.overflow.isNotEmpty()) {
+                        ToolbarOverflowButton(actions, layout.overflow)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarOverflowButton(
+    actions: List<LayerToolbarAction>,
+    overflow: List<Int>,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIconButton(Icons.Filled.MoreHoriz, "Ещё действия", MaterialTheme.colorScheme.onSurface) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            overflow.forEach { index ->
+                val action = actions[index]
+                DropdownMenuItem(
+                    text = { Text(action.label, style = MaterialTheme.typography.bodyMedium) },
+                    leadingIcon = { Icon(action.icon, contentDescription = null, tint = action.tint) },
+                    onClick = {
+                        open = false
+                        action.onClick()
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIconButton(
     icon: ImageVector,
     contentDescription: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(34.dp).handCursor()) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
+    // Fixed 48 dp: below the 44 dp touch-target floor nowhere, and the same
+    // size for every action whatever the layer's scale or the canvas zoom.
+    IconButton(onClick = onClick, modifier = Modifier.size(CanvasToolbarButtonSize).handCursor()) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(CanvasToolbarIconSize))
     }
 }
 
