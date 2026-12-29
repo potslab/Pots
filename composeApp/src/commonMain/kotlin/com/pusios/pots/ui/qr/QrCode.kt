@@ -3,7 +3,7 @@ package com.pusios.pots.ui.qr
 /**
  * A small, dependency-free QR Code encoder (byte mode, error correction M, versions 1–10).
  *
- * Device control shares its download link over the LAN, and the QR code of a LAN URL is short
+ * Remote shares its download link over the LAN, and the QR code of a LAN URL is short
  * (~40–190 bytes), so one fixed error-correction level and ten versions cover the whole range
  * without pulling a native QR library into the app. The output is a plain module matrix: the UI
  * draws it on a Canvas and the tests check it module for module against a reference encoder.

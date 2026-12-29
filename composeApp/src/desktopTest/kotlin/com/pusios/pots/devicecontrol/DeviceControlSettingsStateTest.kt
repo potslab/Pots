@@ -1,4 +1,4 @@
-// The pure state of Settings → Device control: how a stored registry entry becomes the row the
+// The pure state of Settings → Remote («Пульт»): how a stored registry entry becomes the row the
 // screen draws, and how the search narrows the list. No Compose, no bridge, no network.
 
 package com.pusios.pots.devicecontrol

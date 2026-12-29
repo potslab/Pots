@@ -187,7 +187,7 @@ fun buildAgentToolSet(
         )
     }
 
-    // Devices controlled over LAN ("Device control"). Same rule as ADB: OFF by default. Remote
+    // Devices controlled over LAN ("Remote" / «Пульт»). Same rule as ADB: OFF by default. Remote
     // tools of enabled devices join the set; destructive ones ask the owner through the MCP gate.
     if (deviceControl != null && deviceControl.available &&
         appSettings.isToolEnabledFor(profile, DeviceControlTools.MASTER_ID, defaultEnabled = false)
