@@ -52,6 +52,7 @@ object ScreenshotTestData {
         regenerate = {},
         cancel = {},
         respondBackendApproval = { _, _ -> },
+        respondAdbConfirm = { _, _ -> },
         selectService = {},
         activateAgentProfile = {},
         loadConversation = {},
