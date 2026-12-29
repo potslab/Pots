@@ -11,6 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -31,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pusios.pots.openUrl
+import com.pusios.pots.ui.handCursor
 
 /**
  * Video playback surface used both on the canvas and in chat lightboxes.
@@ -83,8 +89,12 @@ fun MediaVideoPlayer(
         }
         if (fullControls) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { playing = !playing }) {
-                    Text(if (playing) "Пауза" else "▶")
+                IconButton(onClick = { playing = !playing }, modifier = Modifier.size(44.dp).handCursor()) {
+                    Icon(
+                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "Пауза" else "Воспроизвести",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
                 val max = if (durationMs > 0) 1f else 0f
                 val value = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -106,8 +116,12 @@ fun MediaVideoPlayer(
                     text = formatTime(positionMs) + " / " + formatTime(durationMs),
                     style = MaterialTheme.typography.labelSmall,
                 )
-                IconButton(onClick = { openUrl(url) }, modifier = Modifier.size(40.dp)) {
-                    Text("↗", style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { openUrl(url) }, modifier = Modifier.size(44.dp).handCursor()) {
+                    Icon(
+                        Icons.Filled.OpenInNew,
+                        contentDescription = "Открыть во внешнем плеере",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }

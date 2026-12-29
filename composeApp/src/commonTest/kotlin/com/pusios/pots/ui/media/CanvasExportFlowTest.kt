@@ -19,14 +19,12 @@ class CanvasExportFlowTest {
     @Test
     fun theArmedFrameToolCanBeCancelledBackToTheDialog() {
         // «Экспорт» → «Выделить на канвасе»: the dialog steps aside for the drag.
-        val armed = ExportUiState().openDialog().armRegion()
-        assertFalse(armed.dialogOpen, "the dialog must step aside while the frame is dragged")
+        val armed = ExportUiState().armRegion()
         assertTrue(armed.regionTool)
 
         // «Отмена» on the hint band: out of the mode, back in the dialog, no frame.
         val cancelled = armed.cancelRegion()
         assertFalse(cancelled.regionTool, "the tool must be disarmed")
-        assertTrue(cancelled.dialogOpen, "the export dialog must be back")
         assertNull(cancelled.region, "no frame was drawn, so there is none to export")
     }
 
@@ -46,9 +44,8 @@ class CanvasExportFlowTest {
     @Test
     fun aDrawnFrameReopensTheDialogOnIt() {
         val frame = ExportScope.Region(left = 10f, top = 20f, right = 210f, bottom = 140f, zoom = 2f)
-        val drawn = ExportUiState().openDialog().armRegion().takeRegion(frame)
+        val drawn = ExportUiState().armRegion().takeRegion(frame)
         assertFalse(drawn.regionTool)
-        assertTrue(drawn.dialogOpen)
         assertEquals(frame, drawn.region)
     }
 
@@ -67,12 +64,10 @@ class CanvasExportFlowTest {
         // The frame is screen px of the view it was dragged in: a pan or a
         // recentre would leave it hanging over other content.
         assertNull(ExportUiState().takeRegion(frame).dropRegion().region)
-        // «Спросить модель» hands the same frame to the prompt dialog, and the
-        // export dialog is gone.
-        val handover = ExportUiState().takeRegion(frame).handOverToModel()
-        assertEquals(frame, handover.region)
-        assertFalse(handover.dialogOpen)
-        assertFalse(handover.regionTool)
+        // «Спросить модель» pushes the prompt on top of Export and keeps the frame.
+        val stack = MediaOverlayStack().push(MediaOverlay.Export).push(MediaOverlay.CanvasPrompt)
+        assertEquals(listOf(MediaOverlay.Export, MediaOverlay.CanvasPrompt), stack.frames.map { it.overlay })
+        assertEquals(MediaOverlay.Export, stack.pop(MediaOverlay.CanvasPrompt).top?.overlay)
     }
 
     @Test

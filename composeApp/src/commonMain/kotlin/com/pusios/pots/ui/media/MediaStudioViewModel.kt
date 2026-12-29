@@ -13,6 +13,7 @@ import com.pusios.pots.media.LOCAL_TTS_PROVIDER_MARK
 import com.pusios.pots.media.LocalTtsSynthesizer
 import com.pusios.pots.media.MAX_INLINE_REFERENCE_BYTES
 import com.pusios.pots.media.MEDIA_PROJECT_SCHEMA_VERSION
+import com.pusios.pots.media.MediaElementKind
 import com.pusios.pots.media.MediaErrorCategory
 import com.pusios.pots.media.MediaErrorInfo
 import com.pusios.pots.media.MediaException
@@ -153,6 +154,14 @@ class MediaStudioViewModel(
      * scheduler instead of waiting on a real thread pool.
      */
     private val pixelDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /**
+     * Writes a file to the device (gallery, project export). Injectable so
+     * tests of the file operations never touch the real file system
+     * (plan W12): the default is the platform writer.
+     */
+    private val fileSaver: suspend (bytes: ByteArray, name: String, extension: String) -> Unit = { bytes, name, extension ->
+        saveFileToDevice(bytes, name, extension)
+    },
 ) : ViewModel() {
 
     /** Journal of generations, newest first. Survives app restarts. */
@@ -167,6 +176,187 @@ class MediaStudioViewModel(
 
     private val _selectedId = MutableStateFlow<String?>(null)
     val selectedId: StateFlow<String?> = _selectedId.asStateFlow()
+
+    // -- Canvas undo/redo (plan §6.3, W2) --------------------------------------
+
+    private val undoHistory = MediaUndoHistory(MediaUndoHistory.UNDO_HISTORY_LIMIT)
+    private var txnDepth = 0
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    /** The last deleted layer; the «Элемент удалён» snackbar carries its token. */
+    private val _lastDeleted = MutableStateFlow<DeletedInfo?>(null)
+    val lastDeleted: StateFlow<DeletedInfo?> = _lastDeleted.asStateFlow()
+
+    private fun syncUndoFlags() {
+        _canUndo.value = undoHistory.canUndo
+        _canRedo.value = undoHistory.canRedo
+    }
+
+    private fun snapshotEntry(token: String? = null): UndoEntry = UndoEntry(_elements.value, _selectedId.value, token)
+
+    /** Records the state before a mutation; a no-op inside a running transaction. */
+    private fun pushUndo(token: String? = null) {
+        if (txnDepth > 0) return
+        undoHistory.push(snapshotEntry(token))
+        syncUndoFlags()
+    }
+
+    /** A finished transaction (or a gesture the system cancelled) never outlives the event. */
+    private fun closeOpenTransaction() {
+        if (txnDepth > 0) txnDepth = 0
+    }
+
+    private fun restoreSnapshot(entry: UndoEntry) {
+        _elements.value = entry.elements
+        _selectedId.value = entry.selectedId?.takeIf { id -> entry.elements.any { it.id == id } }
+    }
+
+    /** Starts a pointer gesture (move/scale/rotate): one undo record for the whole gesture. */
+    fun beginTransform(id: String) {
+        if (txnDepth == 0) {
+            pushUndo()
+            txnDepth = 1
+        }
+    }
+
+    fun endTransform() {
+        if (txnDepth > 0) txnDepth = 0
+    }
+
+    /** Starts an eraser gesture: one undo record for everything it removes. */
+    fun beginErase() {
+        if (txnDepth == 0) {
+            pushUndo()
+            txnDepth = 1
+        }
+    }
+
+    fun endErase() {
+        if (txnDepth > 0) txnDepth = 0
+    }
+
+    /** Undoes the last canvas mutation; false when there is nothing to undo. */
+    fun undo(): Boolean {
+        closeOpenTransaction()
+        val target = undoHistory.undo() ?: return false
+        undoHistory.pushRedo(snapshotEntry())
+        restoreSnapshot(target)
+        _lastDeleted.value = null
+        syncUndoFlags()
+        return true
+    }
+
+    /** Re-applies the last undone mutation; false when there is nothing to redo. */
+    fun redo(): Boolean {
+        closeOpenTransaction()
+        val target = undoHistory.redo() ?: return false
+        undoHistory.push(snapshotEntry())
+        restoreSnapshot(target)
+        _lastDeleted.value = null
+        syncUndoFlags()
+        return true
+    }
+
+    /**
+     * «Отменить» in the «Элемент удалён» snackbar: only the exact delete that
+     * produced [token] and is still on top of the undo stack can be undone —
+     * anything that happened after it makes this a no-op.
+     */
+    fun undoLastDeletion(token: String) {
+        if (_lastDeleted.value?.token != token) return
+        if (undoHistory.peekUndo()?.token != token) return
+        undo()
+    }
+
+    /** Switching/importing/deleting a project starts a clean undo history. */
+    private fun clearUndoHistory() {
+        txnDepth = 0
+        undoHistory.clear()
+        _lastDeleted.value = null
+        syncUndoFlags()
+    }
+
+    // -- Text layer editing transaction (plan §6.3, W2/W3) ---------------------
+
+    private var textEditLayerId: String? = null
+    private var textEditSnapshot: TextLayer? = null
+    private val _textEditIsNew = MutableStateFlow(false)
+
+    /** True while the edited text layer was created empty in this session. */
+    val textEditIsNew: StateFlow<Boolean> = _textEditIsNew.asStateFlow()
+
+    /** Opens the text transaction: the snapshot is what «×» restores. */
+    fun beginTextEdit(id: String) {
+        val layer = _elements.value.firstOrNull { it.id == id } as? TextLayer ?: return
+        closeOpenTransaction()
+        textEditLayerId = id
+        textEditSnapshot = layer
+        _textEditIsNew.value = layer.text.isEmpty()
+        // A freshly added empty layer already has its add record: editing it is
+        // not a second mutation until the text is committed.
+        if (layer.text.isNotEmpty()) pushUndo()
+    }
+
+    /**
+     * Closes the text transaction. [keep] commits (✓, background tap, another
+     * layer, Back/Escape): an empty text drops the layer without a separate undo
+     * record. `!keep` («×») puts every text field back from the snapshot and
+     * drops a layer that was created empty in this session.
+     */
+    fun finishTextEdit(keep: Boolean): Boolean {
+        val id = textEditLayerId ?: return false
+        val snapshot = textEditSnapshot
+        closeOpenTransaction()
+        val layer = _elements.value.firstOrNull { it.id == id } as? TextLayer
+        if (layer != null) {
+            val drop = (!keep && (snapshot == null || snapshot.text.isEmpty())) || (keep && layer.text.isEmpty())
+            when {
+                drop -> {
+                    _elements.update { list -> list.filterNot { it.id == id } }
+                    if (_selectedId.value == id) _selectedId.value = null
+                }
+
+                !keep && snapshot != null -> _elements.update { list ->
+                    list.map { if (it is TextLayer && it.id == id) restoreTextLayer(it, snapshot) else it }
+                }
+            }
+        }
+        textEditLayerId = null
+        textEditSnapshot = null
+        _textEditIsNew.value = false
+        return true
+    }
+
+    private fun restoreTextLayer(current: TextLayer, snapshot: TextLayer): TextLayer = current.copy(
+        text = snapshot.text,
+        fontId = snapshot.fontId,
+        fontSizePx = snapshot.fontSizePx,
+        colorArgb = snapshot.colorArgb,
+        align = snapshot.align,
+        widthPx = snapshot.widthPx,
+        transform = current.transform.copy(x = snapshot.transform.x, y = snapshot.transform.y),
+    )
+
+    // -- Canvas viewport for auto-placement (plan W11) -------------------------
+
+    private var canvasFrame = CanvasFrame(IntSize.Zero, Offset.Zero)
+
+    /** The visible canvas size and pan, reported by the screen for new layers' placement. */
+    fun setCanvasViewport(viewportPx: IntSize, offsetPx: Offset) {
+        canvasFrame = CanvasFrame(viewportPx, offsetPx)
+    }
+
+    private fun placementFor(layer: CanvasLayer, index: Int): Offset = autoPlacePosition(
+        sizePx = layerSizePx(layer),
+        index = index,
+        viewportPx = canvasFrame.viewportPx,
+        offsetPx = canvasFrame.offsetPx,
+    )
 
     /**
      * The strokes of the running drawing session (see [DrawSession]): the canvas
@@ -190,6 +380,89 @@ class MediaStudioViewModel(
 
     private val _error = MutableStateFlow<MediaStudioError?>(null)
     val error: StateFlow<MediaStudioError?> = _error.asStateFlow()
+
+    // -- Generation status & error card (plan §6.4, W4/W12) --------------------
+
+    /** The generation running in the current project session; null when idle. */
+    private val _currentActiveGeneration = MutableStateFlow<ActiveGeneration?>(null)
+    val currentActiveGeneration: StateFlow<ActiveGeneration?> = _currentActiveGeneration.asStateFlow()
+
+    /** The §8 card data of a failed generation of this session; dismissed by the user. */
+    private val _lastGenerationError = MutableStateFlow<MediaGenerationErrorUi?>(null)
+    val lastGenerationError: StateFlow<MediaGenerationErrorUi?> = _lastGenerationError.asStateFlow()
+
+    fun dismissGenerationError(jobId: String) {
+        if (_lastGenerationError.value?.jobId == jobId) _lastGenerationError.value = null
+    }
+
+    // -- File operations (plan §6.4, W12) --------------------------------------
+
+    /** True while a suspend write to the device runs; sync store calls never flip it. */
+    private val _isFileOpRunning = MutableStateFlow(false)
+    val isFileOpRunning: StateFlow<Boolean> = _isFileOpRunning.asStateFlow()
+
+    private val _fileOpError = MutableStateFlow<MediaErrorInfo?>(null)
+    val fileOpError: StateFlow<MediaErrorInfo?> = _fileOpError.asStateFlow()
+
+    /** Success counter: the screen shows «Файл сохранён» on every bump. */
+    private val _fileOpDone = MutableStateFlow(0)
+    val fileOpDone: StateFlow<Int> = _fileOpDone.asStateFlow()
+
+    fun clearFileOpError() {
+        _fileOpError.value = null
+    }
+
+    /** The studio's clock, exposed so the status row's elapsed label can be driven by the same time source in tests. */
+    fun studioNowMs(): Long = nowMs()
+
+    /** Runs a device write with the busy flag, the §8 error and the success counter. */
+    private suspend fun runFileOp(block: suspend () -> Unit) {
+        _isFileOpRunning.value = true
+        try {
+            block()
+            _fileOpDone.update { it + 1 }
+        } catch (e: Throwable) {
+            MediaLog.w("File operation failed: ${e.message}")
+            _fileOpError.value = mediaErrorInfo(e)
+        } finally {
+            _isFileOpRunning.value = false
+        }
+    }
+
+    private fun recomputeActiveGeneration() {
+        val running = _jobs.value.values.firstOrNull { !it.isTerminal && isCurrentProjectJob(it.jobId) }
+        if (running != null) {
+            val entry = history.entries.value.firstOrNull { it.jobId == running.jobId }
+            _currentActiveGeneration.value = ActiveGeneration(
+                jobId = running.jobId,
+                modelId = running.model ?: entry?.model.orEmpty(),
+                startedAtMs = entry?.createdAtMs ?: nowMs(),
+            )
+            return
+        }
+        val pendingEntry = history.entries.value.firstOrNull { it.isActive && isCurrentProjectJournalEntry(it.localId) }
+        _currentActiveGeneration.value = pendingEntry?.let {
+            ActiveGeneration(jobId = it.jobId ?: it.localId, modelId = it.model, startedAtMs = it.createdAtMs)
+        }
+    }
+
+    /** A failed job of the current session becomes the canvas §8 card. */
+    private fun detectGenerationFailure(jobs: Map<String, MediaJobState>) {
+        jobs.values.filter { it.status == MediaJobStatus.Fail && isCurrentProjectJob(it.jobId) }.forEach { state ->
+            val entry = history.entries.value.firstOrNull { it.jobId == state.jobId }
+            _lastGenerationError.value = MediaGenerationErrorUi(
+                // The journal id drives «Повторить» (same idempotency key) and «Скрыть».
+                jobId = entry?.localId ?: state.jobId,
+                modelId = state.model ?: entry?.model.orEmpty(),
+                info = MediaErrorInfo(
+                    title = "Генерация не удалась",
+                    detail = state.failMsg?.takeIf { it.isNotBlank() } ?: "Сервис не вернул результат. Попробуйте повторить.",
+                    category = MediaErrorCategory.Provider,
+                ),
+                promptPreview = entry?.prompt.orEmpty().take(ERROR_PROMPT_PREVIEW_CHARS),
+            )
+        }
+    }
 
     /** True from the tap until the job is submitted (or refused), before it shows up in [jobs]. */
     private val _isStarting = MutableStateFlow(false)
@@ -282,6 +555,18 @@ class MediaStudioViewModel(
     private val _projects = MutableStateFlow<List<MediaProjectMeta>>(emptyList())
     val projects: StateFlow<List<MediaProjectMeta>> = _projects.asStateFlow()
 
+    /**
+     * The project the canvas edits: [MediaProjectStore.ACTIVE_ID] for the
+     * anonymous autosave, or the id of an opened/saved/imported named project.
+     * Autosave always writes into this project (spec §12, plan §6.5).
+     */
+    private val _activeProjectId = MutableStateFlow(MediaProjectStore.ACTIVE_ID)
+    val activeProjectId: StateFlow<String> = _activeProjectId.asStateFlow()
+
+    /** Miniature source per project id: the local file of its first image/video element. */
+    private val _projectCovers = MutableStateFlow<Map<String, String>>(emptyMap())
+    val projectCovers: StateFlow<Map<String, String>> = _projectCovers.asStateFlow()
+
     /** «Сохранено» mark in the top capsule: on after a write, off on the next change. */
     private val _projectSaved = MutableStateFlow(false)
     val projectSaved: StateFlow<Boolean> = _projectSaved.asStateFlow()
@@ -333,7 +618,12 @@ class MediaStudioViewModel(
                         }
                         if (placedAny) _justFinished.value = state
                     }
+                detectGenerationFailure(map)
+                recomputeActiveGeneration()
             }
+        }
+        viewModelScope.launch {
+            history.entries.collect { recomputeActiveGeneration() }
         }
         loadModels()
         refreshProjects()
@@ -451,6 +741,7 @@ class MediaStudioViewModel(
 
     private fun generate(prompt: String, opts: Map<String, String>, kind: MediaKind) {
         if (isGenerationBusy()) return
+        _lastGenerationError.value = null
         val instanceId = instanceIdProvider()
         val session = projectEpoch
         val model = resolveModel(kind, instanceId)
@@ -562,6 +853,12 @@ class MediaStudioViewModel(
             history.modify(localId) { it.copy(jobId = state.jobId, status = MediaHistoryStatus.Processing) }
         }.onFailure { error ->
             history.modify(localId) { it.copy(status = MediaHistoryStatus.Failed, failMsg = journalFailureText(error)) }
+            _lastGenerationError.value = MediaGenerationErrorUi(
+                jobId = localId,
+                modelId = modelId,
+                info = mediaErrorInfo(error),
+                promptPreview = prompt.take(ERROR_PROMPT_PREVIEW_CHARS),
+            )
             showError("Генерация не запустилась", error)
         }
     }
@@ -653,6 +950,7 @@ class MediaStudioViewModel(
     fun repeat(localId: String) {
         val source = history.entries.value.firstOrNull { it.localId == localId } ?: return
         if (!source.canRepeat || isGenerationBusy()) return
+        _lastGenerationError.value = null
         val session = projectEpoch
         // Local entries repeat offline — no key, no provider.
         if (source.model.isLocalTtsId()) {
@@ -709,17 +1007,19 @@ class MediaStudioViewModel(
         val localPath = entry.trackLocalPath(trackIndex)
         val resultUrl = entry.trackUrl(trackIndex)
         viewModelScope.launch {
-            val bytes = localPath?.let { withContext(Dispatchers.Default) { readAppStorageBytes(it) } }
-                ?: resultUrl?.let { runCatching { repository.download(apiKeyProvider(), it) }.getOrNull() }
-            if (bytes == null) {
-                _error.value = MediaStudioError(
-                    "Файл ещё не скачан",
-                    "Результат не сохранился локально. Попробуйте через минуту.",
-                    MediaErrorCategory.File,
-                )
-                return@launch
+            runFileOp {
+                val bytes = localPath?.let { withContext(Dispatchers.Default) { readAppStorageBytes(it) } }
+                    ?: resultUrl?.let { runCatching { repository.download(apiKeyProvider(), it) }.getOrNull() }
+                if (bytes == null) {
+                    _fileOpError.value = MediaErrorInfo(
+                        "Файл ещё не скачан",
+                        "Результат не сохранился локально. Попробуйте через минуту.",
+                        MediaErrorCategory.File,
+                    )
+                    return@runFileOp
+                }
+                fileSaver(bytes, galleryBaseName(entry.localId, trackIndex, entry.trackCount), galleryExtension(localPath, entry.isVideo, entry.isAudio))
             }
-            saveFileToDevice(bytes, galleryBaseName(entry.localId, trackIndex, entry.trackCount), galleryExtension(localPath, entry.isVideo, entry.isAudio))
         }
     }
 
@@ -1041,7 +1341,7 @@ class MediaStudioViewModel(
 
     // -- Projects (spec §12): autosave, manual save, import, export ------------
 
-    /** Autosave (spec §12): ~2 s after the last change, into the active snapshot, no modals. */
+    /** Autosave (spec §12): ~2 s after the last change, into the open project, no modals. */
     @OptIn(FlowPreview::class)
     private fun startAutosave() {
         if (autosaveStarted) return
@@ -1057,9 +1357,10 @@ class MediaStudioViewModel(
     }
 
     private fun saveActiveSnapshot() {
-        val saved = projectStore.save(MediaProjectStore.ACTIVE_ID, snapshotProject(activeProjectName, activeProjectCreatedAtMs))
+        val target = _activeProjectId.value
+        val saved = projectStore.save(target, snapshotProject(activeProjectName, activeProjectCreatedAtMs))
         _projectSaved.value = saved
-        if (!saved) MediaLog.w("Project autosave failed: storage write refused")
+        if (!saved) MediaLog.w("Project autosave failed: storage write refused ($target)")
     }
 
     /** The full studio state as one serializable file (spec §12). */
@@ -1117,6 +1418,7 @@ class MediaStudioViewModel(
 
     /** Applies a project to the studio state; open and import share this path. */
     private fun applyProject(project: MediaProjectFile) {
+        clearUndoHistory()
         beginProjectSession()
         val settings = project.settings
         _selectedId.value = null
@@ -1144,12 +1446,17 @@ class MediaStudioViewModel(
         activeProjectCreatedAtMs = project.createdAtMs
     }
 
-    /** Manual save (spec §12): a named copy of the current state appears in «Проекты». */
+    /**
+     * «Сохранить копию» (spec §12): a named copy of the current state appears
+     * in «Проекты» under a NEW id and becomes the open project — later
+     * autosaves write into the copy, the previous project stays untouched.
+     */
     fun saveProjectNow(): Boolean {
         val project = snapshotProject(activeProjectName, activeProjectCreatedAtMs)
         val id = Uuid.random().toString()
         val saved = projectStore.save(id, project)
         if (saved) {
+            _activeProjectId.value = id
             _projectSaved.value = true
             refreshProjects()
             MediaLog.i("Project saved: $id (${project.elements.size} elements)")
@@ -1159,26 +1466,42 @@ class MediaStudioViewModel(
         return saved
     }
 
+    /** Opens a saved project: it becomes the open one, so autosave writes into its file. */
     fun openProject(id: String) {
         val project = projectStore.load(id) ?: return
         applyProject(project)
+        _activeProjectId.value = id
         MediaLog.i("Project opened: $id (${project.elements.size} elements)")
     }
 
     /**
-     * Block 6 (owner): «+» in the project sheet — start a new empty project.
-     * The current one is saved first with an EXPLICIT call, not the autosave
-     * timer (@linus, spec §12): a dirty canvas whose debounce never fired must
-     * not be lost silently. A failed save aborts the reset (the error card is
-     * already up); a pristine empty canvas saves nothing to avoid junk entries.
+     * «+» in the project sheet (owner, spec §12): start a new empty project.
+     * A dirty canvas/sequence is saved first with an EXPLICIT call (not the
+     * autosave timer): an open named project has its own file overwritten, the
+     * anonymous `ACTIVE_ID` gets a new named copy via [saveProjectNow]. A failed
+     * write aborts the reset (the error card is already up); a pristine empty
+     * canvas saves nothing to avoid junk entries.
      */
     fun newProject() {
         val dirty = _elements.value.isNotEmpty() || _sequence.value.clips.isNotEmpty()
-        if (dirty && !saveProjectNow()) return
+        if (dirty) {
+            val activeId = _activeProjectId.value
+            if (activeId != MediaProjectStore.ACTIVE_ID) {
+                val saved = projectStore.save(activeId, snapshotProject(activeProjectName, activeProjectCreatedAtMs))
+                if (!saved) {
+                    _error.value = MediaStudioError.fromInfo(mediaStorageError())
+                    return
+                }
+            } else if (!saveProjectNow()) {
+                return
+            }
+        }
+        clearUndoHistory()
         beginProjectSession()
         _selectedId.value = null
         _elements.value = emptyList()
         _sequence.value = MediaSequenceState()
+        _activeProjectId.value = MediaProjectStore.ACTIVE_ID
         activeProjectName = defaultProjectName(nowMs())
         activeProjectCreatedAtMs = nowMs()
         saveActiveSnapshot()
@@ -1186,12 +1509,70 @@ class MediaStudioViewModel(
         MediaLog.i("New project started (canvas cleared)")
     }
 
+    /**
+     * Deletes a project (confirmed by the sheet's dialog). Deleting the open
+     * project also clears the canvas: the deleted file must not come back
+     * through the next autosave, so the studio starts fresh on `ACTIVE_ID`.
+     */
     fun deleteProject(id: String) {
-        if (projectStore.delete(id)) refreshProjects()
+        projectStore.delete(id)
+        if (id == _activeProjectId.value) {
+            clearUndoHistory()
+            beginProjectSession()
+            _selectedId.value = null
+            _elements.value = emptyList()
+            _sequence.value = MediaSequenceState()
+            _activeProjectId.value = MediaProjectStore.ACTIVE_ID
+            activeProjectName = defaultProjectName(nowMs())
+            activeProjectCreatedAtMs = nowMs()
+            saveActiveSnapshot()
+        }
+        refreshProjects()
+    }
+
+    /**
+     * «Дублировать» in a project row: a copy of the named project under a new
+     * id with a «(копия)» name; the open project does not change.
+     */
+    fun duplicateProject(id: String): String? {
+        val source = projectStore.load(id) ?: return null
+        val newId = Uuid.random().toString()
+        val copy = source.copy(name = uniqueCopyName(source.name, _projects.value), updatedAtMs = nowMs())
+        if (!projectStore.save(newId, copy)) {
+            _error.value = MediaStudioError.fromInfo(mediaStorageError())
+            return null
+        }
+        refreshProjects()
+        MediaLog.i("Project duplicated: $id -> $newId (${copy.name})")
+        return newId
+    }
+
+    /** «Переименовать»: trimmed non-empty name up to 80 chars; false on refusal/failed write. */
+    fun renameProject(id: String, newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_PROJECT_NAME_LENGTH) return false
+        val project = projectStore.load(id) ?: return false
+        val updated = project.copy(name = trimmed, updatedAtMs = nowMs())
+        if (!projectStore.save(id, updated)) {
+            _error.value = MediaStudioError.fromInfo(mediaStorageError())
+            return false
+        }
+        if (id == _activeProjectId.value) activeProjectName = trimmed
+        refreshProjects()
+        return true
     }
 
     private fun refreshProjects() {
-        _projects.value = projectStore.list()
+        val list = projectStore.list()
+        _projects.value = list
+        // Covers: the first image/video element's local file. Store reads are
+        // local JSON files and the list is short; a corrupt project simply has
+        // no cover (the sheet shows the placeholder icon).
+        _projectCovers.value = list.associate { meta ->
+            val project = projectStore.load(meta.id)
+            val first = project?.elements?.firstOrNull { it.kind == MediaElementKind.Image.name || it.kind == MediaElementKind.Video.name }
+            meta.id to (first?.localPath ?: first?.url.orEmpty())
+        }.filterValues { it.isNotEmpty() }
     }
 
     /** The `.potsproj` bytes of a saved project for the platform file saver. */
@@ -1221,6 +1602,7 @@ class MediaStudioViewModel(
             return false
         }
         applyProject(project)
+        _activeProjectId.value = id
         refreshProjects()
         MediaLog.i("Project imported: $id (${project.elements.size} elements)")
         return true
@@ -1243,18 +1625,21 @@ class MediaStudioViewModel(
         val isAudio = state.kind == MediaKind.Audio || state.kind == MediaKind.Music || AUDIO_EXTENSIONS.any { url.endsWith(it, ignoreCase = true) }
         val isVideo = !isAudio && (state.kind == MediaKind.Video || url.endsWith(".mp4"))
         val id = Uuid.random().toString()
+        pushUndo()
         _elements.update { list ->
             // New layers land on top: appending to the draw list is the top.
-            list + mediaLayer(
+            val fresh = mediaLayer(
                 id = id,
                 jobId = state.jobId,
                 url = url,
                 localPath = localPath,
                 isVideo = isVideo,
                 isAudio = isAudio,
-                x = list.size * 32f,
-                y = list.size * 32f,
+                x = 0f,
+                y = 0f,
             )
+            val placed = placementFor(fresh, list.size)
+            list + fresh.withPosition(placed.x, placed.y)
         }
         if (isVideo) probeAspectFor(id, localPath ?: url)
     }
@@ -1295,24 +1680,28 @@ class MediaStudioViewModel(
     }
 
     fun move(id: String, dx: Float, dy: Float) {
+        pushUndo()
         _elements.update { list ->
             list.map { if (it.id == id) it.moved(dx, dy) else it }
         }
     }
 
     fun scale(id: String, factor: Float) {
+        pushUndo()
         _elements.update { list ->
             list.map { if (it.id == id) it.scaled(factor) else it }
         }
     }
 
     fun rotate(id: String, degrees: Float) {
+        pushUndo()
         _elements.update { list ->
             list.map { if (it.id == id) it.rotated(degrees) else it }
         }
     }
 
     fun select(id: String?) {
+        closeOpenTransaction()
         _selectedId.value = id
     }
 
@@ -1322,6 +1711,7 @@ class MediaStudioViewModel(
      * top-left corner in canvas px — the screen centres it in the visible area.
      */
     fun addTextLayer(x: Float, y: Float): TextLayer {
+        pushUndo()
         val layer = newTextLayer(Uuid.random().toString(), x, y)
         _elements.update { list -> list + layer }
         return layer
@@ -1331,8 +1721,12 @@ class MediaStudioViewModel(
      * Changes one text layer in place: text, font, size, colour, alignment and
      * box width all arrive through here. One hook instead of six setters — the
      * layer is immutable, so a change is a `copy`.
+     *
+     * Inside an open text session the session's single undo record covers the
+     * edits; outside one (the toolbar's «уже/шире») each change records its own.
      */
     fun editText(id: String, change: (TextLayer) -> TextLayer) {
+        if (textEditLayerId == null || textEditLayerId != id) pushUndo()
         _elements.update { list -> list.map { if (it is TextLayer && it.id == id) change(it) else it } }
     }
 
@@ -1349,15 +1743,18 @@ class MediaStudioViewModel(
      * 0…n−1 by construction — nothing to renumber.
      */
     fun reorderLayer(fromDrawIndex: Int, toDrawIndex: Int) {
+        pushUndo()
         _elements.update { it.movedLayer(fromDrawIndex, toDrawIndex) }
     }
 
     fun setLayerVisible(id: String, visible: Boolean) {
+        pushUndo()
         _elements.update { list -> list.map { if (it.id == id) it.withVisible(visible) else it } }
     }
 
     /** Layer-wide opacity; the canvas composites the whole layer with this alpha. */
     fun setLayerOpacity(id: String, opacity: Float) {
+        pushUndo()
         _elements.update { list -> list.map { if (it.id == id) it.withOpacity(opacity) else it } }
     }
 
@@ -1383,6 +1780,7 @@ class MediaStudioViewModel(
      */
     fun addStroke(points: List<Offset>, colorArgb: Int, widthPx: Float) {
         if (points.isEmpty()) return
+        pushUndo()
         val layer = StrokeLayer(
             id = Uuid.random().toString(),
             points = points,
@@ -1397,6 +1795,7 @@ class MediaStudioViewModel(
     /** Removes the last stroke of this session; earlier work is out of reach. */
     fun undoLastStroke() {
         val id = _drawSession.value.strokeIds.lastOrNull() ?: return
+        pushUndo()
         _elements.update { it.withoutStrokes(setOf(id)) }
         _drawSession.update { it.undone() }
     }
@@ -1405,31 +1804,62 @@ class MediaStudioViewModel(
      * The eraser: whole strokes the finger crossed, removed from the canvas.
      * Cutting a hole in a vector line would mean splitting it into pieces and
      * rewriting its points — and the layer model has no notion of a gap.
+     *
+     * One undo record per eraser gesture: [beginErase] opens the transaction,
+     * a stray call outside one records its own snapshot.
      */
     fun eraseStrokesAt(point: Offset) {
         val hits = _elements.value.filter { it.isStrokeHitBy(point) }.map { it.id }.toSet()
         if (hits.isEmpty()) return
+        pushUndo()
         _elements.update { it.withoutStrokes(hits) }
         _drawSession.update { it.without(hits) }
     }
 
     fun applyAction(id: String, action: CanvasAction) {
         when (action) {
-            CanvasAction.Delete -> _elements.update { it.filterNot { e -> e.id == id } }
-
-            CanvasAction.Duplicate -> _elements.update { list ->
-                val index = list.indexOfFirst { it.id == id }
-                if (index < 0) return@update list
-                // The copy sits right above its source — that is the layer the
-                // old `zIndex = source + 1` was trying to name.
-                list.toMutableList().apply { add(index + 1, list[index].duplicated(Uuid.random().toString())) }
+            CanvasAction.Delete -> {
+                val layer = _elements.value.firstOrNull { it.id == id } ?: return
+                val title = layerTitle(layer)
+                val token = "delete:$id:${Uuid.random()}"
+                pushUndo(token = token)
+                _elements.update { it.filterNot { e -> e.id == id } }
+                _selectedId.value = null
+                _lastDeleted.value = DeletedInfo(layerId = id, title = title, token = token)
             }
 
-            // Draw order is the list itself: «выше/ниже по слоям» are list moves,
-            // so there is no arithmetic left to drift or to collide.
-            CanvasAction.BringForward -> _elements.update { it.toTop(id) }
+            CanvasAction.Duplicate -> {
+                val index = _elements.value.indexOfFirst { it.id == id }
+                if (index < 0) return
+                pushUndo()
+                _elements.update { list ->
+                    // The copy sits right above its source — that is the layer the
+                    // old `zIndex = source + 1` was trying to name.
+                    list.toMutableList().apply { add(index + 1, list[index].duplicated(Uuid.random().toString())) }
+                }
+            }
 
-            CanvasAction.SendBack -> _elements.update { it.toBottom(id) }
+            // Draw order is the list itself: «выше/ниже по слоям» move one step,
+            // «Наверх»/«Вниз» are separate actions with matching labels.
+            CanvasAction.BringForward -> {
+                pushUndo()
+                _elements.update { it.movedBy(id, +1) }
+            }
+
+            CanvasAction.SendBack -> {
+                pushUndo()
+                _elements.update { it.movedBy(id, -1) }
+            }
+
+            CanvasAction.ToTop -> {
+                pushUndo()
+                _elements.update { it.toTop(id) }
+            }
+
+            CanvasAction.ToBottom -> {
+                pushUndo()
+                _elements.update { it.toBottom(id) }
+            }
 
             CanvasAction.UseAsReference -> {
                 val source = _elements.value.firstOrNull { it.id == id } as? MediaLayer ?: return
@@ -1444,6 +1874,16 @@ class MediaStudioViewModel(
 
             CanvasAction.Move, CanvasAction.Resize, CanvasAction.Rotate -> Unit
         }
+    }
+
+    /** A human title of a layer for the «Элемент удалён» snackbar. */
+    private fun layerTitle(layer: CanvasLayer): String = _elements.value.layerTitles()[layer.id] ?: when (layer) {
+        is AudioLayer -> "Аудио"
+        is VideoLayer -> "Видео"
+        is ImageLayer -> "Изображение"
+        is TextLayer -> "Текст"
+        is StrokeLayer -> "Штрих"
+        is ArrowLayer -> "Стрелка"
     }
 
     /** Add a reference for the next generation (deduped by url/path). */
@@ -1587,17 +2027,20 @@ class MediaStudioViewModel(
     fun importFromGallery(localPath: String, isVideo: Boolean, bytes: ByteArray? = null, isAudio: Boolean = false) {
         if (bytes != null) com.pusios.pots.writeAppStorageBytes(localPath, bytes)
         val id = Uuid.random().toString()
+        pushUndo()
         _elements.update { list ->
-            list + mediaLayer(
+            val fresh = mediaLayer(
                 id = id,
                 jobId = null,
                 url = null,
                 localPath = localPath,
                 isVideo = isVideo,
                 isAudio = isAudio,
-                x = list.size * 32f,
-                y = list.size * 32f,
+                x = 0f,
+                y = 0f,
             )
+            val placed = placementFor(fresh, list.size)
+            list + fresh.withPosition(placed.x, placed.y)
         }
         if (isVideo) probeAspectFor(id, localPath)
     }
@@ -1804,10 +2247,15 @@ class MediaStudioViewModel(
     fun exportToGallery(elementId: String) {
         val layer = _elements.value.firstOrNull { it.id == elementId } as? MediaLayer ?: return
         viewModelScope.launch {
-            val bytes = layer.localPath?.let { readAppStorageBytes(it) }
-                ?: layer.url?.let { runCatching { repositoryDownload(it) }.getOrNull() }
-                ?: return@launch
-            saveFileToDevice(bytes, "pots-media-${elementId.take(8)}", galleryExtension(layer))
+            runFileOp {
+                val bytes = layer.localPath?.let { readAppStorageBytes(it) }
+                    ?: layer.url?.let { runCatching { repositoryDownload(it) }.getOrNull() }
+                if (bytes == null) {
+                    _fileOpError.value = mediaStorageError()
+                    return@runFileOp
+                }
+                fileSaver(bytes, "pots-media-${elementId.take(8)}", galleryExtension(layer))
+            }
         }
     }
 
@@ -1855,16 +2303,44 @@ class MediaStudioViewModel(
      */
     fun exportCanvasToGallery(bitmap: ImageBitmap) {
         viewModelScope.launch {
-            val grid = withContext(Dispatchers.Default) { bitmap.toPixelGrid() }
-            val png = withContext(Dispatchers.Default) { encodeGridToPng(grid) }
-            val name = canvasExportFileName(kotlin.time.Clock.System.now().toEpochMilliseconds())
-            saveFileToDevice(png, name, "png")
-            MediaLog.d("Canvas export: ${grid.width}x${grid.height} → $name.png (${png.size} bytes)")
+            runFileOp {
+                val grid = withContext(Dispatchers.Default) { bitmap.toPixelGrid() }
+                val png = withContext(Dispatchers.Default) { encodeGridToPng(grid) }
+                val name = canvasExportFileName(kotlin.time.Clock.System.now().toEpochMilliseconds())
+                fileSaver(png, name, "png")
+                MediaLog.d("Canvas export: ${grid.width}x${grid.height} → $name.png (${png.size} bytes)")
+            }
+        }
+    }
+
+    /** Exports a saved project to the device through [fileSaver]; busy/error/«Файл сохранён» via the file-op flows. */
+    fun exportProjectToDevice(id: String) {
+        viewModelScope.launch {
+            runFileOp {
+                val exported = exportProject(id)
+                if (exported == null) {
+                    _fileOpError.value = mediaStorageError()
+                    return@runFileOp
+                }
+                val (name, bytes) = exported
+                fileSaver(bytes, name, "potsproj")
+            }
+        }
+    }
+
+    /** Exports the current studio state as a `.potsproj` without a manual save. */
+    fun exportActiveProjectToDevice() {
+        viewModelScope.launch {
+            runFileOp {
+                val (name, bytes) = exportActiveProject()
+                fileSaver(bytes, name, "potsproj")
+            }
         }
     }
 
     companion object {
         private const val AUTOSAVE_DEBOUNCE_MS = 2000L
+        private const val ERROR_PROMPT_PREVIEW_CHARS = 120
         private val AUDIO_EXTENSIONS = listOf(".mp3", ".wav", ".opus", ".flac", ".m4a", ".aac", ".ogg")
         private val RU_MONTHS_SHORT = listOf("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
 
@@ -1875,6 +2351,22 @@ class MediaStudioViewModel(
             return "Проект, ${date.dayOfMonth} ${RU_MONTHS_SHORT[date.monthNumber - 1]}"
         }
     }
+}
+
+/** Longest project name the rename dialog accepts (plan §6.5). */
+internal const val MAX_PROJECT_NAME_LENGTH = 80
+
+/**
+ * The first free copy name among [existing]: «<name> (копия)», then
+ * «<name> (копия 2)»… A blank source name falls back to «Без названия».
+ */
+internal fun uniqueCopyName(base: String, existing: List<MediaProjectMeta>): String {
+    val name = base.trim().ifEmpty { "Без названия" }
+    val taken = existing.map { it.name }.toSet()
+    if ("$name (копия)" !in taken) return "$name (копия)"
+    var n = 2
+    while ("$name (копия $n)" in taken) n++
+    return "$name (копия $n)"
 }
 
 /** Remote URL of the result track [trackIndex]. */

@@ -20,6 +20,31 @@ fun MediaKind.fromProviderId(raw: String): MediaKind = when (raw.lowercase()) {
     else -> MediaKind.Image
 }
 
+/** Acronym parts of model ids that stay uppercase in the human label. */
+private val MODEL_NAME_ACRONYMS = mapOf(
+    "gpt" to "GPT",
+    "tts" to "TTS",
+    "stt" to "STT",
+    "hd" to "HD",
+    "api" to "API",
+    "ai" to "AI",
+)
+
+/**
+ * Human-readable name of a provider model id (plan §6.2): `gpt-image-2` →
+ * «GPT Image 2», `sora_2` → «Sora 2», `eleven-tts-v3` → «Eleven TTS V3».
+ * [MediaModel] has no name field, so the label is derived from the id; an
+ * empty id has no label.
+ */
+internal fun modelDisplayName(id: String): String {
+    if (id.isBlank()) return ""
+    return id.split('-', '_', ' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part ->
+            MODEL_NAME_ACRONYMS[part.lowercase()] ?: part.replaceFirstChar { it.uppercaseChar() }
+        }
+}
+
 @Immutable
 data class MediaCapValue(
     val value: String,

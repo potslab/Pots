@@ -1,28 +1,57 @@
 package com.pusios.pots.ui.media
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pusios.pots.media.AudioFlow
 import com.pusios.pots.media.AudioSheetGroup
@@ -32,16 +61,31 @@ import com.pusios.pots.media.audioFlowGroups
 import com.pusios.pots.media.audioPriceLabel
 import com.pusios.pots.media.isLocalTts
 import com.pusios.pots.media.localTtsDisplayName
+import com.pusios.pots.media.modelDisplayName
 import com.pusios.pots.ui.handCursor
 
 /**
- * Bottom sheet listing image and video models with price badges. The selected
- * row uses the container colors the theme defines for it — `primaryContainer`
- * background with `onPrimaryContainer` text.
- *
- * The audio sheet follows the active flow (spec §14): TTS shows the Voice
- * group, music shows Music + Effects. The selected audio row recomputes its
- * price badge from the selected chips when the model has tiers (spec §2).
+ * Search of the model sheet (plan W6): case-insensitive `contains` over the id,
+ * its human label, `note` and `task`. A blank query keeps the whole list.
+ */
+internal fun filterModels(models: List<MediaModel>, query: String): List<MediaModel> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return models
+    return models.filter { model ->
+        model.id.contains(needle, ignoreCase = true) ||
+            modelDisplayName(model.id).contains(needle, ignoreCase = true) ||
+            model.note?.contains(needle, ignoreCase = true) == true ||
+            model.task?.contains(needle, ignoreCase = true) == true
+    }
+}
+
+/** The human label of a catalog model row: local engines keep their friendly name. */
+internal fun modelRowTitle(model: MediaModel): String = if (model.isLocalTts) localTtsDisplayName(model.id) else modelDisplayName(model.id)
+
+/**
+ * Bottom sheet listing image, video and audio models with price badges and a
+ * search field (plan W6, spec §14). The selected row uses the theme's
+ * `primaryContainer` and carries `selected` semantics.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,98 +103,204 @@ internal fun MediaModelSheet(
     onSelectVideo: (String) -> Unit,
     onSelectAudio: (String) -> Unit,
     onDismiss: () -> Unit,
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
 ) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = true, shouldDismissOnClickOutside = true),
+    ) {
+        MediaModelSheetContent(
+            models = models,
+            kind = kind,
+            audioFlow = audioFlow,
+            hasSunoHistory = hasSunoHistory,
+            selectedAudioOpts = selectedAudioOpts,
+            selectedImageModelId = selectedImageModelId,
+            selectedVideoModelId = selectedVideoModelId,
+            selectedTtsModelId = selectedTtsModelId,
+            selectedMusicModelId = selectedMusicModelId,
+            onSelectImage = onSelectImage,
+            onSelectVideo = onSelectVideo,
+            onSelectAudio = onSelectAudio,
+            onDismiss = onDismiss,
+            onTextFieldFocusChanged = onTextFieldFocusChanged,
+            initialFocusRequester = null,
+            modifier = Modifier.fillMaxHeight(0.85f).navigationBarsPadding(),
+        )
+    }
+}
+
+/** The sheet's content, separable from the sheet for layout tests (plan W9). */
+@Composable
+internal fun MediaModelSheetContent(
+    models: List<MediaModel>,
+    kind: MediaKind,
+    audioFlow: AudioFlow,
+    hasSunoHistory: Boolean,
+    selectedAudioOpts: Map<String, String>,
+    selectedImageModelId: String,
+    selectedVideoModelId: String,
+    selectedTtsModelId: String,
+    selectedMusicModelId: String,
+    onSelectImage: (String) -> Unit,
+    onSelectVideo: (String) -> Unit,
+    onSelectAudio: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
+    initialFocusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val searchFocus = initialFocusRequester ?: remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+
     val isAudioKind = kind == MediaKind.Audio || kind == MediaKind.Music
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            val imageModels = models.filter { it.kind == MediaKind.Image }
-            val videoModels = models.filter { it.kind == MediaKind.Video }
+    val listState = rememberLazyListState()
 
-            if (kind == MediaKind.Image && imageModels.isNotEmpty()) {
-                Text("Изображения", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                imageModels.forEach { model ->
-                    ModelSheetRow(
-                        model = model,
-                        selected = model.id == selectedImageModelId,
-                        onClick = {
-                            onSelectImage(model.id)
-                            onDismiss()
-                        },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .semantics { paneTitle = "Модели" },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Модели",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp).handCursor()) {
+                Icon(Icons.Filled.Close, contentDescription = "Закрыть")
             }
-
-            if (kind == MediaKind.Video && videoModels.isNotEmpty()) {
-                Text("Видео", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                videoModels.forEach { model ->
-                    ModelSheetRow(
-                        model = model,
-                        selected = model.id == selectedVideoModelId,
-                        onClick = {
-                            onSelectVideo(model.id)
-                            onDismiss()
-                        },
-                    )
-                    Spacer(Modifier.height(6.dp))
+        }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .focusRequester(searchFocus)
+                .onFocusChanged { onTextFieldFocusChanged(it.isFocused) }
+                .semantics { contentDescription = "Поиск моделей" },
+            placeholder = { Text("Поиск по названию и описанию") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(44.dp).handCursor()) {
+                        Icon(Icons.Filled.Clear, contentDescription = "Очистить поиск")
+                    }
                 }
-            }
-
+            } else {
+                null
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+        )
+        Spacer(Modifier.size(8.dp))
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
             if (isAudioKind) {
-                // Groups of the active flow; STT and audio-input models never
-                // reach this list (audioFlowGroups filters them out).
-                audioFlowGroups(models, audioFlow, hasSunoHistory).forEach { (group, groupModels) ->
-                    Text(group.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(8.dp))
+                val groups = audioFlowGroups(models, audioFlow, hasSunoHistory).map { (group, list) ->
+                    group to filterModels(list, query)
+                }.filter { (_, list) -> list.isNotEmpty() }
+                groups.forEach { (group, groupModels) ->
                     val selectedId = when (group) {
                         AudioSheetGroup.Voice -> selectedTtsModelId
                         else -> selectedMusicModelId
                     }
-                    groupModels.forEach { model ->
+                    item(key = "header-${group.name}") { ModelSheetHeader(group.title) }
+                    items(groupModels, key = { "${group.name}-${it.id}" }) { model ->
                         val selected = model.id == selectedId
                         ModelSheetRow(
                             model = model,
                             selected = selected,
-                            // Local engines show a friendly name instead of the `local:` id.
-                            title = if (model.isLocalTts) localTtsDisplayName(model.id) else model.id,
-                            // Tier models recompute the badge for the selected chips.
                             priceLabel = audioPriceLabel(model, if (selected) selectedAudioOpts else emptyMap()),
-                            onClick = {
-                                onSelectAudio(model.id)
-                                onDismiss()
-                            },
+                            onClick = { onSelectAudio(model.id) },
                         )
-                        Spacer(Modifier.height(6.dp))
                     }
-                    Spacer(Modifier.height(4.dp))
+                }
+                if (groups.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            text = if (query.isBlank()) "Каталог пуст — обнови его в настройках сервисов или проверь сеть" else "Модели не найдены",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    }
+                }
+            } else {
+                val base = models.filter { it.kind == kind }
+                val filtered = filterModels(base, query)
+                val selectedId = if (kind == MediaKind.Video) selectedVideoModelId else selectedImageModelId
+                val current = base.firstOrNull { it.id == selectedId }
+                if (query.isBlank() && current != null) {
+                    item(key = "header-current") { ModelSheetHeader("Текущая модель") }
+                    item(key = "current-${current.id}") {
+                        ModelSheetRow(
+                            model = current,
+                            selected = true,
+                            onClick = { if (kind == MediaKind.Video) onSelectVideo(current.id) else onSelectImage(current.id) },
+                        )
+                    }
+                    item(key = "header-all") { ModelSheetHeader("Все модели") }
+                }
+                items(filtered, key = { "row-${it.id}" }) { model ->
+                    ModelSheetRow(
+                        model = model,
+                        selected = model.id == selectedId,
+                        onClick = { if (kind == MediaKind.Video) onSelectVideo(model.id) else onSelectImage(model.id) },
+                    )
+                }
+                if (filtered.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            text = if (query.isBlank()) "Каталог пуст — обнови его в настройках сервисов или проверь сеть" else "Модели не найдены",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    }
                 }
             }
-
-            val nothingToShow = if (isAudioKind) {
-                audioFlowGroups(models, audioFlow, hasSunoHistory).isEmpty()
-            } else {
-                models.none { it.kind == kind }
-            }
-            if (nothingToShow) {
-                Text(
-                    "Каталог пуст — обнови его в настройках сервисов или проверь сеть",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun ModelSheetRow(model: MediaModel, selected: Boolean, onClick: () -> Unit, priceLabel: String? = null, title: String = model.id) {
+private fun ModelSheetHeader(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp).semantics { heading() },
+    )
+}
+
+@Composable
+private fun ModelSheetRow(
+    model: MediaModel,
+    selected: Boolean,
+    onClick: () -> Unit,
+    priceLabel: String? = null,
+) {
+    val title = modelRowTitle(model)
+    val subtitle = model.note?.takeIf { it.isNotBlank() } ?: model.task?.takeIf { it.isNotBlank() } ?: model.unit?.takeIf { it.isNotBlank() }
     Surface(
-        modifier = Modifier.fillMaxWidth().handCursor().clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .handCursor()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                this.selected = selected
+                role = Role.Button
+                contentDescription = title
+                stateDescription = if (selected) "выбрана" else "не выбрана"
+            },
         shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
     ) {
@@ -160,13 +310,16 @@ private fun ModelSheetRow(model: MediaModel, selected: Boolean, onClick: () -> U
                     title,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (!model.note.isNullOrBlank()) {
+                subtitle?.let { line ->
                     Text(
-                        model.note,
+                        line,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

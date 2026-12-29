@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -169,7 +170,9 @@ internal fun MediaHistorySheetBody(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().height(520.dp),
+                // No fixed 520 dp (plan W9): the sheet's height is the parent's,
+                // and this max keeps the list from pushing the sheet to full screen.
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
             ) {
                 items(rows, key = { it.key }) { row ->
                     HistoryCard(

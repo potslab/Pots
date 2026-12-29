@@ -23,9 +23,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,9 @@ internal fun MediaVoiceCloneSheet(
     isCreating: Boolean,
     onCreate: (name: String, level: VoiceLevel, samplePath: String, consent: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    /** Reports the name field's focus so Back closes the keyboard first (Plan §7 inv. 1). */
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     var name by remember { mutableStateOf("") }
     var level by remember { mutableStateOf(VoiceLevel.ElevenLabs) }
@@ -103,7 +109,7 @@ internal fun MediaVoiceCloneSheet(
     val validationError = sample?.let { validateVoiceSample(it.fileName, it.bytes, level) }
     val createEnabled = !isCreating && consent && name.isNotBlank() && sample != null && validationError == null && level.isCreatable
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -157,7 +163,10 @@ internal fun MediaVoiceCloneSheet(
                 label = { Text("Имя голоса") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Имя голоса" },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { onTextFieldFocusChanged(it.isFocused) }
+                    .semantics { contentDescription = "Имя голоса" },
             )
             Spacer(Modifier.height(16.dp))
 

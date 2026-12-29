@@ -227,6 +227,18 @@ What travels is decided by the model's arity. On a plural-field model the reques
 
 The send goes to the **image** model, whatever mode the studio is in: the screen and the send read the same resolver (`canvasPromptModel`), so the line «Модель: …» cannot name a video or audio model while the request goes to an image one. The request reuses the ordinary image-edit route of «Как референс» and the agent's photo edits — the screenshots become the references (`_references` replaced, not appended: the screen promised «Уйдёт: …»), the instruction plus the canvas/zone sentence becomes the prompt, and only the image model's own parameter axes ride along (a video mode's `duration`/`resolution` stay behind). The answer lands as a **new layer** on top through the journal's own auto-place; the canvas is never re-layered or replaced. A model that takes no picture is refused before submit with «Модель не принимает картинку» naming the model — never a silent generation from scratch. Oversized screenshots go through the existing compression ladder (`oversizedReferenceIndex` → «Сжать»). While the screenshots are being encoded the screen stays up, the send button is off and reads «Готовим скриншот…», and it closes once the request is submitted — so a second tap cannot submit the same request twice.
 
+### UX pass 3.27.2 (overlay stack, undo, projects)
+
+- **Overlays.** All modal surfaces of the studio (sheets, dialogs, editors, lightbox) are frames of one `MediaOverlayStack` (`MediaOverlay` has 17 values); Back/Escape pops the top frame, a modal replaces a modal and the only nested pair is `Export → CanvasPrompt`. The stack survives configuration changes through `MediaOverlayStackSaver` (format `<name>|<arg>`, depth capped at 2, unknown names dropped). The two dialogs outside the stack are the prompt-limit dialog and the project rename/delete/confirm dialog; text-field focus is tracked separately so Back hides the keyboard first.
+- **Undo/redo.** Canvas mutations push a snapshot before the change (`MediaUndoHistory`, limit 30): every drag/scale/rotate/erase gesture is one entry, `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` work on desktop when a text field is not focused, and the dock shows undo/redo icons. Deleting a layer offers «Отменить» in the snackbar.
+- **New layers.** «Текст», a generated result and an imported file land in the middle of the visible canvas with a small cascade (`MediaCanvasGeometry.autoPlacePosition`); a project import keeps the coordinates from the file.
+- **Touch targets and semantics.** Interactive controls are at least 44 dp (layer toolbar buttons stay 48 dp) with 8 dp gaps; custom clickable controls carry `Role.Button`/`Role.RadioButton`/`Role.Tab`, `stateDescription` and `contentDescription`; layer rows expose «Выше»/«Ниже» accessibility actions; `handCursor()` is applied on desktop.
+- **Prompt limit.** A prompt longer than the model's limit shows the counter `{введено}/{лимит}` in the prompt sheet and the dock, blocks «Создать», and when the model changes shows one dialog «Текст длиннее лимита выбранной модели» with «Обрезать до лимита» / «Оставить текст» — never an automatic cut.
+- **Model sheet.** Lazy list with a search field over id, display name, note and task, grouped by kind/flow, 85 % height; changing a model resets its parameters and says so in a snackbar. Human model names come from `modelDisplayName` (`gpt-image-2` → «GPT Image 2»).
+- **Projects.** The sheet lists saved projects with a cover thumbnail, an «Открыт» badge and a per-row menu: duplicate, rename (max 80 chars), export, delete (with confirmation); «+» asks before discarding a non-empty canvas; «Сохранить копию» creates a new project id (`<name> (копия)`).
+- **Files.** Every export (element to gallery, canvas PNG, project `.potsproj`) goes through a suspending `fileSaver` seam injected into `MediaStudioViewModel`; tests replace it with an in-memory collector and never touch the disk.
+- **Generation status.** While a generation of this session runs, a status row above the dock shows the model, the elapsed time and a «Журнал» link; the running layer is a skeleton with «Создаю: <модель>…». A failed generation shows a card with title, cause, category, prompt preview and «Повторить» / «Другая модель» / «Скрыть».
+
 ## Key Files
 
 | File | Purpose |
@@ -258,7 +270,15 @@ The send goes to the **image** model, whatever mode the studio is in: the screen
 | `composeApp/src/commonMain/.../media/MediaLog.kt` | `PotsMedia` logger; platform actuals under `androidMain`, `desktopMain`, `iosMain`, `wasmJsMain` |
 | `composeApp/src/commonMain/.../media/PromptEnhancer.kt` | Prompt cleanup used by the `enhance_prompt` tool and the enhance button |
 | `composeApp/src/commonMain/.../tools/MediaTools.kt` | `generate_image` (with `reference_image`), `generate_video`, `generate_music`, `generate_speech`, `list_media_models`, `enhance_prompt` agent tools |
-| `composeApp/src/commonMain/.../ui/media/MediaStudioScreenFull.kt` | Studio composer: canvas, dock, snackbars, sheets, lightbox |
+| `composeApp/src/commonMain/.../ui/media/MediaStudioScreenFull.kt` | Studio composer: canvas, dock, snackbars, sheets, lightbox; owns the overlay stack and the focus state |
+| `composeApp/src/commonMain/.../ui/media/MediaOverlayStack.kt` | Pure overlay stack: `MediaOverlay` (17 values), `OverlayFrame`, push/pop rules (§6.1) |
+| `composeApp/src/commonMain/.../ui/media/MediaOverlayStackSaver.kt` | `Saver` for the overlay stack: `<name>\|<arg>` per frame, depth ≤ 2, unknown names dropped |
+| `composeApp/src/commonMain/.../ui/media/MediaFullScreenOverlay.kt` | Full-screen overlay host with scrim and `PlatformBackHandler` |
+| `composeApp/src/commonMain/.../ui/media/MediaUndo.kt` | Pure undo/redo history of the canvas (limit 30, `UndoEntry`, `MediaUndoHistory`) |
+| `composeApp/src/commonMain/.../ui/media/MediaCanvasGeometry.kt` | Auto-placement of new layers in the visible canvas (`autoPlacePosition`, cascade 24 px) |
+| `composeApp/src/commonMain/.../ui/media/MediaIcons.kt` | Programmatic studio icons from the design SVG set (undo/redo, projects, save, error, warning, recenter) |
+| `composeApp/src/commonMain/.../ui/media/StudioFocusRequests.kt` | Focus requesters for the studio controls (return focus after a sheet closes) |
+| `composeApp/src/commonMain/.../ui/media/MediaLightboxTarget.kt` | Resolves a lightbox argument (`elementId#track`) against the canvas and the journal |
 | `composeApp/src/commonMain/.../ui/media/MediaStudioTopBar.kt` | Studio top capsule (recenter, import, models, journal) and second row (three-mode switch, model, ratio/param chips) |
 | `composeApp/src/commonMain/.../ui/media/MediaCanvas.kt` | Dotted canvas, independent element gestures, floating layer toolbar cloud, skeletons, empty state |
 | `composeApp/src/commonMain/.../ui/media/LayerToolbarGeometry.kt` | Pure geometry of the floating layer toolbar: layer screen AABB, row/overflow plan, clamping placement |
