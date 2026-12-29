@@ -79,7 +79,7 @@ object PiperVoiceCatalog {
             nameRu = "Денис",
             nameEn = "Denis",
             jsonSizeBytes = 6196,
-            onnxSha256 = "a75aaa81894398a3ae26c74745572e1a6d2e00d596170c321228cab03feff877",
+            onnxSha256 = "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
             onnxJsonSha256 = "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb",
         ),
         voice(
@@ -87,7 +87,7 @@ object PiperVoiceCatalog {
             nameRu = "Дмитрий",
             nameEn = "Dmitri",
             jsonSizeBytes = 6197,
-            onnxSha256 = "d992435ce5372b495d270a000fee6f824f3553b8a668503dc736eb7dfa0a4125",
+            onnxSha256 = "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
             onnxJsonSha256 = "c3741c9c1558fc38e902fd80d39155c32a7d019d7d17e3a43eac66b7bd3fbe09",
         ),
         voice(
@@ -95,7 +95,7 @@ object PiperVoiceCatalog {
             nameRu = "Ирина",
             nameEn = "Irina",
             jsonSizeBytes = 6142,
-            onnxSha256 = "18b3250b4f6efff0cee9210b3dc5262ae5b2acd3897646c1042569a226b1b122",
+            onnxSha256 = "4b728cb782e535c3042df35a7f29c08a720e72ceb3ad681d5bc786db4011fadd",
             onnxJsonSha256 = "f525573fbc96f2f8c07cb4a1299496bd1aee3b807c81a27f408a6a282310491f",
             bundled = true,
         ),
@@ -104,7 +104,7 @@ object PiperVoiceCatalog {
             nameRu = "Наташа",
             nameEn = "Natasha",
             jsonSizeBytes = 6205,
-            onnxSha256 = "f00efd2c0e586f05d9b461d71d6395a0c6b94dc2b1b7ac0899d018cce9fe3732",
+            onnxSha256 = "e8b6fda373e043e0e45d806c92eb782aec3b92e7c04633f44eecde6cd9538b7e",
             onnxJsonSha256 = "f3d579337ceba34873c7ef473c522eb83d00587e09863b7991afdc886846e64c",
         ),
         voice(
@@ -112,7 +112,7 @@ object PiperVoiceCatalog {
             nameRu = "Руслан",
             nameEn = "Ruslan",
             jsonSizeBytes = 6216,
-            onnxSha256 = "a4e99c788b679f3c804236d1f52da6bcd41d3c546feafca20e974e85cd727c4c",
+            onnxSha256 = "0e1ca670683224328d07a6b28d45295dd00de18f50d4b94b62882b8e39681ffa",
             onnxJsonSha256 = "430d08ebafe33b6d187a7d7918517b9ab410534230d426db94452b32ebb13de1",
         ),
     )

@@ -157,7 +157,9 @@ internal object PiperVoices {
 
                     PiperInstallOutcome.Failed -> {
                         failedId = id
-                        if (failure == null) failure = PiperVoiceError.Network
+                        if (failure == null) {
+                            failure = downloader?.lastErrorKind() ?: PiperVoiceError.Network
+                        }
                     }
                 }
                 installingId = null

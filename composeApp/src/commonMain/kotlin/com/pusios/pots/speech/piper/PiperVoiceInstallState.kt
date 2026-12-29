@@ -1,7 +1,7 @@
 package com.pusios.pots.speech.piper
 
 /** Why a Piper voice download did not finish, for the message under the voice. */
-enum class PiperVoiceError { Network, NoSpace }
+enum class PiperVoiceError { Network, NoSpace, Checksum }
 
 /** The voice a download is running for (or failed for). */
 data class PiperVoiceDownloadState(

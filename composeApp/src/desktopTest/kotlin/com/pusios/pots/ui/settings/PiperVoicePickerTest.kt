@@ -22,6 +22,7 @@ import pots.composeapp.generated.resources.settings_tts_piper_cancel
 import pots.composeapp.generated.resources.settings_tts_piper_delete
 import pots.composeapp.generated.resources.settings_tts_piper_download
 import pots.composeapp.generated.resources.settings_tts_piper_downloading
+import pots.composeapp.generated.resources.settings_tts_piper_error_checksum
 import pots.composeapp.generated.resources.settings_tts_piper_error_network
 import pots.composeapp.generated.resources.settings_tts_piper_error_no_space
 import pots.composeapp.generated.resources.settings_tts_piper_fallback_notice
@@ -221,6 +222,28 @@ class PiperVoicePickerTest {
         }
 
         onNodeWithText(text(Res.string.settings_tts_piper_error_no_space)).assertExists()
+    }
+
+    @Test
+    fun `a corrupted download has its own message instead of the network one`() = runComposeUiTest {
+        setContent {
+            MaterialTheme {
+                PiperVoicePicker(
+                    selectedVoiceId = irina.id,
+                    options = options,
+                    download = PiperVoiceDownloadState(natasha.id, progress = -1, error = PiperVoiceError.Checksum),
+                    isTesting = false,
+                    onChangeVoice = {},
+                    onDownloadVoice = {},
+                    onCancelDownload = {},
+                    onDeleteVoice = {},
+                    onTestVoice = {},
+                )
+            }
+        }
+
+        onNodeWithText(text(Res.string.settings_tts_piper_error_checksum)).assertExists()
+        onAllNodesWithText(text(Res.string.settings_tts_piper_error_network)).assertCountEquals(0)
     }
 
     @Test
