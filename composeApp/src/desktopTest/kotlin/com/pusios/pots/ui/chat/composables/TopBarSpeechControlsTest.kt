@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
@@ -18,10 +19,12 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.camera.CameraLens
 import com.pusios.pots.camera.HandsFreeCameraState
 import com.pusios.pots.companion.CompanionStatus
 import com.pusios.pots.handsfree.HandsFreeStatus
@@ -32,6 +35,7 @@ import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.chat_history_content_description
 import pots.composeapp.generated.resources.hands_free_camera_content_description
+import pots.composeapp.generated.resources.hands_free_camera_viewfinder_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.new_chat_content_description
 import pots.composeapp.generated.resources.pots_read_aloud_control_content_description
@@ -294,6 +298,67 @@ class TopBarSpeechControlsTest {
         }
 
         onNodeWithContentDescription(cameraLabel).assertDoesNotExist()
+    }
+
+    /**
+     * The viewfinder hangs under the camera button as a Popup layer: turning the camera on must
+     * never grow the bar or move the button, and switching it off must take the frame away.
+     */
+    @Test
+    fun `camera viewfinder shows under the button without changing the bar`() = runComposeUiTest {
+        val cameraLabel = runBlocking { getString(Res.string.hands_free_camera_content_description) }
+        val viewfinderLabel = runBlocking { getString(Res.string.hands_free_camera_viewfinder_content_description) }
+        var camera by mutableStateOf(
+            HandsFreeCameraState(supported = true, enabled = false, availableLenses = listOf(CameraLens.Back)),
+        )
+
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 1f)) {
+                MaterialTheme {
+                    Box(Modifier.requiredSize(360.dp, 56.dp).testTag("bar-host")) {
+                        TopBar(
+                            textToSpeech = null,
+                            isSpeechOutputEnabled = false,
+                            isSpeaking = false,
+                            actions = Spies().actions(),
+                            isChatHistoryEmpty = true,
+                            hasSavedConversations = false,
+                            onNavigateToSettings = {},
+                            isSandboxAvailable = false,
+                            isSandboxOpen = false,
+                            isShellExecuting = false,
+                            onToggleSandbox = {},
+                            onShowHistory = {},
+                            cameraState = camera,
+                            onToggleCamera = {},
+                            onSelectCameraLens = {},
+                            cameraPreview = { modifier -> Box(modifier.testTag("fake-camera-preview")) },
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+
+        onNodeWithContentDescription(viewfinderLabel, useUnmergedTree = true).assertDoesNotExist()
+        val barOff = onNodeWithTag("bar-host").fetchSemanticsNode().boundsInRoot
+        val buttonOff = onNodeWithContentDescription(cameraLabel).fetchSemanticsNode().boundsInRoot
+
+        runOnIdle { camera = camera.copy(enabled = true) }
+        waitForIdle()
+
+        onNodeWithContentDescription(viewfinderLabel, useUnmergedTree = true).assertExists()
+        onNodeWithTag("fake-camera-preview", useUnmergedTree = true).assertExists()
+        assertEquals(barOff, onNodeWithTag("bar-host").fetchSemanticsNode().boundsInRoot, "the bar keeps its bounds")
+        assertEquals(
+            buttonOff,
+            onNodeWithContentDescription(cameraLabel).fetchSemanticsNode().boundsInRoot,
+            "the camera button keeps its place in the bar",
+        )
+
+        runOnIdle { camera = camera.copy(enabled = false) }
+        waitForIdle()
+        onNodeWithContentDescription(viewfinderLabel, useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionsProvider.toolsButton() = onNode(

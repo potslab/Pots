@@ -1590,6 +1590,7 @@
     <string name="hands_free_camera_unavailable">На устройстве нет доступной камеры</string>
     <string name="hands_free_camera_start_failed">Камера не запустилась</string>
     <string name="hands_free_camera_sent_without_frame">Кадр не получен — запрос отправлен без фото</string>
+    <string name="hands_free_camera_viewfinder_content_description">Видоискатель камеры</string>
     <string name="tool_camera_capture_name">Кадр с камеры</string>
     <string name="tool_camera_capture_description">Сделать свежий кадр с живой камеры чата, пока она включена</string>
 

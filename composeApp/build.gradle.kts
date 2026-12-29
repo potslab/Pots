@@ -169,6 +169,8 @@ kotlin {
                 implementation(libs.camera.core)
                 implementation(libs.camera.camera2)
                 implementation(libs.camera.lifecycle)
+                // PreviewView of the live camera viewfinder over the chat.
+                implementation(libs.camera.view)
                 implementation(libs.spght.encryptedprefs)
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.koin.android)

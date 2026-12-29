@@ -414,6 +414,7 @@ fun ChatScreenContent(
                     textToSpeech = textToSpeech,
                     handsFree = handsFree,
                     cameraController = cameraController,
+                    cameraGateway = cameraGateway,
                     questionInputText = questionInputText,
                     onQuestionInputTextChange = { questionInputText = it },
                     onNavigateToSettings = onNavigateToSettings,
@@ -972,6 +973,7 @@ private fun ChatModeScreen(
     textToSpeech: PotsTextToSpeech?,
     handsFree: HandsFreeController,
     cameraController: com.pusios.pots.camera.HandsFreeCameraController? = null,
+    cameraGateway: com.pusios.pots.camera.CameraGateway? = null,
     questionInputText: TextFieldValue,
     onQuestionInputTextChange: (TextFieldValue) -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -1293,6 +1295,11 @@ private fun ChatModeScreen(
                     cameraState = cameraState,
                     onToggleCamera = { cameraController?.toggle() },
                     onSelectCameraLens = { lens -> cameraController?.selectLens(lens) },
+                    cameraPreview = if (cameraGateway != null) {
+                        { modifier -> cameraGateway.CameraPreview(modifier) }
+                    } else {
+                        null
+                    },
                     onToggleHandsFree = {
                         when (handsFreeStatus) {
                             // While the agent talks, the button interrupts it instead of stopping
