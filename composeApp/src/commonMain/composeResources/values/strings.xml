@@ -1665,6 +1665,11 @@
     <string name="device_agent_settings_open">Open agent settings</string>
     <string name="settings_crowd">Crowd</string>
     <string name="settings_crowd_description">Asynchronous sub-agents: the main agent answers right away and hands long tasks to helpers. Off by default.</string>
+    <string name="settings_crowd_warning">Experimental feature. Enable it only if you know what you are doing.</string>
+    <string name="settings_crowd_enable">Enable Crowd</string>
+    <string name="settings_crowd_status_on">On</string>
+    <string name="settings_crowd_state_expanded">Expanded</string>
+    <string name="settings_crowd_state_collapsed">Collapsed</string>
     <string name="settings_crowd_max_concurrent">Sub-agents at once</string>
     <string name="settings_crowd_max_concurrent_description">1 to 8. Extra tasks wait in the queue by priority.</string>
     <string name="settings_crowd_timeout">Sub-agent timeout, seconds</string>

@@ -1666,6 +1666,11 @@
     <string name="device_agent_settings_open">Открыть настройки агента</string>
     <string name="settings_crowd">Толпа</string>
     <string name="settings_crowd_description">Асинхронные суб-агенты: основной агент отвечает сразу, а длинные задачи передаёт помощникам. По умолчанию выключено.</string>
+    <string name="settings_crowd_warning">Экспериментальная функция. Включайте, только если понимаете, что делаете.</string>
+    <string name="settings_crowd_enable">Включить «Толпу»</string>
+    <string name="settings_crowd_status_on">Включено</string>
+    <string name="settings_crowd_state_expanded">Развёрнуто</string>
+    <string name="settings_crowd_state_collapsed">Свёрнуто</string>
     <string name="settings_crowd_max_concurrent">Суб-агентов одновременно</string>
     <string name="settings_crowd_max_concurrent_description">От 1 до 8. Лишние задачи ждут в очереди по приоритету.</string>
     <string name="settings_crowd_timeout">Таймаут суб-агента, секунд</string>

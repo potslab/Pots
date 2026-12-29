@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,10 +20,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
+import com.pusios.pots.crowd.CrowdSettings
+import com.pusios.pots.data.AgentTuning
 import com.pusios.pots.data.TtsEngine
 import com.pusios.pots.ui.DarkColorScheme
 import com.pusios.pots.ui.LightColorScheme
@@ -32,6 +36,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import pots.composeapp.generated.resources.Res
+import pots.composeapp.generated.resources.settings_crowd_warning
 import pots.composeapp.generated.resources.settings_tts_engine_cloud
 import pots.composeapp.generated.resources.settings_tts_engine_native
 import kotlin.test.Test
@@ -218,5 +223,83 @@ class SettingsSectionColorsTest {
         assertEquals(oled.onSurface, captured["unselected"])
         val disabled = captured.getValue("disabled")
         assertTrue(disabled.luminance() > 0.2f, "disabled option card text is not light: $disabled")
+    }
+
+    /** The pixel with the highest luminance in the captured text node. */
+    private fun ImageBitmap.brightestPixel(): Color {
+        val pixels = toPixelMap()
+        var best = pixels[0, 0]
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val pixel = pixels[x, y]
+                if (pixel.luminance() > best.luminance()) best = pixel
+            }
+        }
+        return best
+    }
+
+    /** The pixel with the lowest luminance in the captured text node. */
+    private fun ImageBitmap.darkestPixel(): Color {
+        val pixels = toPixelMap()
+        var best = pixels[0, 0]
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val pixel = pixels[x, y]
+                if (pixel.luminance() < best.luminance()) best = pixel
+            }
+        }
+        return best
+    }
+
+    private fun contrastRatio(a: Color, b: Color): Float {
+        val lighter = maxOf(a.luminance(), b.luminance())
+        val darker = minOf(a.luminance(), b.luminance())
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    private fun ComposeUiTest.showCollapsedCrowd(scheme: ColorScheme) {
+        setContent {
+            MaterialTheme(colorScheme = scheme) {
+                Box(Modifier.background(scheme.background)) {
+                    SettingsCard {
+                        CrowdSettingsSection(
+                            settings = CrowdSettings(enabled = false),
+                            profiles = emptyList(),
+                            baseTuning = AgentTuning.Default,
+                            onChange = {},
+                            onResetSubPrompt = {},
+                        )
+                    }
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.assertCrowdWarningRedAndReadable(scheme: ColorScheme, dark: Boolean) {
+        showCollapsedCrowd(scheme)
+        val image = onNodeWithText(text(Res.string.settings_crowd_warning)).captureToImage()
+        // The warning is painted with the theme's error ink; in a dark scheme that is the
+        // brightest pixel of the node, in a light scheme it is the darkest one.
+        val ink = if (dark) image.brightestPixel() else image.darkestPixel()
+        val paper = if (dark) image.darkestPixel() else image.brightestPixel()
+        assertTrue(ink.red > ink.green && ink.red > ink.blue, "crowd warning is not red: $ink")
+        val contrast = contrastRatio(ink, paper)
+        assertTrue(contrast >= 4.5f, "crowd warning contrast $contrast is below 4.5 ($ink on $paper)")
+    }
+
+    @Test
+    fun `crowd experimental warning is red and readable in the dark theme`() = runComposeUiTest {
+        assertCrowdWarningRedAndReadable(DarkColorScheme, dark = true)
+    }
+
+    @Test
+    fun `crowd experimental warning is red and readable in the OLED theme`() = runComposeUiTest {
+        assertCrowdWarningRedAndReadable(DarkColorScheme.withBlackBackground(), dark = true)
+    }
+
+    @Test
+    fun `crowd experimental warning is red and readable in the light theme`() = runComposeUiTest {
+        assertCrowdWarningRedAndReadable(LightColorScheme, dark = false)
     }
 }
