@@ -304,8 +304,11 @@ class MediaStudioViewModel(
      * journal keeps everything.
      */
     private var projectEpoch = 0L
-    private val jobEpochs = mutableMapOf<String, Long>()
-    private val journalEpochs = mutableMapOf<String, Long>()
+
+    // Stamped from the repository polling coroutine (Dispatchers.Default) and read on the
+    // main thread, so plain maps would race between concurrent jobs of two sessions.
+    private val jobEpochs = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val journalEpochs = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     fun consumeFinished() {
         _justFinished.value = null
@@ -517,7 +520,7 @@ class MediaStudioViewModel(
         /** Project session the request belongs to; results of another session never auto-place. */
         session: Long = projectEpoch,
     ) {
-        journalEpochs[localId] = session
+        journalEpochs.update { it + (localId to session) }
         // An empty list measures nothing: skipping the hop keeps the whole submit on the
         // caller's dispatcher, so nothing has to wait on the real-time pool.
         val oversized = if (references.isEmpty()) null else withContext(pixelDispatcher) { oversizedReferenceIndex(references) }
@@ -550,12 +553,12 @@ class MediaStudioViewModel(
                     }
                 },
             ) { state ->
-                jobEpochs[state.jobId] = session
+                jobEpochs.update { it + (state.jobId to session) }
                 _jobs.update { m -> m + (state.jobId to state) }
                 history.modify(localId) { it.copy(jobId = state.jobId) }
             }
         }.onSuccess { state ->
-            jobEpochs[state.jobId] = session
+            jobEpochs.update { it + (state.jobId to session) }
             history.modify(localId) { it.copy(jobId = state.jobId, status = MediaHistoryStatus.Processing) }
         }.onFailure { error ->
             history.modify(localId) { it.copy(status = MediaHistoryStatus.Failed, failMsg = journalFailureText(error)) }
@@ -757,10 +760,10 @@ class MediaStudioViewModel(
         history.entries.value.any { it.isActive && isCurrentProjectJournalEntry(it.localId) }
 
     /** A job stamped with the current project session (see [projectEpoch]). */
-    private fun isCurrentProjectJob(jobId: String?): Boolean = jobId != null && jobEpochs[jobId] == projectEpoch
+    private fun isCurrentProjectJob(jobId: String?): Boolean = jobId != null && jobEpochs.value[jobId] == projectEpoch
 
     /** A journal entry submitted in the current project session. */
-    private fun isCurrentProjectJournalEntry(localId: String): Boolean = journalEpochs[localId] == projectEpoch
+    private fun isCurrentProjectJournalEntry(localId: String): Boolean = journalEpochs.value[localId] == projectEpoch
 
     /** A project boundary: the previous project's jobs stop auto-placing from here on. */
     private fun beginProjectSession() {
@@ -1107,8 +1110,8 @@ class MediaStudioViewModel(
      */
     private fun adoptActiveJournalJobs() {
         history.entries.value.filter { it.isActive }.forEach { entry ->
-            journalEpochs[entry.localId] = projectEpoch
-            entry.jobId?.let { jobEpochs[it] = projectEpoch }
+            journalEpochs.update { it + (entry.localId to projectEpoch) }
+            entry.jobId?.let { id -> jobEpochs.update { it + (id to projectEpoch) } }
         }
     }
 
