@@ -4,14 +4,19 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -59,6 +64,19 @@ class AndroidCameraGateway(
 
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
+    /**
+     * One view for the whole gateway: CameraX binds a single surface provider to it, and
+     * Compose only shows it while the viewfinder popup exists.
+     */
+    private val previewView: PreviewView by lazy {
+        PreviewView(context).apply {
+            // TextureView-backed: sits inside Compose without the SurfaceView z-order games;
+            // FILL_CENTER crops the 4:3 sensor frame into the narrow portrait viewfinder.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
     override suspend fun requestPermission(): Boolean {
         val controller: PermissionController =
             KoinJavaComponent.get(PermissionController::class.java, permissionQualifier(AppPermission.CAMERA))
@@ -100,10 +118,28 @@ class AndroidCameraGateway(
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .build()
-            provider.bindToLifecycle(lifecycleOwner, selectorFor(lens), capture)
+            // Default mirror mode is MIRROR_MODE_ON_FRONT_ONLY: the front lens reads as a mirror
+            // in the viewfinder without a line of our own.
+            val livePreview = Preview.Builder().build().apply {
+                setSurfaceProvider(previewView.surfaceProvider)
+            }
+            provider.bindToLifecycle(lifecycleOwner, selectorFor(lens), livePreview, capture)
             cameraProvider = provider
             imageCapture = capture
         }
+    }
+
+    /** Live viewfinder of the bound camera; draws nothing before [start] and after [stop]. */
+    @Composable
+    override fun CameraPreview(modifier: Modifier) {
+        AndroidView(
+            modifier = modifier,
+            factory = {
+                // A recomposed viewfinder must not steal the view from a still-alive parent.
+                (previewView.parent as? ViewGroup)?.removeView(previewView)
+                previewView
+            },
+        )
     }
 
     override fun stop() {

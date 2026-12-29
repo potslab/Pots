@@ -1,10 +1,15 @@
 package com.pusios.pots.ui.chat.composables
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bluetooth
@@ -48,10 +54,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.pusios.pots.camera.CAMERA_FRAME_AFTERGLOW_MS
 import com.pusios.pots.camera.CameraFrameDotState
 import com.pusios.pots.camera.CameraLens
@@ -79,6 +95,7 @@ import pots.composeapp.generated.resources.hands_free_camera_lens_unavailable
 import pots.composeapp.generated.resources.hands_free_camera_state_off
 import pots.composeapp.generated.resources.hands_free_camera_state_ready
 import pots.composeapp.generated.resources.hands_free_camera_switch_lens_content_description
+import pots.composeapp.generated.resources.hands_free_camera_viewfinder_content_description
 import pots.composeapp.generated.resources.handsfree_content_description
 import pots.composeapp.generated.resources.ic_add
 import pots.composeapp.generated.resources.ic_camera
@@ -131,6 +148,8 @@ internal fun TopBar(
     cameraState: HandsFreeCameraState? = null,
     onToggleCamera: (() -> Unit)? = null,
     onSelectCameraLens: ((CameraLens) -> Unit)? = null,
+    /** Live preview slot drawn in the mini viewfinder under the camera button while it is on. */
+    cameraPreview: (@Composable (Modifier) -> Unit)? = null,
     companionStatus: CompanionStatus? = null,
     onToggleCompanion: (() -> Unit)? = null,
     miniAppsOpen: Boolean = false,
@@ -176,6 +195,7 @@ internal fun TopBar(
                     state = cameraState,
                     onToggle = onToggleCamera,
                     onSelectLens = onSelectCameraLens,
+                    cameraPreview = cameraPreview,
                 )
             }
             Box {
@@ -461,6 +481,9 @@ private fun HandsFreeButton(
  * a shutter is open, a ~1.5 s afterglow once a frame actually reached the chat (send path or
  * `camera_capture`), and a dim badge at rest. It sits outside the icon and stays visible on
  * both themes because it is drawn in the theme's accent and outline colours.
+ *
+ * While the camera is on, a mini live viewfinder (48×64 dp, the button's own width) hangs
+ * right under the button on a [Popup] layer — see [CameraViewfinderOverlay].
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalTime::class)
 @Composable
@@ -469,6 +492,7 @@ internal fun CameraButton(
     onToggle: () -> Unit,
     onSelectLens: (CameraLens) -> Unit,
     nowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    cameraPreview: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val glow = remember { Animatable(0f) }
     LaunchedEffect(state.capturing) {
@@ -587,6 +611,78 @@ internal fun CameraButton(
                 }
             }
         }
+        if (state.enabled) CameraViewfinderOverlay(cameraPreview = cameraPreview)
+    }
+}
+
+/** Mini viewfinder under the camera button: the button's own width (48 dp), 3:4 portrait. */
+private val CameraViewfinderWidth = 48.dp
+private val CameraViewfinderHeight = 64.dp
+
+/** Gap between the 48 dp button and the viewfinder frame. */
+private val CameraViewfinderGap = 4.dp
+
+/** Top offset of the viewfinder layer from the button's top: the whole button plus the gap. */
+private val CameraViewfinderTopOffset = CameraViewfinderWidth + CameraViewfinderGap
+
+private val CameraViewfinderShape = RoundedCornerShape(12.dp)
+
+/**
+ * Live viewfinder that hangs under the camera button while the camera is on.
+ *
+ * Drawn in a non-focusable [Popup]: an extra window layer on top of the chat, so opening and
+ * closing it never measures, resizes or shifts the toolbar or the message list. It takes no
+ * taps — no click action, nothing to focus — and the whole frame is one picture announced as
+ * an image. The lens preview itself is the caller's slot ([cameraPreview]), which is empty on
+ * platforms without a live camera.
+ */
+@Composable
+private fun CameraViewfinderOverlay(cameraPreview: (@Composable (Modifier) -> Unit)?) {
+    val offsetY = with(LocalDensity.current) { CameraViewfinderTopOffset.roundToPx() }
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = IntOffset(0, offsetY),
+        onDismissRequest = {},
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            clippingEnabled = false,
+        ),
+    ) {
+        // The enter transition runs on the first frame the popup appears; leaving is immediate
+        // so a switched-off camera never leaves a stale frame under the button.
+        val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+        AnimatedVisibility(
+            visibleState = visible,
+            enter = fadeIn(tween(durationMillis = 140)) +
+                scaleIn(
+                    animationSpec = tween(durationMillis = 140),
+                    initialScale = 0.9f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                ),
+        ) {
+            CameraViewfinderFrame(cameraPreview = cameraPreview)
+        }
+    }
+}
+
+@Composable
+private fun CameraViewfinderFrame(cameraPreview: (@Composable (Modifier) -> Unit)?) {
+    val description = stringResource(Res.string.hands_free_camera_viewfinder_content_description)
+    Box(
+        modifier = Modifier
+            .size(CameraViewfinderWidth, CameraViewfinderHeight)
+            .shadow(elevation = 6.dp, shape = CameraViewfinderShape, clip = false)
+            .clip(CameraViewfinderShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), CameraViewfinderShape)
+            .semantics {
+                contentDescription = description
+                role = Role.Image
+            },
+    ) {
+        cameraPreview?.invoke(Modifier.matchParentSize())
     }
 }
 
