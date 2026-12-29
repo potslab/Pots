@@ -23,13 +23,13 @@
 | R5-I-M3 | Major | W5: правка `layerToolbarActions` перенесена в `MediaCanvas.kt:885-936`; Target Scope W5 — `MediaStudioModels.kt`, `MediaStudioViewModel.kt`, `MediaCanvas.kt` (`LayerToolbarGeometry.kt` не меняется); добавлен `MediaCanvasToolbarGeometryTest` в обновляемые тесты W5. | Закрыто |
 | R5-I-M4 | Major | W11/§6.3: в `MediaCanvasGeometry.kt` объявлены `internal fun layerSizePx(layer: CanvasLayer): IntSize` (Image/Video 320×320, Audio 320×120, Text 240×64, Stroke/Arrow 0×0) и `data class CanvasFrame(viewportPx, offsetPx)`; VM хранит `private var canvasFrame`, `setCanvasViewport(viewportPx, offsetPx)`; `MediaStudioScreenFull` вызывает его из `onSizeChanged` с `Offset(canvasOffset.x, canvasOffset.y)` (`:204,209`). | Закрыто |
 | R5-I-M5 | Major | W12: добавлен seam — параметр конструктора `MediaStudioViewModel(..., fileSaver: suspend (ByteArray, String, String) -> Unit = { b, n, e -> saveFileToDevice(b, n, e) })`; `MediaStudioVmFixture` передаёт fake `fileSaver` (бросает/пишет в tmp) — `MediaProjectFileOpsUiTest` может наблюдать `isFileOpRunning`, `fileOpError` и успех. | Закрыто |
-| R5-I-M6 | Major | §6.5/W7/S2/критерий 7: единое правило `newProject()` — для именованного проекта `store.save(activeProjectId, snapshot)` (перезапись его файла, новой копии нет), для `ACTIVE_ID` — `saveProjectNow()`; взаимоисключающие формулировки удалены. | Закрыто |
+| R5-I-M6 | Major | §6.5/W7/S2/критерий 7: единое правило `newProject()` — для именованного проекта `store.save(activeProjectId, snapshot)` (перезапись его файла, новой копии нет), для `ACTIVE_ID` — `saveProjectNow()`; взаимоисключающие формулировки удалены. **Дополнено после ревью Linus:** в v6 в §6.5 остался противоречащий абзац (`newProject()` через `saveProjectNow()`); переписан в v7 под единое правило, см. `resolve_v6.md`. | Закрыто в v7 (остаток v6 исправлен) |
 | R5-SC-N-1 | Minor | W2: остаточный пункт `MediaProjectSheet.kt` об удалении проекта заменён пометкой, что `ProjectDialog`/`AlertDialog` принадлежат W7. | Закрыто |
 | R5-SC-N-2 | Minor | §11: риск переформулирован под «Сохранить копию» (становится активной) и отдельное «Дублировать» в строке. | Закрыто |
 | R5-SC-N-3 | Minor | W12: «все файловые операции — `viewModelScope.launch`» заменено на «suspend-операции записи на устройство»; синхронные store-вызовы без индикатора. | Закрыто |
 | R5-SC-N-4 | Minor | §6.1: убрано «(Escape убирается)» — в `MediaPromptSheet.kt:82-90` только `Ctrl+Enter`, Escape-ветку не добавлять. | Закрыто |
 | R5-SC-N-5 / R5-I-m8 | Minor | §6.5: текст ошибки неизвестной версии не выдумывается — используется существующая `UnsupportedVersion` (`MediaProject.kt:172-181`, detail «Проект создан версией … схемы…»), заголовок «Формат не поддерживается» (§8). | Закрыто |
-| R5-I-m1 | Minor | Остаточные «или» в §6.3/§6.4/W1/W12/W13 вычищены (выбраны варианты). | Закрыто |
+| R5-I-m1 | Minor | Остаточные «или» в §6.3/§6.4/W1/W13 вычищены в v6; три остатка (W5 — иконки `KeyboardDoubleArrowUp/Down`, W12 — `fileOpDone`, `MediaProjectSheet` — `weight(1f, fill = false)`) выбраны по одному варианту в v7 после ревью Linus, см. `resolve_v6.md`. | Закрыто в v7 |
 | R5-I-m2 | Minor | `stateDescription` прозрачности — единый литерал «Прозрачность N%» в §6.8, W10, критерии 10. | Закрыто |
 | R5-I-m3 | Minor | W10: список триггеров фокуса дополнен чипами дока и «Другая модель» (как в §6.8/критерии 10). | Закрыто |
 | R5-I-m4 | Minor | W1: «Кнопки закрытия — 44.dp (хелпер размера в W10)». | Закрыто |
@@ -55,10 +55,11 @@
 
 ## Сходимость и ограничения
 
-- **Раунды:** 5 (лимит протокола). Вердикты: R1 — 2 Blocker/…; R2 — 1 Blocker; R3 —
-  0 Blocker, 4 Major; R4 — 0 Blocker, 9 Major; R5 — 0 Blocker, 7 Major.
-  Тренд: блокеры ушли после R2, Major сокращаются с каждым раундом (9 → 7 при
-  расширении охвата на всё UNC/детали исходной спеки); все находки R5 закрыты в v6,
+- **Раунды:** 5 (лимит протокола). Вердикты (по таблице `consolidated_review_report.md`):
+  R1 — 2 Blocker/21 Major/18 Minor; R2 — 1/11/12; R3 — 0/7/12; R4 — 0/10/12;
+  R5 — 0/7/13. Blocker'ы ушли после R2; тренд Major не монотонный (7 → 10 → 7 при
+  смене линз и расширении охвата на всё UNC/детали исходной спеки). Все находки R5
+  закрыты в v6 (остатки закрыты в v7 после ревью Linus, см. `resolve_v6.md`),
   но **6-й раунд не проводился** (лимит 5). Правило «2 последовательных чистых
   раунда» формально не выполнено — по условиям карточки требуется решение
   пользователя (см. `consolidated_review_report.md`).

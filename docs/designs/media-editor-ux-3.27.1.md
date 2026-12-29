@@ -1,6 +1,6 @@
 # Медиа-редактор Pots 3.27.1 — UX/UI аудит и план исправлений
 
-- **Статус:** v6 (дизайн-документ после раунда 5 EGM Goldfish-ревью; cap 5 достигнут)
+- **Статус:** v7 (v6 после 5 раундов EGM Goldfish + правки по ревью Linus от 2026-12-29, docs-only, без нового EGM-раунда)
 - **Дата:** 2026-12-29
 - **Ветка:** `feat/3.27.1-egm` (worktree `apps/pots-3271-egm`), HEAD `5a7c89dcdc03`
 - **База:** `feat/3.27.1-integration` + `t_6d2bf09f` (изоляция сессии проекта) + `t_869c0cf9` (плавающий тулбар слоя)
@@ -12,7 +12,11 @@
   (`docs/reviews/media-editor-3.27.1/resolve_v1.md`); v3 — закрыты находки
   раунда 2 (`resolve_v2.md`); v4 — закрыты находки раунда 3 (`resolve_v3.md`);
   v5 — закрыты находки раунда 4 (`resolve_v4.md`); v6 — закрыты находки раунда 5
-  (`resolve_v5.md`; дальнейших раундов нет — лимит 5, см. отчёт)
+  (`resolve_v5.md`; дальнейших раундов нет — лимит 5, см. отчёт); v7 — точечные
+  правки по ревью Linus (раунд 1, `docs/reviews/media-editor-3.27.1/resolve_v6.md`):
+  §6.5 `newProject()` приведён к единому правилу сохранения, критерий 14 без zip
+  (OQ-10), выбраны единственные варианты в `MediaProjectSheet`/W5/W12 (иконки
+  `KeyboardDoubleArrowUp`/`Down`, `fileOpDone`), исправлены числа в `resolve_v5.md`
 
 ## 0. Глоссарий
 
@@ -611,7 +615,8 @@ data class MediaOverlayStack(val frames: List<OverlayFrame> = emptyList()) {
   параметры, референсы не очищаются
   (инвариант).
 - Файловые операции: **владелец — VM:** `val isFileOpRunning: StateFlow<Boolean>`,
-  `val fileOpError: StateFlow<MediaErrorInfo?>`, `fun clearFileOpError()`.
+  `val fileOpError: StateFlow<MediaErrorInfo?>`, `val fileOpDone: StateFlow<Int>`
+  (счётчик успехов для снекбара), `fun clearFileOpError()`.
   Наблюдаемый `isFileOpRunning` и индикатор — только у suspend-операций записи на
   устройство (`viewModelScope.launch`: `exportProjectToDevice(id)`,
   `exportActiveProjectToDevice()`, существующие `saveToGallery`/`exportToGallery`/
@@ -666,9 +671,11 @@ data class MediaOverlayStack(val frames: List<OverlayFrame> = emptyList()) {
     `refreshProjects()`.
   - Сортировка — по `updatedAtMs` убыв. (как в `MediaProjectStore.list()`); дубли имени
     допустимы, различаются id.
-  - `newProject()` без изменений семантики: при непустом канвасе явно сохраняет
-    текущий через `saveProjectNow()` (новая запись; не теряет правки), затем
-    `beginProjectSession()`, очищает, `activeProjectId = ACTIVE_ID`.
+  - `newProject()`: см. единое правило сохранения выше (`:649-655`) — перед очисткой
+    сохраняет текущее состояние в `activeProjectId` (именованный проект — перезапись
+    его файла `store.save(activeProjectId, snapshot)`, `ACTIVE_ID` — новый именованный
+    файл через `saveProjectNow()`), затем `beginProjectSession()`, очищает канвас,
+    `activeProjectId = ACTIVE_ID`.
 - UI-подтверждения: «+» при непустом канвасе → `AlertDialog` «Создать новый проект?»,
   текст «Текущий проект будет сохранён перед очисткой канваса.», кнопки «Создать» /
   «Отмена»; удаление → `AlertDialog` «Удалить проект «<имя>»?», кнопки «Удалить» /
@@ -967,7 +974,7 @@ data class MediaOverlayStack(val frames: List<OverlayFrame> = emptyList()) {
     отображается.
 14. **Документация (UX-16).** `docs/features/media-studio.md`: recenter (двойной тап
     + кнопка с процентом), стек оверлеев/Back, undo/redo, проекты («Сохранить копию»,
-    «Дублировать», автосохранение в открытый проект, миниатюра, zip «с медиа»,
+    «Дублировать», автосохранение в открытый проект, миниатюра,
     переименование, подтверждение удаления, активный), статус генерации, карточка
     ошибки, touch targets, §8/§17; Key Files дополнен (`MediaOverlayStack.kt`,
     `MediaFullScreenOverlay.kt`, `MediaIcons.kt`, `MediaUndo.kt`, `MediaCanvasGeometry.kt`,
@@ -991,7 +998,8 @@ data class MediaOverlayStack(val frames: List<OverlayFrame> = emptyList()) {
     `MediaProjectsIcon`, `MediaProjectSaveIcon`, `MediaErrorIcon`, `MediaWarningIcon`,
     `MediaRecenterIcon`; исключения — `PlayArrow`/`OpenInNew` плеера,
     `Icons.Filled.Edit`/`Delete` строки проекта, `Image`/`Movie`/`MusicNote`
-    плейсхолдеров миниатюр — Materials из `material-icons-extended`
+    плейсхолдеров миниатюр, `KeyboardDoubleArrowUp`/`Down` overflow «Наверх/Вниз» —
+    Materials из `material-icons-extended`
     `composeApp/build.gradle.kts:109`; списки зафиксированы в W0/W10/W13).
 17. **Регрессии и сборка.** `./gradlew spotlessApply`, `./gradlew spotlessCheck`,
     `./gradlew :composeApp:compileKotlinDesktop`, `./gradlew :composeApp:desktopTest`
@@ -1215,8 +1223,8 @@ data class MediaOverlayStack(val frames: List<OverlayFrame> = emptyList()) {
   shouldDismissOnScrimClick param constructor»; предупреждений компиляции нет);
   внутри
   `Column` с заголовком `Text("Проекты", Modifier.semantics { heading() })`,
-  `Modifier.fillMaxHeight(0.85f)` (внутренний `LazyColumn` c `weight(1f, fill = false)`
-  или `heightIn(max = ...)` — без 280.dp); на контейнере шита — семантика
+  `Modifier.fillMaxHeight(0.85f)` (внутренний `LazyColumn` с `weight(1f, fill = false)`
+  — без 280.dp); на контейнере шита — семантика
   `paneTitle = "Проекты"` (`Modifier.semantics { paneTitle = "Проекты" }`).
 - **`MediaFullScreenOverlay.kt`** (новый файл): `@Composable fun MediaFullScreenOverlay(
   onDismiss: () -> Unit, dismissOnTap: Boolean = false, scrimAlpha: Float = 0.55f,
@@ -1426,8 +1434,8 @@ job текущей сессии и очищается при завершени�
   `ToBottom` → `toTop`/`toBottom`.
 - **`MediaCanvas.kt`**: `layerToolbarActions` (`:885-936`) — новые действия
   `ToTop`/`ToBottom` в overflow-меню (`Icons.Filled.KeyboardDoubleArrowUp`/
-  `KeyboardDoubleArrowDown` или существующие `VerticalAlignTop`/`Bottom`, списки
-  исключений W0/W13) с `contentDescription` «Наверх»/«Вниз»; число действий
+  `KeyboardDoubleArrowDown` из `material-icons-extended`, добавлены в список
+  исключений критерия 16 и W13) с `contentDescription` «Наверх»/«Вниз»; число действий
   аудио/изображения/видео/текста/штриха из `t_869c0cf9` не меняется (overflow не
   считается строкой). `LayerToolbarGeometry.kt` не меняется (там метрики/раскладка,
   тест `MediaCanvasToolbarGeometryTest` должен остаться зелёным).
@@ -1735,7 +1743,8 @@ id; `MediaCanvasToolbarUiTest` дополнить: «Выше» вызывает
   (existing, тот же idempotency-ключ), `onAnotherModel` — `openOverlay(Models)`,
   `onDismiss` — `viewModel.dismissGenerationError(jobId)`.
 - **Файловые операции** (§6.4, владелец VM): `val isFileOpRunning: StateFlow<Boolean>`,
-  `val fileOpError: StateFlow<MediaErrorInfo?>`, `fun clearFileOpError()`. **Seam для
+  `val fileOpError: StateFlow<MediaErrorInfo?>`, `val fileOpDone: StateFlow<Int>`
+  (счётчик успехов), `fun clearFileOpError()`. **Seam для
   тестов:** конструктор `MediaStudioViewModel` получает параметр
   `fileSaver: suspend (bytes: ByteArray, name: String, extension: String) -> Unit = { b,
   n, e -> saveFileToDevice(b, n, e) }` (дефолт — текущий `saveFileToDevice`; фикстура
@@ -1754,8 +1763,9 @@ id; `MediaCanvasToolbarUiTest` дополнить: «Выше» вызывает
   `exportToGallery`, `exportCanvasToGallery` — обернуть тем же `beginFileOp()`/`try`/
   `finally`; при исключении `_fileOpError.value = mediaErrorInfo(cause)`
   (`media/MediaErrors.kt:41`), при чтении/записи store — `mediaStorageError()` (`:82`);
-  успех → UI-снекбар «Файл сохранён» (событие через `_fileOpDone`/счётчик в VM или
-  `lastFileOpOk`; в `MediaStudioScreenFull` — `LaunchedEffect`). Вызовы
+  успех → UI-снекбар «Файл сохранён» (событие — счётчик
+  `_fileOpDone: MutableStateFlow<Int>` в VM, публичный `val fileOpDone: StateFlow<Int>`;
+  в `MediaStudioScreenFull` — `LaunchedEffect(fileOpDone)` с `showSnackbar`). Вызовы
   `saveFileToDevice` из `scope.launch` в `MediaStudioScreenFull.kt:925,933`
   заменяются на `viewModel.exportProjectToDevice(id)`/`exportActiveProjectToDevice()`.
   Кнопки экспорта/импорта disabled/`CircularProgressIndicator` при `isFileOpRunning`;
@@ -1785,7 +1795,8 @@ id; `MediaCanvasToolbarUiTest` дополнить: «Выше» вызывает
   (`MediaUndoIcon`/`MediaRedoIcon`), Проекты (`MediaProjectsIcon`), Экспорт проекта
   (`MediaProjectSaveIcon`), карточка ошибки (`MediaErrorIcon`), предупреждение о
   лимите (`MediaWarningIcon` — если `AlertDialog` с иконкой в заголовке); recenter
-  — `Icons.Filled.CenterFocusStrong` (исключение, документировано). `MediaTopBar`
+  — `Icons.Filled.CenterFocusStrong` (исключение, документировано); overflow «Наверх/Вниз»
+  — `Icons.Filled.KeyboardDoubleArrowUp`/`KeyboardDoubleArrowDown` (исключение, W5). `MediaTopBar`
   кнопки «Проекты» в topbar — `MediaProjectsIcon`, «Импорт» — остаётся
   `AddPhotoAlternate` (в §9 нет отдельного файла импорта), «Журнал» — `History` (нет
   файла), «Модели» — `Tune` (нет файла) — оставить Material Filled как базу; полная
