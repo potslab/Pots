@@ -36,7 +36,7 @@ A top-bar button (with a badge for active jobs) opens a sheet listing every gene
 
 Queued and running entries show a progress bar, the model, the provider and the price. Errors are shown in Russian.
 
-A music provider can return several tracks for one generation (Suno returns up to two in `resultUrls`). The app downloads every track to its own indexed local file (`media/jobs/{jobId}/{index}.{ext}`), and every track of a finished result is auto-placed on the canvas as a separate audio layer. The journal shows each version as its own card with a unique list key and the meta line suffix “версия X из Y”; for a single-track entry the card looks unchanged. Open, save to gallery (files named `pots-<localId8>-v1`, `-v2`) and “place on canvas” act on the chosen version, while regenerate and delete act on the whole generation — the delete dialog says both versions are removed.
+A music provider can return several tracks for one generation (Suno returns up to two in `resultUrls`). The app downloads every track to its own indexed local file (`media/jobs/{jobId}/{index}.{ext}`), and every track of a finished result is auto-placed on the canvas of the project that submitted the request as a separate audio layer. The journal shows each version as its own card with a unique list key and the meta line suffix “версия X из Y”; for a single-track entry the card looks unchanged. Open, save to gallery (files named `pots-<localId8>-v1`, `-v2`) and “place on canvas” act on the chosen version, while regenerate and delete act on the whole generation — the delete dialog says both versions are removed.
 
 ### Audio mode
 
@@ -125,6 +125,8 @@ Everything the studio builds is a project: a versioned local `.potsproj` JSON fi
 * **Manual save** — the projects sheet («Проекты» button in the top capsule) saves the current state as a named project (auto-name «Проект, 14 ноя»). Named projects list newest first with their element count and date, and each can be opened (replaces the canvas state), exported or deleted.
 * **Export** — any saved project, or the current state, is exported as a `.potsproj` file through the system file saver.
 * **Import** — picking a `.potsproj` opens it as a new project; existing projects are never touched. An unknown schema version, malformed JSON or an unreadable file is refused with a §8 Russian error card; an import never leaves partial state behind.
+
+A project session owns its results. Every submitted generation is stamped with the session current at submit, and the session advances on any project change (new project, open, import, restore): only finished jobs of the current session auto-place on the canvas, so a closed project's results — including a job that was still running when the project changed — stay in the journal and never appear on the new canvas. The journal's explicit «place on canvas» stays a user action in any project. A job in flight from a project the user left keeps polling and keeps its journal entry but does not lock the create button of the new project; an active job restored at app start belongs to the restored active project and lands there once. Covered by `MediaStudioProjectIsolationWiringTest` (desktop).
 
 The mode segment and the parameter chips are view-model state (`selectMode` / `setParam`), so the snapshot always carries the actually selected mode and chips, and opening or importing a project switches them on screen. The wiring is covered end to end by `MediaStudioProjectWiringTest` (desktop): snapshot and autosave write the selected values to disk, open/import flip the observed flows, and the «Сохранено» mark is set by a save and cleared by the UI acknowledge.
 
@@ -289,6 +291,7 @@ The send goes to the **image** model, whatever mode the studio is in: the screen
 | `composeApp/src/commonMain/.../ui/media/MediaProjectSheet.kt` | Projects sheet: manual save, open, export/import `.potsproj`, delete |
 | `composeApp/src/commonMain/.../ui/media/MediaStudioViewModel.kt` | Studio state: jobs, elements, references, model selection, generation lock, mode and parameter chips (part of the snapshot), project autosave/restore, «Сохранено» mark, typed errors |
 | `composeApp/src/desktopTest/.../ui/media/MediaStudioProjectWiringTest.kt` | §12 wiring end to end: snapshot/autosave carry the selected mode+chips, open/import switch them, «Сохранено» set/acknowledge |
+| `composeApp/src/desktopTest/.../ui/media/MediaStudioProjectIsolationWiringTest.kt` | Project session isolation: old project's results (finished or in flight) never auto-place on a new/opened/imported project, no duplicates, restore keeps its in-flight result |
 | `composeApp/src/commonMain/.../ui/settings/MediaModelsSettings.kt` | Media model picker in Settings → Services → Media |
 | `composeApp/src/commonMain/.../ui/chat/composables/TopBar.kt` | Main top bar: media icon opens the studio, chat icon returns from it |
 | `composeApp/src/commonMain/.../ui/chat/ChatScreen.kt` | `isMediaOpen` state and the top bar wiring |
