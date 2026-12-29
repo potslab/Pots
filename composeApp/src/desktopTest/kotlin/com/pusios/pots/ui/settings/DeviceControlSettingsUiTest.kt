@@ -1,7 +1,7 @@
-// Behaviour of the Settings → Device control section without a device or a bridge: the honest
-// unsupported state, the empty list, the rows with search/toggle/forget, and the share card with
-// the link and its QR code. Pixels are the goldens' job; this test checks what the owner reads
-// and what the buttons call.
+// Behaviour of the Settings → Remote (RU: «Пульт») section without a device or a bridge: the
+// honest unsupported state, the empty list, the rows with search/toggle/forget, and the share
+// card with the link and its QR code. Pixels are the goldens' job; this test checks what the
+// owner reads and what the buttons call.
 
 package com.pusios.pots.ui.settings
 
@@ -38,6 +38,7 @@ import pots.composeapp.generated.resources.device_control_empty
 import pots.composeapp.generated.resources.device_control_forget
 import pots.composeapp.generated.resources.device_control_guide_step_1
 import pots.composeapp.generated.resources.device_control_hide_qr
+import pots.composeapp.generated.resources.device_control_installer_title
 import pots.composeapp.generated.resources.device_control_intro
 import pots.composeapp.generated.resources.device_control_link_label
 import pots.composeapp.generated.resources.device_control_master_hint
@@ -52,13 +53,22 @@ import pots.composeapp.generated.resources.device_control_share_starting
 import pots.composeapp.generated.resources.device_control_show_qr
 import pots.composeapp.generated.resources.device_control_status_disabled
 import pots.composeapp.generated.resources.device_control_status_enabled
+import pots.composeapp.generated.resources.device_control_title
 import pots.composeapp.generated.resources.device_control_tool_count
 import pots.composeapp.generated.resources.device_control_tools_none
 import pots.composeapp.generated.resources.device_control_tools_title
 import pots.composeapp.generated.resources.device_control_unsupported_body
 import pots.composeapp.generated.resources.device_control_unsupported_title
+import pots.composeapp.generated.resources.settings_tab_device_control
+import pots.composeapp.generated.resources.tool_device_control_description
+import pots.composeapp.generated.resources.tool_device_control_discover_name
+import pots.composeapp.generated.resources.tool_device_control_forget_name
+import pots.composeapp.generated.resources.tool_device_control_list_name
+import pots.composeapp.generated.resources.tool_device_control_name
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DeviceControlSettingsUiTest {
@@ -317,4 +327,61 @@ class DeviceControlSettingsUiTest {
         onNodeWithText(text(Res.string.device_control_share_starting)).assertIsDisplayed()
         onAllNodesWithText(text(Res.string.device_control_show_qr)).assertCountEquals(0)
     }
+
+    @Test
+    fun `the screen and the settings tab are called Remote and the old name is gone`() = runComposeUiTest {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            val title = text(Res.string.device_control_title)
+            val tab = text(Res.string.settings_tab_device_control)
+            assertEquals("Remote", title)
+            assertEquals("Remote", tab)
+            val section = sectionTexts()
+            assertTrue(section.none { it.contains("device control", ignoreCase = true) }, section.toString())
+
+            setContent { MaterialTheme { TestScreen() } }
+            onNodeWithText(title).assertIsDisplayed()
+            onAllNodesWithText("Device control").assertCountEquals(0)
+            onAllNodesWithText("Контроль устройств").assertCountEquals(0)
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    @Test
+    fun `in Russian the screen and the settings tab are called Пульт and the old name is gone`() = runComposeUiTest {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("ru", "RU"))
+            val title = text(Res.string.device_control_title)
+            val tab = text(Res.string.settings_tab_device_control)
+            assertEquals("Пульт", title, "the Russian resource did not load")
+            assertEquals("Пульт", tab)
+            val section = sectionTexts()
+            assertTrue(section.none { it.contains("контроль устройств", ignoreCase = true) }, section.toString())
+
+            setContent { MaterialTheme { TestScreen() } }
+            onNodeWithText(title).assertIsDisplayed()
+            onAllNodesWithText("Контроль устройств", substring = true).assertCountEquals(0)
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    /** Every string the «Пульт» / Remote section and its agent tools show to the owner. */
+    private fun sectionTexts(): List<String> = listOf(
+        Res.string.settings_tab_device_control,
+        Res.string.device_control_title,
+        Res.string.device_control_intro,
+        Res.string.device_control_master_hint,
+        Res.string.device_control_unsupported_body,
+        Res.string.device_control_empty,
+        Res.string.device_control_installer_title,
+        Res.string.tool_device_control_name,
+        Res.string.tool_device_control_description,
+        Res.string.tool_device_control_list_name,
+        Res.string.tool_device_control_discover_name,
+        Res.string.tool_device_control_forget_name,
+    ).map { text(it) }
 }

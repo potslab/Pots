@@ -85,7 +85,7 @@ internal fun categoryOf(tool: Tool): ToolCategory {
 
         name.startsWith("adb_") -> ToolCategory.ADB
 
-        // Device control: administration (`device_control_*`) and every remote device tool
+        // Remote («Пульт»): administration (`device_control_*`) and every remote device tool
         // (`device_<name>_<tool>`).
         name.startsWith("device_") -> ToolCategory.DEVICES
 

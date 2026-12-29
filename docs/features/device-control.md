@@ -1,8 +1,9 @@
-# Device Control (Pots 3.26)
+# Remote — device control (Pots 3.26)
 
-**Last verified:** 2026-12-28
+**Last verified:** 2026-12-29
 
-"Device control" lets one Pots installation (the phone in the owner's pocket) control other
+"Remote" (Russian UI: «Пульт», tab and screen in Settings) lets one Pots installation (the phone
+in the owner's pocket) control other
 machines on the local network: Windows, Linux and Android (phone/tablet/TV). Every target
 runs a **Pots Device Agent** — an MCP server that speaks the stateless `2026-07-28` revision over
 Streamable HTTP, wrapped in mutually authenticated TLS 1.3. An agent is bound to exactly one Pots
@@ -32,7 +33,7 @@ Implemented and covered by `:composeApp:desktopTest`:
 | Agent tool integration (`DeviceControlTools` in `buildAgentToolSet`) | done: master toggle `device_control` (off by default), admin tools, and `device_<name>_<tool>` per enabled device whose tool list is known — `discover()` warms that list and the registry persists it, so the remote tools exist right after discovery and still after a restart; destructive tools go through the owner confirmation gate |
 | Device sharing server (`DevicePackageServer`) + manifest verifier | done: one-time LAN package with signed manifest and embedded `provisioning.json`; HTTP carrier is NanoHTTPD (compiles to desktop and Android since `jvmShared`), payloads are streamed (a file-backed payload never loads the APK into memory), live streams are closed on `stop()`; wired to the Settings section via `DeviceControlBridge.shareInstaller(os)` on both platforms; `DeviceProvisionedPackage` wraps the real catalogued installer with a freshly signed provisioning block (Android: APK as-is) |
 | Artifact catalog (`DeviceArtifactStore`, `scripts/package-device-agent.sh`) | done: `manifest.json` (os/arch/filename/size/sha256/kind/primary), every read re-checks size and SHA-256; `DeviceArtifactSource` abstracts a directory (desktop) vs APK assets (Android) |
-| Settings UI «Контроль устройств» | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (iOS/wasm) show only the honest unsupported card |
+| Settings UI «Пульт» / Remote | done: new Settings tab (RU/EN) with guide, OS picker (Windows, Linux, Android; macOS deferred), link + QR, share/copy/stop, device list with search/status/capabilities/privilege/enable/forget; platforms without a bridge (iOS/wasm) show only the honest unsupported card |
 | QR code of the download link | done: pure-Kotlin encoder (`ui/qr/QrCode.kt`, byte mode, ECC M, versions 1–10, no native dependency), verified against a reference encoder module for module |
 | Master toggle `device_control` in Settings → Tools | done: off by default, added to `getPlatformToolDefinitions()` on desktop; gating covered by a test over the real `buildAgentToolSet` |
 | Discovery | pinned TLS probe + concurrent address scan; mDNS query (`DeviceMdnsQuerier`) first when scanning without an explicit host list; mDNS query runs on `Dispatchers.IO` |
@@ -324,7 +325,7 @@ Python, Node or VC++ redistributable is required on the target** — the runtime
 - **Signing**: unsigned Windows/Linux builds with SHA-256 manifest; catalogued Android APK is the
   debug-signed build; Authenticode / release-key signing is a follow-up (open question 1).
 
-## Settings section «Контроль устройств»
+## Settings section «Пульт» (Remote)
 
 The section is a new Settings tab (`SettingsTab.DeviceControl`, RU/EN strings), available in the
 desktop app today and visible everywhere with an honest state:
@@ -480,7 +481,8 @@ controller certificate as trust anchor, LAN-only client address check, `Connecti
 
 ### Owner's guide (Android)
 
-1. On the controller phone open **Settings → Контроль устройств**, pick **Android** and get the
+1. On the controller phone open **Settings → Пульт** (English UI: **Settings → Remote**), pick
+   **Android** and get the
    provisioning link (QR or shared text) for this Pots installation.
 2. On the Android device that should become the agent, install the same Pots APK, open the link
    (or scan the QR): the provisioning block is verified and the device enrols; the persistent
@@ -613,7 +615,7 @@ the address scan).
 | `composeApp/src/commonMain/.../devicecontrol/DeviceControlBridge.kt` | Controller-side seam (`DeviceControlBridge`, `DeviceControlEntry`, `DeviceInstallerShare`, `UnsupportedDeviceControlBridge`, `createDeviceControlBridge`) |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceControlSettingsState.kt` | Pure Settings view: `DeviceControlDeviceRow`, status rules, search filter |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceControlTools.kt` | Agent tools: `device_control_list/discover/forget` + `device_<name>_<tool>` with confirmation policy; Tools-tab definitions |
-| `composeApp/src/commonMain/.../ui/settings/DeviceControlSettingsScreen.kt` | Settings tab «Контроль устройств»: guide, OS picker, link + QR, share/copy/stop, device list/search/toggle/forget |
+| `composeApp/src/commonMain/.../ui/settings/DeviceControlSettingsScreen.kt` | Settings tab «Пульт» (Remote): guide, OS picker, link + QR, share/copy/stop, device list/search/toggle/forget |
 | `composeApp/src/commonMain/.../ui/qr/QrCode.kt` | Pure-Kotlin QR encoder (byte mode, ECC M, versions 1–10) for the LAN link |
 | `composeApp/src/commonMain/.../devicecontrol/DeviceToolPolicy.kt` | Confirmation policy from tool annotations |
 | `composeApp/src/jvmShared/.../devicecontrol/DeviceCrypto.kt` | P-256 keys, ECDSA sign/verify, X.509 certificate issuance, SHA-256, SSL context |

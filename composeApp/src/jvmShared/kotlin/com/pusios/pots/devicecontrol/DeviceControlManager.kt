@@ -17,7 +17,7 @@ import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 
 /** Controller-side rate limit hit: the bridge refuses further calls until the window frees up. */
-class DeviceControlRateLimitedException(retryAfterSeconds: Long) : IllegalStateException("Device control rate limit reached: retry in $retryAfterSeconds s")
+class DeviceControlRateLimitedException(retryAfterSeconds: Long) : IllegalStateException("Remote rate limit reached: retry in $retryAfterSeconds s")
 
 /**
  * Controller-side device control shared by desktop and Android: the persisted identity and device

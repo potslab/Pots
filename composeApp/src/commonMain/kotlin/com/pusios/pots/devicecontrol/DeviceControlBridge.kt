@@ -98,13 +98,13 @@ object UnsupportedDeviceControlBridge : DeviceControlBridge {
 
     override suspend fun discover(hosts: List<String>?): List<DeviceControlEntry> = emptyList()
 
-    override suspend fun connect(deviceId: String): Result<List<McpToolDefinition>> = Result.failure(IllegalStateException("Device control is not available on this platform"))
+    override suspend fun connect(deviceId: String): Result<List<McpToolDefinition>> = Result.failure(IllegalStateException("Remote is not available on this platform"))
 
     override suspend fun callTool(
         deviceId: String,
         toolName: String,
         arguments: JsonObject,
-    ): String = throw IllegalStateException("Device control is not available on this platform")
+    ): String = throw IllegalStateException("Remote is not available on this platform")
 
     override fun setEnabled(deviceId: String, enabled: Boolean) = Unit
 

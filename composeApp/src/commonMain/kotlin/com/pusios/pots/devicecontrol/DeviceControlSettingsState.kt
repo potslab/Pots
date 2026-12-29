@@ -1,7 +1,7 @@
 package com.pusios.pots.devicecontrol
 
 /**
- * Pure view of the device registry for Settings → Device control: one row per known device and
+ * Pure view of the device registry for Settings → Remote («Пульт»): one row per known device and
  * the search over those rows. Kept out of Compose so the search/status rules are tested without a
  * window, a bridge or a network.
  */

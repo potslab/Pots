@@ -1,4 +1,4 @@
-// Settings → «Контроль устройств»: the guide, the OS picker with the LAN download link + QR code,
+// Settings → «Пульт» / Remote: the guide, the OS picker with the LAN download link + QR code,
 // and the list of devices this Pots installation controls (search, switch, capabilities, forget).
 //
 // The section reads and drives DeviceControlBridge; on platforms without a bridge it says so

@@ -65,7 +65,7 @@ class DevicePackagePayload(
  * The manifest is signed by the controller key, so the artifact hash cannot be swapped even
  * though the LAN transport is plain HTTP — integrity comes from the signature, not the channel.
  * The share is revoked after the artifact has been downloaded once, and the URL expires on its
- * own when the owner leaves the "Device control" section.
+ * own when the owner leaves the "Remote" section.
  *
  * The HTTP carrier is NanoHTTPD rather than `com.sun.net.httpserver` so the same server compiles
  * into the Android build (which has no JDK HTTP server). Artifacts are streamed from their

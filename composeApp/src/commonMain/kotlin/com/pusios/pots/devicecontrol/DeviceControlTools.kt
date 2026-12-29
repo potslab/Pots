@@ -29,7 +29,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The agent's view of "Device control": administration tools plus every remote tool of every
+ * The agent's view of "Remote" (RU: «Пульт»): administration tools plus every remote tool of every
  * enabled device this Pots installation provisioned.
  *
  * A device tool keeps the agent's attention on *which* machine it drives (`device_<name>_<tool>`),
@@ -58,15 +58,15 @@ object DeviceControlTools {
     val toolDefinitions: List<ToolInfo> = listOf(
         ToolInfo(
             id = MASTER_ID,
-            name = "Device control",
-            description = "Master switch for the agent's device-control tools (off by default)",
+            name = "Remote",
+            description = "Master switch for the agent's remote-control tools (off by default)",
             nameRes = Res.string.tool_device_control_name,
             descriptionRes = Res.string.tool_device_control_description,
             isEnabled = false,
         ),
         ToolInfo(
             id = ID_LIST,
-            name = "Device control: list devices",
+            name = "Remote: list devices",
             description = "Devices this Pots installation can control",
             nameRes = Res.string.tool_device_control_list_name,
             descriptionRes = Res.string.tool_device_control_list_description,
@@ -74,16 +74,16 @@ object DeviceControlTools {
         ),
         ToolInfo(
             id = ID_DISCOVER,
-            name = "Device control: discover devices",
-            description = "Find Pots Device Agents on the local network",
+            name = "Remote: discover devices",
+            description = "Find Pots agents on your local network",
             nameRes = Res.string.tool_device_control_discover_name,
             descriptionRes = Res.string.tool_device_control_discover_description,
             userToggleable = false,
         ),
         ToolInfo(
             id = ID_FORGET,
-            name = "Device control: forget device",
-            description = "Revoke trust in a controlled device (asks the owner)",
+            name = "Remote: forget device",
+            description = "Revoke trust in a device (asks the owner)",
             nameRes = Res.string.tool_device_control_forget_name,
             descriptionRes = Res.string.tool_device_control_forget_description,
             userToggleable = false,
@@ -194,7 +194,7 @@ object DeviceControlTools {
                 return mapOf(
                     "success" to true,
                     "devices" to emptyList<Any>(),
-                    "note" to "No devices yet. Run $ID_DISCOVER or open Settings → Device control to install an agent.",
+                    "note" to "No devices yet. Run $ID_DISCOVER or open Settings → Remote to install an agent.",
                 )
             }
             return mapOf(

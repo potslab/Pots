@@ -123,4 +123,4 @@ if ($NoStart) {
     Start-ScheduledTask -TaskName "PotsDeviceAgent"
     Write-Host "  service:   scheduled task started"
 }
-Write-Host "Done. In Pots open Settings -> Device control and run Find devices on the network."
+Write-Host "Done. In Pots open Settings -> Remote and run Find devices on the network."

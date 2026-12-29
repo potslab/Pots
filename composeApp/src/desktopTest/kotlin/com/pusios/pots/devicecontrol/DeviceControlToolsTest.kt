@@ -191,4 +191,36 @@ class DeviceControlToolsTest {
         assertEquals(true, ok["success"])
         assertEquals("dev-1", accepted.forgotten)
     }
+
+    @Test
+    fun `the tools tab calls the section Remote everywhere`() {
+        val definitions = DeviceControlTools.toolDefinitions
+
+        assertEquals(
+            listOf("Remote", "Remote: list devices", "Remote: discover devices", "Remote: forget device"),
+            definitions.map { it.name },
+        )
+        val master = definitions.single { it.id == DeviceControlTools.MASTER_ID }
+        assertEquals("Master switch for the agent's remote-control tools (off by default)", master.description)
+        assertTrue(
+            definitions.none { it.name.contains("Device control") || it.description.contains("Device control") },
+            definitions.toString(),
+        )
+        assertTrue(
+            definitions.none { it.description.contains("device-control") },
+            definitions.map { it.description }.toString(),
+        )
+    }
+
+    @Test
+    fun `an empty device list points the agent at Settings Remote`() = runBlocking {
+        val bridge = FakeBridge(null, emptyList())
+        val list = DeviceControlTools.create(bridge, allow).first { it.schema.name == DeviceControlTools.ID_LIST }
+
+        val result = list.execute(emptyMap()) as Map<*, *>
+
+        val note = result["note"].toString()
+        assertTrue(note.contains("Settings → Remote"), note)
+        assertFalse(note.contains("Device control"), note)
+    }
 }
