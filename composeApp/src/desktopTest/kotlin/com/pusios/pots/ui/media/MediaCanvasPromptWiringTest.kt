@@ -394,6 +394,22 @@ class MediaCanvasPromptWiringTest {
         assertEquals("убери шум", provider.submitted.single().prompt.substringBefore('\n'))
     }
 
+    @Test
+    fun aCanvasPromptPreparedBeforeAProjectSwitchDoesNotLandInTheNewProject() = runTest(testDispatcher) {
+        val viewModel = newViewModel()
+        runCurrent()
+        viewModel.selectImageModel(MULTI_PICTURE_MODEL)
+        val canvas = canvasBitmap()
+
+        assertTrue(viewModel.askModelAboutCanvas(CanvasPromptRequest("убери подпись", canvas)))
+        // The user starts a new project while the screenshots are still being prepared.
+        viewModel.newProject()
+        runCurrent()
+
+        assertTrue(provider.submitted.isEmpty(), "a request prepared for the closed project must not be sent in the new one")
+        assertTrue(viewModel.elements.value.isEmpty(), "its answer must not land in the new project")
+    }
+
     private fun solid(width: Int, height: Int, color: Color): ImageBitmap {
         val bitmap = ImageBitmap(width, height)
         CanvasDrawScope().draw(
