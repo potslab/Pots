@@ -94,7 +94,7 @@ private object WebKoinHelper : KoinComponent {
     val crowd: com.pusios.pots.crowd.CrowdController by inject()
 }
 
-actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToolSet(
+actual fun getAvailableTools(profile: AgentProfile?, forSubagent: Boolean): List<Tool> = buildAgentToolSet(
     appSettings = WebKoinHelper.appSettings,
     memoryStore = WebKoinHelper.memoryStore,
     taskStore = WebKoinHelper.taskStore,
@@ -104,6 +104,7 @@ actual fun getAvailableTools(profile: AgentProfile?): List<Tool> = buildAgentToo
     miniAppRepository = WebKoinHelper.miniAppRepository,
     vault = WebKoinHelper.vault,
     crowd = WebKoinHelper.crowd,
+    forSubagent = forSubagent,
 )
 
 actual fun openUrl(url: String): Boolean = try {

@@ -127,7 +127,7 @@ class CrowdCoreRegressionTest {
         engine: FakeLocalInferenceEngine,
         sandbox: FakeSandboxController = FakeSandboxController(),
         skillManager: SkillManager = SkillManager(sandbox, backgroundDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()),
-        tools: (AgentProfile?) -> List<Tool> = { emptyList() },
+        tools: (AgentProfile?, Boolean) -> List<Tool> = { _, _ -> emptyList() },
     ): RemoteDataRepository {
         val memoryStore = MemoryStore(appSettings)
         val taskStore = TaskStore(appSettings)
@@ -242,7 +242,7 @@ class CrowdCoreRegressionTest {
                 sampler = null,
             )
         }
-        val candidateTools: (AgentProfile?) -> List<Tool> = { profile ->
+        val candidateTools: (AgentProfile?, Boolean) -> List<Tool> = { profile, _ ->
             listOf(
                 fakeTool("tool_a"),
                 fakeTool("tool_b"),

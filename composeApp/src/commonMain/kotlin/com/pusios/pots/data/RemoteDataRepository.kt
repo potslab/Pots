@@ -270,8 +270,12 @@ class RemoteDataRepository(
     private val cameraFrameInbox: CameraFrameInbox? = null,
     // The platform's tool set. Injected so a repository-level test can exercise the camera
     // delivery path without starting Koin (the platform's `getAvailableTools` resolves Koin).
-    // The argument selects whose profile switches/MCP selection gate the set (null = active).
-    private val availableTools: (AgentProfile?) -> List<Tool> = { profile -> getAvailableTools(profile) },
+    // The first argument selects whose profile switches/MCP selection gate the set (null =
+    // active); the second is true only for a crowd sub-agent run, which keeps the ordinary
+    // tools while the main chat agent carries only the crowd orchestration tools.
+    private val availableTools: (AgentProfile?, Boolean) -> List<Tool> = { profile, forSubagent ->
+        getAvailableTools(profile, forSubagent)
+    },
     // Queue store. Injected so a repository-level test never writes the real app files dir
     // (`~/.pots/crowd/tasks.json`); the platform store is created lazily otherwise.
     private val crowdPersistenceOverride: CrowdTaskPersistence? = null,
@@ -339,7 +343,13 @@ class RemoteDataRepository(
      * [LocalToolSelection.MAX_TOOLS] with the chat-priority tools kept first.
      */
     private fun getLocalSafeTools(): List<Tool> {
-        val available = availableTools(null)
+        val available = availableTools(null, false)
+        // «Толпа»: the on-device main agent is an orchestrator too — the user's local tool
+        // selection must not hand it working tools, and the four crowd tools are not part of
+        // that selection, so the cap/filter below is skipped for them.
+        if (appSettings.isCrowdEnabled()) {
+            return available.filter { it.schema.name in CrowdTools.TOOL_NAMES }
+        }
         val mcpTools = available.filterIsInstance<McpTool>()
         val builtInTools = available.filterNot { it is McpTool }
         // The live camera tool is offered out of the box while the camera is on (its own
@@ -689,7 +699,7 @@ class RemoteDataRepository(
      */
     private fun subagentTools(snapshot: CrowdProfileSnapshot?): List<Tool> {
         val forbidden = CrowdTools.TOOL_NAMES + SUBAGENT_FORBIDDEN_TOOLS
-        return availableTools(snapshot?.toAgentProfile()).filter { it.schema.name !in forbidden }
+        return availableTools(snapshot?.toAgentProfile(), true).filter { it.schema.name !in forbidden }
     }
 
     override fun addConfiguredService(serviceId: String): ServiceInstance {
@@ -1278,7 +1288,7 @@ class RemoteDataRepository(
      * `find_tools` / `describe_tool`, and a described tool is delivered in full from then on.
      */
     private suspend fun toolsForRequest(): List<Tool> {
-        val available = availableTools(null)
+        val available = availableTools(null, false)
         if (available.isEmpty()) return available
         val conversationId = activeConversationId()
         val plan = ToolDelivery.plan(available, ToolActivation.activatedNames(conversationId))
@@ -2918,7 +2928,7 @@ class RemoteDataRepository(
         // actually carry, so mirror the exact tool set here: remote uses the full set
         // (when the model supports tools), local uses the user's selection (when the
         // model can declare tools at all).
-        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools(null) else emptyList()
+        val remoteTools = if (variant == SystemPromptVariant.CHAT_REMOTE && !isLimited) availableTools(null, false) else emptyList()
         val toolNames: Set<String> = when (variant) {
             SystemPromptVariant.CHAT_REMOTE -> remoteTools.mapTo(mutableSetOf()) { it.schema.name }
             SystemPromptVariant.CHAT_LOCAL -> if (localModelDeclaresTools(modelId)) getLocalSafeTools().mapTo(mutableSetOf()) { it.schema.name } else emptySet()
@@ -2971,7 +2981,9 @@ class RemoteDataRepository(
                 emptyList()
             },
         )
-        val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring") {
+        // «Толпа»: the main agent has no mini_app_data tool in this mode, so the authoring body
+        // would teach UI creation to a model that cannot render or persist it.
+        val authoring = if (uiMode == ChatPromptUiMode.INTERACTIVE_UI && activeSkill?.id != "mini-app-authoring" && !appSettings.isCrowdEnabled()) {
             skillManager.getSkill("mini-app-authoring")
         } else {
             null

@@ -144,7 +144,7 @@ class CrowdSettingsImportSyncTest {
             skillManager = SkillManager(FakeSandboxController(), backgroundDispatcher = UnconfinedTestDispatcher()),
             sandboxController = FakeSandboxController(),
             localInferenceEngine = engine,
-            availableTools = { _: AgentProfile? -> emptyList<Tool>() },
+            availableTools = { _: AgentProfile?, _: Boolean -> emptyList<Tool>() },
             crowdPersistenceOverride = MemoryCrowdPersistence(),
         )
     }

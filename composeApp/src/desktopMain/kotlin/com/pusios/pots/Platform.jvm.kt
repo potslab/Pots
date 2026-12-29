@@ -159,7 +159,7 @@ actual fun createLegacySettings(): Settings? = null // Same storage location, no
 
 actual fun getPlatformToolDefinitions(): List<ToolInfo> = listOf(ShellCommandTool.toolInfo, ProcessManagerTool.toolInfo, ObsidianListNotesTool.toolInfo, ObsidianReadNoteTool.toolInfo, ObsidianWriteNoteTool.toolInfo, ObsidianSearchNotesTool.toolInfo, SaveToDownloadsTool.toolInfo, SaveToNotesTool.toolInfo, DownloadFileToDownloadsTool.toolInfo) + CommonTools.commonToolDefinitions + VaultTools.toolDefinitions + DeviceControlTools.toolDefinitions
 
-actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
+actual fun getAvailableTools(profile: AgentProfile?, forSubagent: Boolean): List<Tool> {
     val appSettings: AppSettings by inject(AppSettings::class.java)
     val memoryStore: MemoryStore by inject(MemoryStore::class.java)
     val taskStore: TaskStore by inject(TaskStore::class.java)
@@ -191,6 +191,7 @@ actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
         vault = vault,
         deviceControl = deviceControl,
         crowd = dataRepository,
+        forSubagent = forSubagent,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value

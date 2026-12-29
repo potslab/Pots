@@ -400,4 +400,166 @@ class ChatViewModelCrowdTest {
             assertTrue(subagentVisibleTasks(state.crowdTasks, state.crowdNowMs).isEmpty())
         }
     }
+
+    @Test
+    fun `a result that arrives during the user turn gets its comment once the turn ends`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.RUNNING, startedAt = now)))
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            fakeRepository.askGate = gate
+            viewModel.state.value.actions.ask("вопрос")
+            runCurrent()
+            assertTrue(viewModel.state.value.isLoading)
+
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now)))
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            runCurrent()
+            assertEquals(listOf("t1"), fakeRepository.appendedCrowdResults)
+
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(viewModel.state.value.isLoading)
+            assertEquals(1, fakeRepository.askCalls.size, "the user turn ends without waiting for the reaction")
+
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+            runCurrent()
+            assertEquals(2, fakeRepository.askCalls.size, "the result must get its own comment after the turn")
+            assertNull(fakeRepository.askCalls.last().first, "the reaction turn has no synthetic user message")
+            assertEquals(1, viewModel.state.value.resultRows().size)
+
+            // nothing starts a second reaction once the comment was made
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+            runCurrent()
+            assertEquals(2, fakeRepository.askCalls.size)
+        }
+    }
+
+    @Test
+    fun `several results arriving during a busy turn share one reaction after it`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(
+                listOf(
+                    task("t1", CrowdTaskStatus.RUNNING, startedAt = now),
+                    task("t2", CrowdTaskStatus.RUNNING, startedAt = now),
+                ),
+            )
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            fakeRepository.askGate = gate
+            viewModel.state.value.actions.ask("вопрос")
+            runCurrent()
+
+            fakeRepository.setCrowdTasks(
+                listOf(
+                    task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now),
+                    task("t2", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now),
+                ),
+            )
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            fakeRepository.enqueueCrowdResult(card("t2"))
+            runCurrent()
+            assertEquals(listOf("t1", "t2"), fakeRepository.appendedCrowdResults)
+
+            gate.complete(Unit)
+            runCurrent()
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+            runCurrent()
+
+            assertEquals(2, fakeRepository.askCalls.size, "both results share one reaction turn")
+            assertEquals(2, viewModel.state.value.resultRows().size, "neither result is lost")
+        }
+    }
+
+    @Test
+    fun `a result arriving while the automatic turn runs gets its own reaction after it`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(
+                listOf(
+                    task("t1", CrowdTaskStatus.RUNNING, startedAt = now),
+                    task("t2", CrowdTaskStatus.RUNNING, startedAt = now),
+                ),
+            )
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            fakeRepository.askGate = gate
+            fakeRepository.setCrowdTasks(
+                listOf(
+                    task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now),
+                    task("t2", CrowdTaskStatus.RUNNING, startedAt = now),
+                ),
+            )
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            runCurrent()
+            assertEquals(listOf("t1"), fakeRepository.appendedCrowdResults)
+
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+            runCurrent()
+            assertEquals(1, fakeRepository.askCalls.size, "the reaction to t1 is in flight")
+            assertTrue(viewModel.state.value.isLoading)
+
+            // t2 finishes while the automatic turn is still running
+            fakeRepository.setCrowdTasks(
+                listOf(
+                    task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now),
+                    task("t2", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now),
+                ),
+            )
+            fakeRepository.enqueueCrowdResult(card("t2"))
+            runCurrent()
+            assertEquals(listOf("t1", "t2"), fakeRepository.appendedCrowdResults)
+
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(viewModel.state.value.isLoading)
+            assertEquals(1, fakeRepository.askCalls.size, "no overlapping automatic turn")
+
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS)
+            runCurrent()
+            assertEquals(2, fakeRepository.askCalls.size, "t2 gets its own comment after the first reaction")
+            assertEquals(2, viewModel.state.value.resultRows().size)
+        }
+    }
+
+    @Test
+    fun `turning the mode off during a busy turn drops the deferred reaction`() {
+        fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+        runCrowdTest { viewModel ->
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.RUNNING, startedAt = now)))
+            runCurrent()
+
+            val gate = CompletableDeferred<Unit>()
+            fakeRepository.askGate = gate
+            viewModel.state.value.actions.ask("вопрос")
+            runCurrent()
+
+            fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now)))
+            fakeRepository.enqueueCrowdResult(card("t1"))
+            runCurrent()
+
+            // kill switch while the user turn is still running
+            fakeRepository.setCrowdSettings(CrowdSettings(enabled = false))
+            runCurrent()
+
+            gate.complete(Unit)
+            runCurrent()
+            now += CrowdAutoTurn.DEBOUNCE_MS
+            advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+            runCurrent()
+
+            assertFalse(viewModel.state.value.crowdEnabled)
+            assertEquals(1, fakeRepository.askCalls.size, "the kill switch cancels the deferred reaction")
+        }
+    }
 }

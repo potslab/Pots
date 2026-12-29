@@ -287,7 +287,7 @@ actual fun getPlatformToolDefinitions(): List<ToolInfo> = CommonTools.commonTool
         SshConfigureHostTool.toolInfo,
     ) + VaultTools.toolDefinitions + AdbTools.toolDefinitions
 
-actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
+actual fun getAvailableTools(profile: AgentProfile?, forSubagent: Boolean): List<Tool> {
     val context: Context by inject(Context::class.java)
     val appSettings: AppSettings by inject(AppSettings::class.java)
     val memoryStore: MemoryStore by inject(MemoryStore::class.java)
@@ -332,6 +332,7 @@ actual fun getAvailableTools(profile: AgentProfile?): List<Tool> {
         cameraFrameInbox = cameraFrameInbox,
         cameraDelivery = { dataRepository.cameraDeliveryInfo() },
         crowd = dataRepository,
+        forSubagent = forSubagent,
         attachmentProvider = {
             // The last user message's attachments in the active chat.
             dataRepository.chatHistory.value

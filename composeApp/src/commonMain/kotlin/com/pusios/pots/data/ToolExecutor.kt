@@ -4,6 +4,7 @@ import com.pusios.pots.getAvailableTools
 import com.pusios.pots.getPlatformToolDefinitions
 import com.pusios.pots.network.tools.Tool
 import com.pusios.pots.smartTruncate
+import com.pusios.pots.tools.CrowdTools
 import com.pusios.pots.tools.META_TOOL_NAMES
 import com.pusios.pots.tools.ToolActivation
 import com.pusios.pots.tools.callableTools
@@ -41,6 +42,11 @@ internal fun toolErrorJson(message: String): String = buildJsonObject {
 }.toString()
 
 class ToolExecutor(
+    // «Толпа»: while the mode is on, a main-chat call (no sub-agent allowlist in the coroutine
+    // context) may only use the crowd orchestration tools. Everything else is refused with a
+    // pointer to spawn_subagent before the lazy gate could activate it for the next round.
+    // Kept before [toolsProvider] so `ToolExecutor { ... }` trailing lambdas still name the tools.
+    private val crowdMainMode: () -> Boolean = { false },
     // The universe of callable names, not just `getAvailableTools()`: the three meta-tools
     // (`list_tools`, `find_tools`, `describe_tool`) are built over that list rather than being in
     // it, and a request in lazy mode carries them. Looking them up in the raw list is what made
@@ -55,13 +61,6 @@ class ToolExecutor(
         arguments: String,
         conversationId: String? = null,
     ): String {
-        val tools = toolsProvider()
-        val tool = tools.find { it.schema.name == name }
-            ?: return toolErrorJson(
-                "Unknown tool: $name. Call find_tools to search the enabled tools, " +
-                    "or list_tools for the whole index.",
-            )
-
         // A sub-agent run carries an allowlist: tools outside it (spawn_subagent, UI-interactive
         // tools) are refused before the lazy gate could activate them.
         val allowlist = coroutineContext[ToolAllowlistElement]
@@ -70,6 +69,21 @@ class ToolExecutor(
                 "Tool '$name' is not available to a sub-agent. If you need a user decision, return it to the main agent instead.",
             )
         }
+        // The main agent in «Толпа» mode is an orchestrator: no working tool, no meta-tool and no
+        // tool activated before the switch may run for it — only the four crowd queue tools.
+        if (allowlist == null && crowdMainMode() && name !in CrowdTools.TOOL_NAMES) {
+            return toolErrorJson(
+                "Tool '$name' is not available to the main agent while «Толпа» is on. " +
+                    "Delegate the work with spawn_subagent(title=..., task=...) and tell the user briefly that you took it.",
+            )
+        }
+
+        val tools = toolsProvider()
+        val tool = tools.find { it.schema.name == name }
+            ?: return toolErrorJson(
+                "Unknown tool: $name. Call find_tools to search the enabled tools, " +
+                    "or list_tools for the whole index.",
+            )
 
         // Lazy delivery ships an index, not every schema: a tool the model never saw must be
         // described first. Without this gate a hallucinated call would run a tool the user's

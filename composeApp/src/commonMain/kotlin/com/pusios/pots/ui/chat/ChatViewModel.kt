@@ -365,9 +365,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             dataRepository.currentConversationId.collect {
-                if (_state.value.crowdEnabled) {
-                    viewModelScope.launch(backgroundDispatcher) { deliverCrowdResults() }
-                }
+                if (_state.value.crowdEnabled) scheduleCrowdDelivery()
             }
         }
     }
@@ -402,9 +400,17 @@ class ChatViewModel(
                 crowdDeliveryMutex.withLock { discardCrowdResults() }
             }
         } else {
-            viewModelScope.launch(backgroundDispatcher) {
-                crowdDeliveryMutex.withLock { deliverCrowdResults() }
-            }
+            scheduleCrowdDelivery()
+        }
+    }
+
+    /**
+     * One delivery sweep at a time: the queue and the mode flow fire independently and a chat
+     * switch fires too, so two sweeps could otherwise interleave on the same cards.
+     */
+    private fun scheduleCrowdDelivery() {
+        viewModelScope.launch(backgroundDispatcher) {
+            crowdDeliveryMutex.withLock { deliverCrowdResults() }
         }
     }
 
@@ -575,6 +581,7 @@ class ChatViewModel(
                         isLoading = false,
                     )
                 }
+                crowdAutoTurn.onMainTurnFinished()
                 return@launch
             }
             try {
@@ -614,6 +621,8 @@ class ChatViewModel(
                 _state.update {
                     it.copy(isLoading = false)
                 }
+                // Results that arrived while this turn ran now get their own reaction.
+                crowdAutoTurn.onMainTurnFinished()
             } catch (exception: Exception) {
                 // CancellationException must be re-thrown to properly propagate coroutine cancellation
                 if (exception is CancellationException) throw exception
@@ -629,6 +638,7 @@ class ChatViewModel(
                         isLoading = false,
                     )
                 }
+                crowdAutoTurn.onMainTurnFinished()
             }
         }
     }
