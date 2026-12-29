@@ -279,6 +279,34 @@ class CrowdMainFlowTest {
     }
 
     @Test
+    fun `crowd on - a silent helper call keeps the ordinary prompt and tools`() = runBlocking {
+        val appSettings = AppSettings(MapSettings()).apply {
+            setCrowdSettings(CrowdSettings(enabled = true))
+            configureLocalModel()
+        }
+        val engine = scriptedEngine()
+        val repository = buildRepository(appSettings, engine)
+
+        repository.askSilently("улучши текст")
+
+        val tools = engine.chatTools.single().map { it.name }
+        assertTrue("get_local_time" in tools, "silent helper lost its ordinary tools: $tools")
+        assertTrue(CrowdTools.TOOL_NAMES.none { it in tools }, "silent helper got crowd tools: $tools")
+        assertFalse(engine.chatSystemPrompts.single().orEmpty().contains("## Толпа"))
+
+        // The silent-with-instance helper (summarizer, battle runner) is the same ordinary audience.
+        repository.askSilentlyWithInstance("litert", "суммаризируй разговор")
+        val helperTools = engine.chatTools.last().map { it.name }
+        assertTrue("get_local_time" in helperTools, "silent helper lost its ordinary tools: $helperTools")
+        assertTrue(CrowdTools.TOOL_NAMES.none { it in helperTools }, "silent helper got crowd tools: $helperTools")
+
+        // The visible chat is still the orchestrator.
+        repository.ask(question = "привет", files = emptyList())
+        assertEquals(CrowdTools.TOOL_NAMES, engine.chatTools.last().map { it.name }.toSet())
+        assertTrue(engine.chatSystemPrompts.last().orEmpty().contains("## Толпа"))
+    }
+
+    @Test
     fun `crowd on - a sub-agent run still gets the ordinary tools and never the orchestration ones`() = runBlocking {
         val appSettings = AppSettings(MapSettings()).apply {
             setCrowdSettings(CrowdSettings(enabled = true))

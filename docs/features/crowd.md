@@ -51,7 +51,10 @@ UI-настроек (кроме самой секции «Толпа» в нас
   по-прежнему потребляет уже лежащие в контексте результаты. Ход, остановленный
   пользователем (Stop, `CancellationException` в `ChatViewModel.askInternal`), тоже
   завершает ожидание: `onMainTurnFinished()` вызывается в `finally`, так что пришедший во
-  время отменённого хода результат получает реакцию. Kill switch (`cancel`) сбрасывает и
+  время отменённого хода результат получает реакцию. Флаг `isLoading` принадлежит ходу
+  (`turnId`/`activeTurnId` в `ChatViewModel`): отменённый ход, который возобновляется уже
+  после следующего сообщения пользователя, не гасит busy-флаг нового хода и не планирует
+  поверх него реакцию — иначе гард «один ход за раз» обходился бы после Stop. Kill switch (`cancel`) сбрасывает и
   отложенную реакцию, и предикат `canStartTurn` читает `crowdEnabled`: проход доставки
   проверяет режим до `consumeCrowdResult`, до `appendSubagentResult` и до
   `onResultDelivered`, поэтому выключение режима посреди уже идущего прохода (append —
@@ -59,17 +62,20 @@ UI-настроек (кроме самой секции «Толпа» в нас
   идут под одним `crowdDeliveryMutex` (`scheduleCrowdDelivery`), `consumeCrowdResult`
   гарантирует доставку ровно один раз.
 - **Фоновые прогоны — исключение.** Heartbeat и задачи расписания идут через
-  `askWithTools`, который оборачивает весь прогон в `HeadlessRunElement`;
-  `RemoteDataRepository.isBackgroundRun()` (`HeadlessRunElement` без
-  `ToolAllowlistElement`, то есть не суб-агент) оставляет им обычный рабочий набор
-  инструментов (`availableTools(null, forSubagent = true)`), обычный промпт
-  (`crowdEnabled = false` в `getActiveSystemPrompt`) и разрешение на исполнение в
-  `ToolExecutor` (`platformTools(ordinary = true)`). Иначе при включённой «Толпе» фоновый
-  прогон стал бы оркестратором и вернул бы только «взял в работу», а содержательный итог
-  осел бы в чужом чате. При `crowd_enabled=false` признак ничего не меняет. Аудитория
-  вызова в `ToolExecutor` (main / суб-агент / фоновый прогон) определяет и набор, в
-  котором ищется имя инструмента: main ищет в четырёх толповых, суб-агент и фоновый
-  прогон — в обычном.
+  `askWithTools`, который оборачивает весь прогон в `HeadlessRunElement`; тихие
+  вспомогательные вызовы (`askSilently` — усилитель текста, суммаризация —
+  `askSilentlyWithInstance`, локальная ветка `askOnce`) тоже помечены
+  `HeadlessRunElement`. Единый предикат `currentIsOrdinaryAudience()` (`data/ConversationIdContext.kt`:
+  `ToolAllowlistElement` или `HeadlessRunElement`) — единственный источник истины для
+  репозитория и `ToolExecutor`: такой прогон получает обычный рабочий набор инструментов
+  (`availableTools(null, forSubagent = true)`), обычный промпт (`crowdEnabled = false` в
+  `getActiveSystemPrompt`) и разрешение на исполнение в `ToolExecutor`
+  (`platformTools(ordinary = true)`). Иначе при включённой «Толпе» фоновый прогон стал бы
+  оркестратором и вернул бы только «взял в работу», а содержательный итог осел бы в чужом
+  чате. При `crowd_enabled=false` признак ничего не меняет. Аудитория вызова в
+  `ToolExecutor` (main / суб-агент / фоновый прогон) определяет и набор, в котором ищется
+  имя инструмента: main ищет в четырёх толповых, суб-агент, фоновый прогон и тихий вызов —
+  в обычном.
 
 ## Что реализовано в карточке A (ядро)
 

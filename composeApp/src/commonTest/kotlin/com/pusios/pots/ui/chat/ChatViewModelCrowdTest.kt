@@ -8,6 +8,7 @@ import com.pusios.pots.crowd.CrowdTaskStatus
 import com.pusios.pots.data.TaskScheduler
 import com.pusios.pots.testutil.FakeDataRepository
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -52,12 +53,14 @@ class ChatViewModelCrowdTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(): ChatViewModel {
+    private fun createViewModel(
+        backgroundDispatcher: CoroutineDispatcher = unconfinedDispatcher,
+    ): ChatViewModel {
         val noOpScheduler = TaskScheduler(fakeRepository, enabled = false)
         return ChatViewModel(
             dataRepository = fakeRepository,
             taskScheduler = noOpScheduler,
-            backgroundDispatcher = unconfinedDispatcher,
+            backgroundDispatcher = backgroundDispatcher,
             crowdClock = { now },
         )
     }
@@ -588,6 +591,58 @@ class ChatViewModelCrowdTest {
 
         assertEquals(2, fakeRepository.askCalls.size, "the stopped turn must still hand the result to a reaction")
         assertNull(fakeRepository.askCalls.last().first, "the reaction turn has no synthetic user message")
+    }
+
+    @Test
+    fun `stopping a turn then asking right away keeps the new turn busy and rejects a third ask`() {
+        // The background dispatcher is queued (not unconfined) so the stopped turn unwinds
+        // after the next turn already started — the interleaving of a real device.
+        runTest {
+            val viewModel = createViewModel(StandardTestDispatcher(testScheduler))
+            val collector = backgroundScope.launch(unconfinedDispatcher) { viewModel.state.collect {} }
+            try {
+                fakeRepository.setCrowdSettings(CrowdSettings(enabled = true))
+                fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.RUNNING, startedAt = now)))
+                runCurrent()
+
+                val gate = CompletableDeferred<Unit>()
+                fakeRepository.askGate = gate
+                viewModel.state.value.actions.ask("вопрос1")
+                runCurrent()
+                assertTrue(viewModel.state.value.isLoading)
+
+                fakeRepository.setCrowdTasks(listOf(task("t1", CrowdTaskStatus.COMPLETED, startedAt = now, finishedAt = now)))
+                fakeRepository.enqueueCrowdResult(card("t1"))
+                runCurrent()
+                assertEquals(listOf("t1"), fakeRepository.appendedCrowdResults)
+
+                // Stop, then send the next message at once: the stopped turn unwinds after the new
+                // turn already owns the busy flag and must not clear it.
+                val gate2 = CompletableDeferred<Unit>()
+                viewModel.state.value.actions.cancel()
+                fakeRepository.askGate = gate2
+                viewModel.state.value.actions.ask("вопрос2")
+                runCurrent()
+
+                assertTrue(viewModel.state.value.isLoading, "the new turn owns the busy flag")
+                viewModel.state.value.actions.ask("вопрос3")
+                runCurrent()
+                assertEquals(listOf("вопрос1", "вопрос2"), fakeRepository.askCalls.map { it.first })
+
+                gate2.complete(Unit)
+                runCurrent()
+                assertFalse(viewModel.state.value.isLoading)
+
+                // The user turn read the result; no stale automatic reaction fires afterwards.
+                now += CrowdAutoTurn.DEBOUNCE_MS
+                advanceTimeBy(CrowdAutoTurn.DEBOUNCE_MS * 2)
+                runCurrent()
+                assertEquals(2, fakeRepository.askCalls.size)
+            } finally {
+                collector.cancel()
+                viewModel.viewModelScope.cancel()
+            }
+        }
     }
 
     @Test

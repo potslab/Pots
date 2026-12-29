@@ -385,13 +385,13 @@ class RemoteDataRepository(
     private fun selectionServerIds(): List<String> = LocalToolSelection.effective(appSettings.getLocalToolSelection()).mcpServerIds
 
     /**
-     * True for a headless run that is not a crowd sub-agent — heartbeat and scheduled tasks
-     * ([askWithTools]). Such a run has no user in the dialogue, so while «Толпа» is on it keeps
-     * the ordinary working tools and the ordinary prompt instead of becoming an orchestrator:
-     * its answer is stored in its own chat and would never be read out. With the mode off this
-     * flag changes nothing.
+     * True for a run that is not the chat's main agent: a crowd sub-agent (allowlist) or a run
+     * with no user in the dialogue — heartbeat, scheduled task, silent helper. Such a run keeps
+     * the ordinary working tools and the ordinary prompt while «Толпа» is on instead of becoming
+     * an orchestrator: its answer is never read out in the dialogue. With the mode off this flag
+     * changes nothing. One definition for the whole app, see [currentIsOrdinaryAudience].
      */
-    private suspend fun isBackgroundRun(): Boolean = currentIsHeadlessRun() && coroutineContext[ToolAllowlistElement] == null
+    private suspend fun isBackgroundRun(): Boolean = currentIsOrdinaryAudience()
 
     /**
      * Whether the on-device model may be handed tools at all.
@@ -3413,8 +3413,11 @@ class RemoteDataRepository(
         }
     }
 
-    override suspend fun askSilently(question: String): String {
-        val target = getOrderedFallbackEntries().firstOrNull() ?: return ""
+    override suspend fun askSilently(question: String): String = withContext(HeadlessRunElement()) {
+        // A silent helper call (text enhancer, summarizer) is not the chat's main agent: it runs
+        // headless so it keeps the ordinary prompt and tools while «Толпа» is on, exactly as in
+        // 3.27.0 — without a dialogue it could never delegate or react.
+        val target = getOrderedFallbackEntries().firstOrNull() ?: return@withContext ""
         val service = target.service
         val instanceId = target.instanceId
         val messages = listOf(History(role = History.Role.USER, content = question))
@@ -3424,13 +3427,12 @@ class RemoteDataRepository(
             // visible chatHistory for a "silent" call. LOCAL variant of the system
             // prompt so small on-device models get the right section set.
             val localPrompt = getActiveSystemPrompt(SystemPromptVariant.CHAT_LOCAL)
-            return askWithLocalEngine(messages, localPrompt, instanceId, MutableStateFlow(messages)).content
+            askWithLocalEngine(messages, localPrompt, instanceId, MutableStateFlow(messages)).content
+        } else {
+            val systemPrompt = getActiveSystemPrompt()
+            val creds = instanceCredentials(instanceId, service)
+            plainChat(service, creds, messages, systemPrompt, retry = false, instanceId = instanceId).content
         }
-
-        val systemPrompt = getActiveSystemPrompt()
-        val creds = instanceCredentials(instanceId, service)
-
-        return plainChat(service, creds, messages, systemPrompt, retry = false, instanceId = instanceId).content
     }
 
     override suspend fun askSilentlyWithInstance(instanceId: String, prompt: String, timeoutMs: Long): String {
@@ -3440,7 +3442,11 @@ class RemoteDataRepository(
         val messages = listOf(History(role = History.Role.USER, content = prompt))
 
         if (service.isOnDevice) {
-            return askWithLocalEngine(messages, null, instanceId, MutableStateFlow(messages)).content
+            // Headless: a silent call is not the chat's main agent, so under «Толпа» it still gets
+            // the ordinary local tools instead of the four orchestration ones.
+            return withContext(HeadlessRunElement()) {
+                askWithLocalEngine(messages, null, instanceId, MutableStateFlow(messages)).content
+            }
         }
 
         val creds = instanceCredentials(instanceId, service)
@@ -3484,7 +3490,11 @@ class RemoteDataRepository(
         val messages = listOf(History(role = History.Role.USER, content = user))
         return try {
             val answer = if (service.isOnDevice) {
-                askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
+                // Headless: this helper call is not the chat's main agent, so under «Толпа» it
+                // keeps the ordinary local tools (as for every run without a dialogue).
+                withContext(HeadlessRunElement()) {
+                    askWithLocalEngine(messages, system, resolvedInstanceId, MutableStateFlow(messages)).content
+                }
             } else {
                 plainChat(
                     service = service,

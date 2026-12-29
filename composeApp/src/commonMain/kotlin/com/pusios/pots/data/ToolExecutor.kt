@@ -77,17 +77,17 @@ class ToolExecutor(
         }
         // The main agent in «Толпа» mode is an orchestrator: no working tool, no meta-tool and no
         // tool activated before the switch may run for it — only the four crowd queue tools.
-        // A background run (heartbeat / scheduled task) is not a chat turn and keeps the ordinary
-        // tools, exactly like a sub-agent.
-        val backgroundRun = coroutineContext[HeadlessRunElement] != null
-        if (allowlist == null && !backgroundRun && crowdMainMode() && name !in CrowdTools.TOOL_NAMES) {
+        // Same audience rule as the prompt and the tool set: a sub-agent allowlist and a headless
+        // background run (heartbeat / scheduled task / silent helper) are ordinary agents; only
+        // the main chat agent is an orchestrator.
+        val ordinaryAudience = currentIsOrdinaryAudience()
+        if (!ordinaryAudience && crowdMainMode() && name !in CrowdTools.TOOL_NAMES) {
             return toolErrorJson(
                 "Tool '$name' is not available to the main agent while «Толпа» is on. " +
                     "Delegate the work with spawn_subagent(title=..., task=...) and tell the user briefly that you took it.",
             )
         }
 
-        val ordinaryAudience = allowlist != null || backgroundRun
         val tools = toolsProvider?.invoke() ?: callableTools(platformTools(ordinaryAudience))
         val tool = tools.find { it.schema.name == name }
             ?: return toolErrorJson(

@@ -181,6 +181,14 @@ class ChatViewModel(
         onboardingDismiss = ::onboardingDismiss,
     )
     private var currentJob: Job? = null
+
+    /**
+     * Identifies the main turn that owns [ChatUiState.isLoading]. A stopped turn unwinds asynchronously
+     * and may resume after the user already sent the next message, so releasing the busy flag or
+     * handing a deferred reaction to [CrowdAutoTurn] is only allowed for the current turn.
+     */
+    private var turnSeq = 0L
+    private var activeTurnId = 0L
     private var pendingConversationDeleteJob: Job? = null
     private val _state = MutableStateFlow(
         ChatUiState(
@@ -558,6 +566,9 @@ class ChatViewModel(
         // pending automatic reaction is no longer wanted.
         if (!autoCrowdTurn) crowdAutoTurn.onUserTurnStarted()
 
+        val turnId = ++turnSeq
+        activeTurnId = turnId
+
         // Capture files before launching coroutine to avoid race with files being cleared
         val files = _state.value.files
 
@@ -632,10 +643,8 @@ class ChatViewModel(
                 }
             } catch (exception: Exception) {
                 // CancellationException must be re-thrown to properly propagate coroutine cancellation.
-                // The user's Stop still ends the turn: clear the busy flag so a sub-agent result
-                // that arrived during it gets its reaction in [finally].
+                // The busy flag is not touched here: [finally] releases it for the owning turn only.
                 if (exception is CancellationException) {
-                    _state.update { it.copy(isLoading = false) }
                     throw exception
                 }
 
@@ -651,9 +660,15 @@ class ChatViewModel(
                     )
                 }
             } finally {
-                // Results that arrived while this turn ran now get their own reaction — the call
-                // is idempotent and the debt survives a completed, failed or stopped turn.
-                crowdAutoTurn.onMainTurnFinished()
+                // Only the turn that owns the busy flag releases it: a stopped turn that unwinds
+                // after the user already sent the next message must neither clear the new turn's
+                // flag nor plan a reaction on top of it.
+                if (activeTurnId == turnId) {
+                    _state.update { it.copy(isLoading = false) }
+                    // Results that arrived while this turn ran now get their own reaction — the
+                    // call is idempotent and the debt survives a completed, failed or stopped turn.
+                    crowdAutoTurn.onMainTurnFinished()
+                }
             }
         }
     }
