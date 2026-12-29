@@ -297,9 +297,9 @@ class MediaStudioViewModel(
         textEditLayerId = id
         textEditSnapshot = layer
         _textEditIsNew.value = layer.text.isEmpty()
-        // A freshly added empty layer already has its add record: editing it is
-        // not a second mutation until the text is committed.
-        if (layer.text.isNotEmpty()) pushUndo()
+        // No record yet: the single record of the edit session is written on
+        // commit, and only when the text actually changed — a cancelled or
+        // unchanged session leaves no no-op step for Ctrl+Z to eat.
     }
 
     /**
@@ -321,8 +321,17 @@ class MediaStudioViewModel(
                     if (_selectedId.value == id) _selectedId.value = null
                 }
 
+                // «×» puts every field back: the net effect is nothing, no record.
                 !keep && snapshot != null -> _elements.update { list ->
                     list.map { if (it is TextLayer && it.id == id) restoreTextLayer(it, snapshot) else it }
+                }
+
+                // One record for the whole session: the text before the first keystroke.
+                // A layer created empty in this session already has its add record.
+                keep && snapshot != null && snapshot.text.isNotEmpty() && layer != snapshot -> {
+                    val before = _elements.value.map { if (it.id == id) snapshot else it }
+                    undoHistory.push(UndoEntry(before, _selectedId.value))
+                    syncUndoFlags()
                 }
             }
         }
@@ -391,8 +400,24 @@ class MediaStudioViewModel(
     private val _lastGenerationError = MutableStateFlow<MediaGenerationErrorUi?>(null)
     val lastGenerationError: StateFlow<MediaGenerationErrorUi?> = _lastGenerationError.asStateFlow()
 
+    /**
+     * Journal ids the user already hid (or cleared by starting a new
+     * generation). `repository.jobs` keeps a failed job forever, so without
+     * this set the next tick of the jobs collector would put the hidden card
+     * back on the canvas (plan W12, criterion 13). Touched on the main thread
+     * only: the jobs collect and every mutator run in `viewModelScope`.
+     */
+    private val dismissedGenerationErrors = mutableSetOf<String>()
+
     fun dismissGenerationError(jobId: String) {
+        dismissedGenerationErrors += jobId
         if (_lastGenerationError.value?.jobId == jobId) _lastGenerationError.value = null
+    }
+
+    /** Clears the card without resurrecting it: a new request hides the old failure for good. */
+    private fun clearGenerationError() {
+        _lastGenerationError.value?.let { dismissedGenerationErrors += it.jobId }
+        _lastGenerationError.value = null
     }
 
     // -- File operations (plan §6.4, W12) --------------------------------------
@@ -415,12 +440,16 @@ class MediaStudioViewModel(
     /** The studio's clock, exposed so the status row's elapsed label can be driven by the same time source in tests. */
     fun studioNowMs(): Long = nowMs()
 
-    /** Runs a device write with the busy flag, the §8 error and the success counter. */
-    private suspend fun runFileOp(block: suspend () -> Unit) {
+    /**
+     * Runs a device write with the busy flag, the §8 error and the success
+     * counter. The block returns true only when something was actually written:
+     * a refused write reports its own error and must not also bump
+     * [fileOpDone] (that would show «Файл сохранён» next to the failure).
+     */
+    private suspend fun runFileOp(block: suspend () -> Boolean) {
         _isFileOpRunning.value = true
         try {
-            block()
-            _fileOpDone.update { it + 1 }
+            if (block()) _fileOpDone.update { it + 1 }
         } catch (e: Throwable) {
             MediaLog.w("File operation failed: ${e.message}")
             _fileOpError.value = mediaErrorInfo(e)
@@ -450,9 +479,11 @@ class MediaStudioViewModel(
     private fun detectGenerationFailure(jobs: Map<String, MediaJobState>) {
         jobs.values.filter { it.status == MediaJobStatus.Fail && isCurrentProjectJob(it.jobId) }.forEach { state ->
             val entry = history.entries.value.firstOrNull { it.jobId == state.jobId }
+            // The journal id drives «Повторить» (same idempotency key) and «Скрыть».
+            val jobId = entry?.localId ?: state.jobId
+            if (jobId in dismissedGenerationErrors) return@forEach
             _lastGenerationError.value = MediaGenerationErrorUi(
-                // The journal id drives «Повторить» (same idempotency key) and «Скрыть».
-                jobId = entry?.localId ?: state.jobId,
+                jobId = jobId,
                 modelId = state.model ?: entry?.model.orEmpty(),
                 info = MediaErrorInfo(
                     title = "Генерация не удалась",
@@ -741,7 +772,7 @@ class MediaStudioViewModel(
 
     private fun generate(prompt: String, opts: Map<String, String>, kind: MediaKind) {
         if (isGenerationBusy()) return
-        _lastGenerationError.value = null
+        clearGenerationError()
         val instanceId = instanceIdProvider()
         val session = projectEpoch
         val model = resolveModel(kind, instanceId)
@@ -853,6 +884,8 @@ class MediaStudioViewModel(
             history.modify(localId) { it.copy(jobId = state.jobId, status = MediaHistoryStatus.Processing) }
         }.onFailure { error ->
             history.modify(localId) { it.copy(status = MediaHistoryStatus.Failed, failMsg = journalFailureText(error)) }
+            // A retry that fails again is news: the card comes back for this entry.
+            dismissedGenerationErrors -= localId
             _lastGenerationError.value = MediaGenerationErrorUi(
                 jobId = localId,
                 modelId = modelId,
@@ -950,7 +983,7 @@ class MediaStudioViewModel(
     fun repeat(localId: String) {
         val source = history.entries.value.firstOrNull { it.localId == localId } ?: return
         if (!source.canRepeat || isGenerationBusy()) return
-        _lastGenerationError.value = null
+        clearGenerationError()
         val session = projectEpoch
         // Local entries repeat offline — no key, no provider.
         if (source.model.isLocalTtsId()) {
@@ -1016,9 +1049,10 @@ class MediaStudioViewModel(
                         "Результат не сохранился локально. Попробуйте через минуту.",
                         MediaErrorCategory.File,
                     )
-                    return@runFileOp
+                    return@runFileOp false
                 }
                 fileSaver(bytes, galleryBaseName(entry.localId, trackIndex, entry.trackCount), galleryExtension(localPath, entry.isVideo, entry.isAudio))
+                true
             }
         }
     }
@@ -1679,25 +1713,30 @@ class MediaStudioViewModel(
         }
     }
 
-    fun move(id: String, dx: Float, dy: Float) {
+    /**
+     * Applies a canvas mutation and records one undo snapshot for it. A
+     * mutation that changes nothing (unknown id, same value, a clamp at the
+     * bound) writes no record — undo must never eat a no-op step.
+     */
+    private fun mutateElements(change: (List<CanvasLayer>) -> List<CanvasLayer>): Boolean {
+        val before = _elements.value
+        val after = change(before)
+        if (after == before) return false
         pushUndo()
-        _elements.update { list ->
-            list.map { if (it.id == id) it.moved(dx, dy) else it }
-        }
+        _elements.value = after
+        return true
+    }
+
+    fun move(id: String, dx: Float, dy: Float) {
+        mutateElements { list -> list.map { if (it.id == id) it.moved(dx, dy) else it } }
     }
 
     fun scale(id: String, factor: Float) {
-        pushUndo()
-        _elements.update { list ->
-            list.map { if (it.id == id) it.scaled(factor) else it }
-        }
+        mutateElements { list -> list.map { if (it.id == id) it.scaled(factor) else it } }
     }
 
     fun rotate(id: String, degrees: Float) {
-        pushUndo()
-        _elements.update { list ->
-            list.map { if (it.id == id) it.rotated(degrees) else it }
-        }
+        mutateElements { list -> list.map { if (it.id == id) it.rotated(degrees) else it } }
     }
 
     fun select(id: String?) {
@@ -1726,8 +1765,13 @@ class MediaStudioViewModel(
      * edits; outside one (the toolbar's «уже/шире») each change records its own.
      */
     fun editText(id: String, change: (TextLayer) -> TextLayer) {
+        val before = _elements.value
+        val after = before.map { if (it is TextLayer && it.id == id) change(it) else it }
+        if (after == before) return
+        // Inside an open text session the session's single record is written on
+        // commit ([finishTextEdit]); outside it every change records its own.
         if (textEditLayerId == null || textEditLayerId != id) pushUndo()
-        _elements.update { list -> list.map { if (it is TextLayer && it.id == id) change(it) else it } }
+        _elements.value = after
     }
 
     /** Collapsed strip ↔ open list; remembered in `MediaSettings`, not in the project. */
@@ -1743,19 +1787,16 @@ class MediaStudioViewModel(
      * 0…n−1 by construction — nothing to renumber.
      */
     fun reorderLayer(fromDrawIndex: Int, toDrawIndex: Int) {
-        pushUndo()
-        _elements.update { it.movedLayer(fromDrawIndex, toDrawIndex) }
+        mutateElements { it.movedLayer(fromDrawIndex, toDrawIndex) }
     }
 
     fun setLayerVisible(id: String, visible: Boolean) {
-        pushUndo()
-        _elements.update { list -> list.map { if (it.id == id) it.withVisible(visible) else it } }
+        mutateElements { list -> list.map { if (it.id == id) it.withVisible(visible) else it } }
     }
 
     /** Layer-wide opacity; the canvas composites the whole layer with this alpha. */
     fun setLayerOpacity(id: String, opacity: Float) {
-        pushUndo()
-        _elements.update { list -> list.map { if (it.id == id) it.withOpacity(opacity) else it } }
+        mutateElements { list -> list.map { if (it.id == id) it.withOpacity(opacity) else it } }
     }
 
     // -- Drawing on the canvas (draw mode) ------------------------------------
@@ -1841,25 +1882,13 @@ class MediaStudioViewModel(
 
             // Draw order is the list itself: «выше/ниже по слоям» move one step,
             // «Наверх»/«Вниз» are separate actions with matching labels.
-            CanvasAction.BringForward -> {
-                pushUndo()
-                _elements.update { it.movedBy(id, +1) }
-            }
+            CanvasAction.BringForward -> mutateElements { it.movedBy(id, +1) }
 
-            CanvasAction.SendBack -> {
-                pushUndo()
-                _elements.update { it.movedBy(id, -1) }
-            }
+            CanvasAction.SendBack -> mutateElements { it.movedBy(id, -1) }
 
-            CanvasAction.ToTop -> {
-                pushUndo()
-                _elements.update { it.toTop(id) }
-            }
+            CanvasAction.ToTop -> mutateElements { it.toTop(id) }
 
-            CanvasAction.ToBottom -> {
-                pushUndo()
-                _elements.update { it.toBottom(id) }
-            }
+            CanvasAction.ToBottom -> mutateElements { it.toBottom(id) }
 
             CanvasAction.UseAsReference -> {
                 val source = _elements.value.firstOrNull { it.id == id } as? MediaLayer ?: return
@@ -2252,9 +2281,10 @@ class MediaStudioViewModel(
                     ?: layer.url?.let { runCatching { repositoryDownload(it) }.getOrNull() }
                 if (bytes == null) {
                     _fileOpError.value = mediaStorageError()
-                    return@runFileOp
+                    return@runFileOp false
                 }
                 fileSaver(bytes, "pots-media-${elementId.take(8)}", galleryExtension(layer))
+                true
             }
         }
     }
@@ -2309,6 +2339,7 @@ class MediaStudioViewModel(
                 val name = canvasExportFileName(kotlin.time.Clock.System.now().toEpochMilliseconds())
                 fileSaver(png, name, "png")
                 MediaLog.d("Canvas export: ${grid.width}x${grid.height} → $name.png (${png.size} bytes)")
+                true
             }
         }
     }
@@ -2320,10 +2351,11 @@ class MediaStudioViewModel(
                 val exported = exportProject(id)
                 if (exported == null) {
                     _fileOpError.value = mediaStorageError()
-                    return@runFileOp
+                    return@runFileOp false
                 }
                 val (name, bytes) = exported
                 fileSaver(bytes, name, "potsproj")
+                true
             }
         }
     }
@@ -2334,6 +2366,7 @@ class MediaStudioViewModel(
             runFileOp {
                 val (name, bytes) = exportActiveProject()
                 fileSaver(bytes, name, "potsproj")
+                true
             }
         }
     }
