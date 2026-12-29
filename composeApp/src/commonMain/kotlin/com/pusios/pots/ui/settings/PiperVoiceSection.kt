@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +40,8 @@ import com.pusios.pots.LocalAppLanguageCode
 import com.pusios.pots.speech.piper.PiperVoiceCatalog
 import com.pusios.pots.speech.piper.PiperVoiceDownloadState
 import com.pusios.pots.speech.piper.PiperVoiceError
+import com.pusios.pots.ui.potsOptionCardColors
+import com.pusios.pots.ui.potsOptionSecondaryContentColor
 import com.pusios.pots.ui.tts.DEFAULT_PIPER_VOICE_ID
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -145,9 +146,7 @@ fun PiperVoicePicker(
             Card(
                 onClick = { if (canSelect) onChangeVoice(option.id) },
                 enabled = canSelect,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                ),
+                colors = potsOptionCardColors(isSelected),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,7 +188,11 @@ fun PiperVoicePicker(
                             Text(
                                 text = statusLine,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (failedThis) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (failedThis) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    potsOptionSecondaryContentColor(isSelected)
+                                },
                             )
                         }
                     }
