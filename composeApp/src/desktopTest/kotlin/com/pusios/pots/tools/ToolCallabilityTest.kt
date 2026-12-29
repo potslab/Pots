@@ -96,6 +96,24 @@ class ToolCallabilityTest {
         assertTrue(missing.isEmpty(), "the only way to fix an MCP server was not delivered: $missing")
     }
 
+    @Test
+    fun `a delivery record in one conversation never gates a call outside any conversation`() = runBlocking {
+        val conversation = "callability-scope"
+        val executor = ToolExecutor { callableTools(SAMPLE_TOOLS.map { fakeTool(it) }) }
+        // A lazy request in a conversation carried only web_search.
+        ToolActivation.recordDelivered(conversation, setOf("web_search"))
+
+        // The same record must not gate a call with no conversation (headless helper, silent ask,
+        // on-device engine): there is no dialogue to scope delivery to.
+        assertTrue(ToolActivation.canExecute(null, "vault_reveal"), "a null conversation must stay ungated")
+        assertTrue(ToolActivation.canExecute("", "vault_reveal"), "an empty conversation id must stay ungated")
+        val result = executor.executeTool("vault_reveal", "{}")
+        assertTrue(!result.contains("was not loaded"), "a call outside a conversation must run: $result")
+
+        // The conversation itself is still gated.
+        assertTrue(!ToolActivation.canExecute(conversation, "vault_reveal"), "the conversation keeps its gate")
+    }
+
     private fun fakeTool(spec: ToolSpec): Tool = object : Tool {
         override val schema = ToolSchema(
             name = spec.name,

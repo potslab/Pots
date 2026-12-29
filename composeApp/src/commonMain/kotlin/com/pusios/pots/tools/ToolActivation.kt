@@ -15,7 +15,9 @@ import kotlinx.coroutines.sync.withLock
  *   same tool twice.
  *
  * In-memory and keyed by conversation id: activation is a property of one dialogue and dies
- * with the process. Callers outside a conversation (headless runs, tests) share the "" key.
+ * with the process. A call outside a conversation (`conversationId == null` — headless helpers,
+ * silent asks, tests) is never gated: there is no conversation to scope delivery to, and a
+ * shared "" bucket would leak one caller's delivery record into every other caller.
  * A [Mutex] rather than a concurrent map because common code has no such map and tool calls in
  * one batch run in parallel.
  */
@@ -27,9 +29,14 @@ internal object ToolActivation {
 
     private fun key(conversationId: String?): String = conversationId ?: ""
 
-    /** Records the names the request carried. An eager request records every enabled name. */
-    suspend fun recordDelivered(conversationId: String?, names: Set<String>) = mutex.withLock {
-        delivered[key(conversationId)] = names
+    /**
+     * Records the names the request carried. An eager request records every enabled name.
+     * A request outside a conversation (`null`) records nothing: there is no dialogue to scope
+     * the gate to, and keeping it in a shared bucket would gate unrelated later calls.
+     */
+    suspend fun recordDelivered(conversationId: String?, names: Set<String>) {
+        val id = conversationId?.takeIf { it.isNotEmpty() } ?: return
+        mutex.withLock { delivered[id] = names }
     }
 
     /** Makes [name] callable for the rest of the conversation. */
@@ -46,9 +53,11 @@ internal object ToolActivation {
      * no delivery was ever recorded for this conversation (eager mode and callers that never
      * planned a request — the old behaviour, unrestricted).
      */
-    suspend fun canExecute(conversationId: String?, name: String): Boolean = mutex.withLock {
-        val conversationKey = key(conversationId)
-        val sent = delivered[conversationKey] ?: return@withLock true
-        name in sent || name in activated[conversationKey].orEmpty()
+    suspend fun canExecute(conversationId: String?, name: String): Boolean {
+        val id = conversationId?.takeIf { it.isNotEmpty() } ?: return true
+        return mutex.withLock {
+            val sent = delivered[id] ?: return@withLock true
+            name in sent || name in activated[id].orEmpty()
+        }
     }
 }
