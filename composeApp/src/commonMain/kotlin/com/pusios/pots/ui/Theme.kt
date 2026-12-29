@@ -93,7 +93,39 @@ fun potsAdaptiveCardColors(): CardColors = CardDefaults.cardColors(
     } else {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     },
+    // contentColorFor() has no mapping for a translucent or transparent container, so without
+    // this the card leaves LocalContentColor unspecified and text without its own colour is
+    // painted with the material default (black) in the dark and OLED themes.
+    contentColor = MaterialTheme.colorScheme.onSurface,
 )
+
+/**
+ * Colours of a selectable option card (TTS engine, Piper voice): the selected card is the
+ * secondary container, the rest share the translucent card tone. Content colours are spelled
+ * out for the same reason as [potsAdaptiveCardColors]. A card that cannot be picked yet (voice
+ * not downloaded or still downloading) keeps the unselected tone with dimmed but light text.
+ */
+@Composable
+fun potsOptionCardColors(selected: Boolean): CardColors {
+    val scheme = MaterialTheme.colorScheme
+    val unselectedContainer = scheme.surfaceVariant.copy(alpha = 0.35f)
+    return CardDefaults.cardColors(
+        containerColor = if (selected) scheme.secondaryContainer else unselectedContainer,
+        contentColor = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+        disabledContainerColor = unselectedContainer,
+        // 0.78 rather than the material 0.38: a disabled voice card still has to be read —
+        // its name must stay above the status line that sits under it.
+        disabledContentColor = scheme.onSurface.copy(alpha = 0.78f),
+    )
+}
+
+/** The description or install-status line of an option card. */
+@Composable
+fun potsOptionSecondaryContentColor(selected: Boolean): Color = if (selected) {
+    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+} else {
+    MaterialTheme.colorScheme.onSurfaceVariant
+}
 
 @Composable
 fun potsAdaptiveCardBorder(): BorderStroke? = if (MaterialTheme.colorScheme.isOledFlavor) {

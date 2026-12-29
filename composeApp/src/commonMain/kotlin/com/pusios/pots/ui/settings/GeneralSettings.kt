@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -38,6 +37,8 @@ import com.pusios.pots.ui.PotsOutlinedTextField
 import com.pusios.pots.ui.background.AnimatedBackground
 import com.pusios.pots.ui.components.PotsSlider
 import com.pusios.pots.ui.handCursor
+import com.pusios.pots.ui.potsOptionCardColors
+import com.pusios.pots.ui.potsOptionSecondaryContentColor
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import pots.composeapp.generated.resources.Res
@@ -304,11 +305,10 @@ internal fun TtsSection(uiState: SettingsUiState, actions: SettingsActions) {
             Triple(TtsEngine.Cloud, stringResource(Res.string.settings_tts_engine_cloud), stringResource(Res.string.settings_tts_engine_cloud_description)),
         )
         engineOptions.forEach { (option, label, description) ->
+            val isSelected = engine == option
             Card(
                 onClick = { actions.onChangeTtsEngine(option) },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (engine == option) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                ),
+                colors = potsOptionCardColors(isSelected),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -317,7 +317,7 @@ internal fun TtsSection(uiState: SettingsUiState, actions: SettingsActions) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.material3.RadioButton(
-                        selected = engine == option,
+                        selected = isSelected,
                         onClick = null,
                     )
                     Spacer(Modifier.width(8.dp))
@@ -326,7 +326,7 @@ internal fun TtsSection(uiState: SettingsUiState, actions: SettingsActions) {
                         Text(
                             text = description,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = potsOptionSecondaryContentColor(isSelected),
                         )
                     }
                 }

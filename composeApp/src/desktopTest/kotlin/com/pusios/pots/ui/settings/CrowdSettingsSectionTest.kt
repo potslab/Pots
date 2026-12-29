@@ -13,6 +13,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import com.pusios.pots.crowd.CrowdSettings
 import com.pusios.pots.data.AgentProfile
 import com.pusios.pots.data.AgentTuning
@@ -202,11 +204,13 @@ class CrowdSettingsSectionTest {
         // typing alone stores nothing: the save button is what writes the prompt
         assertTrue(changes.isEmpty())
 
-        onNodeWithText(text(Res.string.settings_crowd_sub_prompt_reset)).performClick()
+        onNodeWithText(text(Res.string.settings_crowd_sub_prompt_reset))
+            .assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(1, resets)
         assertTrue(changes.isEmpty())
 
-        onNodeWithText(text(Res.string.settings_soul_save)).performScrollTo().performClick()
+        onNodeWithText(text(Res.string.settings_soul_save)).performScrollTo()
+            .assertHeightIsAtLeast(48.dp).performClick()
         assertEquals("новый промпт", changes.last().subPrompt)
         assertEquals(true, changes.last().enabled)
     }

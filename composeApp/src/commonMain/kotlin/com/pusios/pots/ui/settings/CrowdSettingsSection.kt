@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -238,14 +239,14 @@ private fun CrowdSubPromptEditor(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onReset, modifier = Modifier.handCursor()) {
+        TextButton(onClick = onReset, modifier = Modifier.heightIn(min = 48.dp).handCursor()) {
             Text(stringResource(Res.string.settings_crowd_sub_prompt_reset))
         }
         Spacer(Modifier.weight(1f))
         TextButton(
             onClick = { onSave(draft) },
             enabled = draft != subPrompt,
-            modifier = Modifier.handCursor(),
+            modifier = Modifier.heightIn(min = 48.dp).handCursor(),
         ) {
             Text(stringResource(Res.string.settings_soul_save))
         }

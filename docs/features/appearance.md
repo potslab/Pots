@@ -1,6 +1,6 @@
 # Appearance
 
-**Last verified:** 2026-10-27
+**Last verified:** 2026-12-29
 
 The character itself — Потсик — has its own settings section, **Settings →
 Потсик**, documented in [Потсик](potsiki.md). The theme picker
@@ -55,11 +55,13 @@ When adding new surfaces in dark mode, **do not** bind fills to `surface` if the
 
 Many cards (settings list items, service/MCP/skill/tool cards, the heartbeat and pending-SMS banners in chat, sandbox file browser rows, dynamic UI cards) use a shared adaptive card style: normally a half-transparent `surfaceVariant` fill with no border; with OLED selected the fill becomes transparent and a thin `outlineVariant` border outlines the card instead, keeping the background pure black. New card-like surfaces should reuse this style rather than picking their own fill.
 
+The adaptive card colours name their content colour explicitly (`onSurface`): a half-transparent or transparent container has no `contentColorFor()` mapping, so leaving it to the default paints text without its own colour black in the dark and OLED themes. Selectable option cards — the TTS engine cards and the Piper voice list in **Settings → General** — share `potsOptionCardColors(selected)`: the selected card is the secondary container with `onSecondaryContainer` text, the rest the translucent card tone with `onSurface` text, and a card that cannot be picked yet (voice not downloaded or still downloading) keeps the unselected tone with dimmed light text. Action buttons in those sections keep a 48 dp minimum touch target.
+
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `composeApp/.../ui/Theme.kt` | `DarkColorScheme` / `LightColorScheme` constants; `withBlackBackground()` extension that flattens a dark scheme to pure black; adaptive card colors/border/surface helpers that switch to outlined-transparent in OLED |
+| `composeApp/.../ui/Theme.kt` | `DarkColorScheme` / `LightColorScheme` constants; `withBlackBackground()` extension that flattens a dark scheme to pure black; adaptive card colors/border/surface helpers that switch to outlined-transparent in OLED; `potsOptionCardColors` / `potsOptionSecondaryContentColor` for selectable option cards (TTS engine, Piper voices) |
 | `composeApp/.../data/AppSettings.kt` | `ThemeMode` enum; `themeModeFlow` / `getThemeMode()` / `setThemeMode()` — the persistent setting, with one-time migration from the legacy OLED boolean |
 | `composeApp/.../App.kt` | Shared `AppContent` — observes `themeModeFlow`, picks `lightColorScheme` / `darkColorScheme` / `darkColorScheme.withBlackBackground()` based on the selected mode |
 | `composeApp/.../ui/settings/GeneralSettings.kt` | Theme mode and animated-background pickers in the General tab |

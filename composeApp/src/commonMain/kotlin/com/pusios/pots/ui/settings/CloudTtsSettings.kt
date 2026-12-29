@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.ui.handCursor
 import org.jetbrains.compose.resources.stringResource
 import pots.composeapp.generated.resources.Res
 import pots.composeapp.generated.resources.settings_tts_cloud_clear_search
@@ -102,7 +104,11 @@ internal fun CloudTtsSection(
             )
         }
 
-        TextButton(onClick = onLoadModels, enabled = !isLoadingModels) {
+        TextButton(
+            onClick = onLoadModels,
+            enabled = !isLoadingModels,
+            modifier = Modifier.heightIn(min = 48.dp).handCursor(),
+        ) {
             Text(
                 stringResource(
                     if (isLoadingModels) Res.string.settings_tts_cloud_loading_models else Res.string.settings_tts_cloud_load_models,
@@ -136,7 +142,11 @@ internal fun CloudTtsSection(
             )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onLoadVoices, enabled = !isLoadingVoices && !isLoadingModels) {
+                TextButton(
+                    onClick = onLoadVoices,
+                    enabled = !isLoadingVoices && !isLoadingModels,
+                    modifier = Modifier.heightIn(min = 48.dp).handCursor(),
+                ) {
                     Text(
                         stringResource(
                             if (isLoadingVoices) Res.string.settings_tts_cloud_loading_voices else Res.string.settings_tts_cloud_load_voices,
@@ -173,6 +183,7 @@ internal fun CloudTtsSection(
             TextButton(
                 onClick = onTestVoice,
                 enabled = !isTesting && model.isNotBlank() && voice.isNotBlank(),
+                modifier = Modifier.heightIn(min = 48.dp).handCursor(),
             ) {
                 Text(
                     stringResource(

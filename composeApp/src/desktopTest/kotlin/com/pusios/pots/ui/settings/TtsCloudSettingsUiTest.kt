@@ -2,11 +2,13 @@ package com.pusios.pots.ui.settings
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import com.pusios.pots.data.TtsEngine
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.runBlocking
@@ -366,6 +368,36 @@ class TtsCloudSettingsUiTest {
 
         onNodeWithText(unavailable).assertExists()
         onNodeWithText(rate).assertDoesNotExist()
+    }
+
+    @Test
+    fun cloudActionButtonsMeetThe48DpTouchTarget() = runComposeUiTest {
+        val loadModels = runBlocking { getString(Res.string.settings_tts_cloud_load_models) }
+        val loadVoices = runBlocking { getString(Res.string.settings_tts_cloud_load_voices) }
+        val test = runBlocking { getString(Res.string.settings_tts_cloud_test) }
+
+        setContent {
+            MaterialTheme {
+                TtsSection(
+                    state(
+                        providers = listOf(plusVibe),
+                        providerId = "plusvibe",
+                        models = listOf("gpt-4o-mini-tts"),
+                        model = "gpt-4o-mini-tts",
+                        voices = listOf("nova"),
+                        voice = "nova",
+                        modelsLoaded = true,
+                        voicesLoaded = true,
+                    ),
+                    SettingsActions.NoOp,
+                )
+            }
+        }
+        waitForIdle()
+
+        onNodeWithText(loadModels).assertHeightIsAtLeast(48.dp)
+        onNodeWithText(loadVoices).assertHeightIsAtLeast(48.dp)
+        onNodeWithText(test).assertHeightIsAtLeast(48.dp)
     }
 
     @Test
