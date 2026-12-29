@@ -1,6 +1,6 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-28 (3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; Piper voices — all five Russian voices in the catalog, per-voice download/verify/tokens, selection and fallback; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
+**Last verified:** 2026-12-29 (3.27.1: Piper voice `.onnx` digests are the Hugging Face LFS content SHA-256 (`x-linked-etag`), not the `x-xet-hash` storage hash — every 63 MB download used to fail checksum verification; a checksum failure now has its own settings message instead of the network one. 3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; Piper voices — all five Russian voices in the catalog, per-voice download/verify/tokens, selection and fallback; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (Ирина is built
@@ -36,13 +36,18 @@ single source of truth for the Russian voices. All five are medium-quality
 
 | id | UI name | onnx bytes | json bytes | onnx SHA-256 | json SHA-256 |
 |---|---|---|---|---|---|
-| `ru_RU-denis-medium` | Денис / Denis | 63 221 984 | 6 196 | `a75aaa81…feff877` | `5891b945…d99b9eb` |
-| `ru_RU-dmitri-medium` | Дмитрий / Dmitri | 63 221 984 | 6 197 | `d992435c…7dfa0a4125` | `c3741c9c…bd3fbe09` |
-| `ru_RU-irina-medium` (bundled) | Ирина / Irina | 63 221 984 (upstream) | 6 142 (upstream) | `18b3250b…226b1b122` | `f525573f…10d491f` |
-| `ru_RU-natasha-medium` | Наташа / Natasha | 63 221 984 | 6 205 | `f00efd2c…cce9fe3732` | `f3d57933…6e64c` |
-| `ru_RU-ruslan-medium` | Руслан / Ruslan | 63 221 984 | 6 216 | `a4e99c78…5cd727c4c` | `430d08eb…b13de1` |
+| `ru_RU-denis-medium` | Денис / Denis | 63 221 984 | 6 196 | `879bc365…ec3ce841` | `5891b945…d99b9eb` |
+| `ru_RU-dmitri-medium` | Дмитрий / Dmitri | 63 221 984 | 6 197 | `9ed9941b…db05193a` | `c3741c9c…bd3fbe09` |
+| `ru_RU-irina-medium` (bundled) | Ирина / Irina | 63 221 984 (upstream) | 6 142 (upstream) | `4b728cb7…4011fadd` | `f525573f…10d491f` |
+| `ru_RU-natasha-medium` | Наташа / Natasha | 63 221 984 | 6 205 | `e8b6fda3…d9538b7e` | `f3d57933…6e64c` |
+| `ru_RU-ruslan-medium` | Руслан / Ruslan | 63 221 984 | 6 216 | `0e1ca670…39681ffa` | `430d08eb…b13de1` |
 
-The full digests live in the catalog (pinned). Each voice's URLs follow
+The full digests live in the catalog (pinned). The onnx digests are the
+Hugging Face LFS content SHA-256 — the `x-linked-etag` of the resolve
+response. The resolve response also carries an `x-xet-hash` (a storage hash,
+not a digest of the bytes); pinning that value made every download fail
+verification, so the catalog test rejects those values explicitly. Each
+voice's URLs follow
 `https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/<slug>/medium/<id>.onnx`
 and `<id>.onnx.json`; the catalog tests assert the exact URLs, sizes and
 SHA-256 values, and that only irina is `bundled`.
@@ -105,10 +110,11 @@ bundled irina) and releases its cached engine; deleting the **active** voice
 first switches the setting back to irina (`piperSelectionAfterDelete`), so the
 selection never points at missing files. While a voice is downloading it is
 not selectable and cannot be deleted (only «Отмена»). The settings card shows
-all five voices with their name, status («Встроенный», «Загружен», «Не
-загружен · ~60 МБ»), progress 0–100 with «Отмена», a clear error («Не удалось
-скачать — проверьте соединение и повторите» or «Недостаточно места») with
-«Повторить», and the actions of the current status. The «Прослушать голос»
+all five voices with their name, status («Встроенный», «Загружен», «Не загружен · ~60 МБ»), progress 0–100 with
+«Отмена», a clear error («Не удалось скачать — проверьте соединение и повторите»
+for network failures, «Скачанный файл не прошёл проверку целостности — повторите
+загрузку» when a downloaded file did not match its pinned SHA-256, or
+«Недостаточно места») with «Повторить», and the actions of the current status. The «Прослушать голос»
 button belongs to the voice that will actually sound; if the chosen voice is
 not installed the card says «Выбранный голос не загружен — звучит Ирина».
 

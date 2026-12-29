@@ -1206,6 +1206,7 @@
     <string name="settings_tts_piper_downloading">Downloading… %1$d%%</string>
     <string name="settings_tts_piper_connecting">Starting download…</string>
     <string name="settings_tts_piper_error_network">Download failed — check the connection and retry</string>
+    <string name="settings_tts_piper_error_checksum">The downloaded file failed the integrity check — download it again</string>
     <string name="settings_tts_piper_error_no_space">Not enough free space (~60 MB needed)</string>
     <string name="settings_tts_piper_fallback_notice">The selected voice is not downloaded — Irina speaks instead</string>
     <string name="settings_tts_piper_test">Test the voice</string>

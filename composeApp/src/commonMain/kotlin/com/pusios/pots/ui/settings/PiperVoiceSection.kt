@@ -50,6 +50,7 @@ import pots.composeapp.generated.resources.settings_tts_piper_connecting
 import pots.composeapp.generated.resources.settings_tts_piper_delete
 import pots.composeapp.generated.resources.settings_tts_piper_download
 import pots.composeapp.generated.resources.settings_tts_piper_downloading
+import pots.composeapp.generated.resources.settings_tts_piper_error_checksum
 import pots.composeapp.generated.resources.settings_tts_piper_error_network
 import pots.composeapp.generated.resources.settings_tts_piper_error_no_space
 import pots.composeapp.generated.resources.settings_tts_piper_fallback_notice
@@ -169,6 +170,8 @@ fun PiperVoicePicker(
                             val error = download?.error
                             val statusLine = when {
                                 failedThis && error == PiperVoiceError.NoSpace -> stringResource(Res.string.settings_tts_piper_error_no_space)
+
+                                failedThis && error == PiperVoiceError.Checksum -> stringResource(Res.string.settings_tts_piper_error_checksum)
 
                                 failedThis -> stringResource(Res.string.settings_tts_piper_error_network)
 

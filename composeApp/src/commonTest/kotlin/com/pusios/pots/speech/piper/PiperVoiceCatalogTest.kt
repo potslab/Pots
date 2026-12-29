@@ -51,11 +51,11 @@ class PiperVoiceCatalogTest {
             "ru_RU-ruslan-medium" to 6216L,
         )
         val expectedOnnxSha = mapOf(
-            "ru_RU-denis-medium" to "a75aaa81894398a3ae26c74745572e1a6d2e00d596170c321228cab03feff877",
-            "ru_RU-dmitri-medium" to "d992435ce5372b495d270a000fee6f824f3553b8a668503dc736eb7dfa0a4125",
-            "ru_RU-irina-medium" to "18b3250b4f6efff0cee9210b3dc5262ae5b2acd3897646c1042569a226b1b122",
-            "ru_RU-natasha-medium" to "f00efd2c0e586f05d9b461d71d6395a0c6b94dc2b1b7ac0899d018cce9fe3732",
-            "ru_RU-ruslan-medium" to "a4e99c788b679f3c804236d1f52da6bcd41d3c546feafca20e974e85cd727c4c",
+            "ru_RU-denis-medium" to "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
+            "ru_RU-dmitri-medium" to "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
+            "ru_RU-irina-medium" to "4b728cb782e535c3042df35a7f29c08a720e72ceb3ad681d5bc786db4011fadd",
+            "ru_RU-natasha-medium" to "e8b6fda373e043e0e45d806c92eb782aec3b92e7c04633f44eecde6cd9538b7e",
+            "ru_RU-ruslan-medium" to "0e1ca670683224328d07a6b28d45295dd00de18f50d4b94b62882b8e39681ffa",
         )
         val expectedJsonSha = mapOf(
             "ru_RU-denis-medium" to "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb",
@@ -73,6 +73,24 @@ class PiperVoiceCatalogTest {
             assertTrue(hex64.matches(voice.onnxSha256), "onnx sha is not sha256: ${voice.id}")
             assertTrue(hex64.matches(voice.onnxJsonSha256), "json sha is not sha256: ${voice.id}")
             assertEquals(60, voice.approxSizeMb, voice.id)
+        }
+    }
+
+    @Test
+    fun `onnx digests are content sha256 not the xet hashes that broke downloads`() {
+        // The HF resolve response carries both the LFS content digest
+        // (`x-linked-etag`) and a storage hash (`x-xet-hash`). Pinning the
+        // latter made every 63 MB download fail checksum verification.
+        val xetHashes = setOf(
+            "a75aaa81894398a3ae26c74745572e1a6d2e00d596170c321228cab03feff877",
+            "d992435ce5372b495d270a000fee6f824f3553b8a668503dc736eb7dfa0a4125",
+            "18b3250b4f6efff0cee9210b3dc5262ae5b2acd3897646c1042569a226b1b122",
+            "f00efd2c0e586f05d9b461d71d6395a0c6b94dc2b1b7ac0899d018cce9fe3732",
+            "a4e99c788b679f3c804236d1f52da6bcd41d3c546feafca20e974e85cd727c4c",
+        )
+        for (voice in PiperVoiceCatalog.all) {
+            assertFalse(voice.onnxSha256 in xetHashes, "xet storage hash pinned: ${voice.id}")
+            assertFalse(voice.onnxSha256 == voice.onnxJsonSha256, voice.id)
         }
     }
 

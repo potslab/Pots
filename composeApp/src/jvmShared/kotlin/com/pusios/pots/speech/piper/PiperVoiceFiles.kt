@@ -9,6 +9,9 @@ import java.security.MessageDigest
 /** Result of one install attempt; [Cancelled] cleans up, [Failed] keeps `.part` to resume later. */
 enum class PiperInstallOutcome { Installed, Cancelled, Failed }
 
+/** Why a [PiperVoiceDownloader.fetch] ended without a verified file. */
+enum class PiperDownloadFailure { Network, Checksum }
+
 /**
  * Resumable HTTPS downloader for one Piper voice file.
  *
@@ -34,6 +37,18 @@ class PiperVoiceDownloader(
     var lastError: String? = null
         private set
 
+    /** Class of the last failure: a checksum mismatch is not a network problem. */
+    @Volatile
+    var lastFailure: PiperDownloadFailure? = null
+        private set
+
+    /** The settings-card error matching [lastFailure], or null when nothing failed. */
+    fun lastErrorKind(): PiperVoiceError? = when (lastFailure) {
+        PiperDownloadFailure.Checksum -> PiperVoiceError.Checksum
+        PiperDownloadFailure.Network -> PiperVoiceError.Network
+        null -> null
+    }
+
     fun cancel() {
         cancelRequested = true
     }
@@ -55,6 +70,7 @@ class PiperVoiceDownloader(
         val parent = dest.parentFile ?: return false
         if (!parent.isDirectory && !parent.mkdirs()) return false
         val part = File(parent, "${dest.name}.part")
+        lastFailure = null
         var attempt = 0
         while (attempt < maxAttempts) {
             attempt++
@@ -65,7 +81,10 @@ class PiperVoiceDownloader(
                 resumeFrom = 0L
             }
             if (resumeFrom == sizeBytes) {
-                if (sha256File(part) == sha256 && replaceFile(part, dest)) return true
+                if (sha256File(part) == sha256 && replaceFile(part, dest)) {
+                    lastFailure = null
+                    return true
+                }
                 part.delete()
                 resumeFrom = 0L
             }
@@ -80,6 +99,7 @@ class PiperVoiceDownloader(
                     val code = conn.responseCode
                     if (code !in 200..299) {
                         lastError = "http $code"
+                        lastFailure = PiperDownloadFailure.Network
                         continue
                     }
                     val resuming = code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0
@@ -102,6 +122,7 @@ class PiperVoiceDownloader(
                         val length = conn.contentLengthLong
                         if (length >= 0 && length != sizeBytes) {
                             lastError = "content-length $length != $sizeBytes"
+                            lastFailure = PiperDownloadFailure.Network
                             continue
                         }
                     }
@@ -122,17 +143,21 @@ class PiperVoiceDownloader(
                     if (got != sizeBytes) {
                         // Closed early without an exception: keep the part and resume.
                         lastError = "short $got/$sizeBytes"
+                        lastFailure = PiperDownloadFailure.Network
                         continue
                     }
                     if (sha256File(part) != sha256) {
                         lastError = "checksum mismatch: ${dest.name}"
+                        lastFailure = PiperDownloadFailure.Checksum
                         part.delete()
                         continue
                     }
                     if (!replaceFile(part, dest)) {
                         lastError = "rename failed: ${dest.name}"
+                        lastFailure = PiperDownloadFailure.Network
                         return false
                     }
+                    lastFailure = null
                     return true
                 } finally {
                     conn.disconnect()
@@ -140,6 +165,7 @@ class PiperVoiceDownloader(
             } catch (t: Throwable) {
                 if (cancelRequested) return false
                 lastError = "dl ${t::class.simpleName}: ${t.message}"
+                lastFailure = PiperDownloadFailure.Network
             }
         }
         return false

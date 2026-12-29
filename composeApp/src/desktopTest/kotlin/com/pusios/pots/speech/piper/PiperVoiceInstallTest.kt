@@ -15,6 +15,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -72,10 +73,13 @@ class PiperVoiceInstallTest {
         val voice = voiceFor(server)
         val dir = File(tempDir(), voice.id)
         val progress = mutableListOf<Int>()
+        val downloader = PiperVoiceDownloader()
 
-        val outcome = PiperVoiceFiles.installDownloaded(voice, dir, PiperVoiceDownloader(), progress::add)
+        val outcome = PiperVoiceFiles.installDownloaded(voice, dir, downloader, progress::add)
 
         assertEquals(PiperInstallOutcome.Installed, outcome)
+        assertNull(downloader.lastFailure, "a clean install records no failure")
+        assertNull(downloader.lastError)
         assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
         assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
         assertContentEquals(json, File(dir, "${voice.id}.onnx.json").readBytes())
@@ -148,10 +152,14 @@ class PiperVoiceInstallTest {
         server.serve("/ru_RU-test-medium.onnx.json", json)
         val voice = voiceFor(server)
         val dir = File(tempDir(), voice.id)
+        val downloader = PiperVoiceDownloader()
 
-        val failed = PiperVoiceFiles.installDownloaded(voice, dir, PiperVoiceDownloader(), {})
+        val failed = PiperVoiceFiles.installDownloaded(voice, dir, downloader, {})
 
         assertEquals(PiperInstallOutcome.Failed, failed)
+        assertEquals(PiperDownloadFailure.Checksum, downloader.lastFailure)
+        assertEquals(PiperVoiceError.Checksum, downloader.lastErrorKind(), "checksum mismatch must not look like a network error")
+        assertTrue(downloader.lastError.orEmpty().contains("checksum"), "diagnostic keeps the reason: ${downloader.lastError}")
         assertFalse(PiperVoiceFiles.isInstalled(voice, dir))
         assertFalse(File(dir, ".verified").exists())
         assertFalse(File(dir, "${voice.id}.onnx").exists())
@@ -163,6 +171,21 @@ class PiperVoiceInstallTest {
         assertEquals(PiperInstallOutcome.Installed, retried)
         assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
         assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+    }
+
+    @Test
+    fun `a missing file is reported as a network failure`() {
+        val server = server()
+        val voice = voiceFor(server)
+        val dir = File(tempDir(), voice.id)
+        val downloader = PiperVoiceDownloader()
+
+        val outcome = PiperVoiceFiles.installDownloaded(voice, dir, downloader, {})
+
+        assertEquals(PiperInstallOutcome.Failed, outcome)
+        assertEquals(PiperDownloadFailure.Network, downloader.lastFailure)
+        assertEquals(PiperVoiceError.Network, downloader.lastErrorKind())
+        assertTrue(downloader.lastError.orEmpty().contains("404"), "diagnostic keeps the status: ${downloader.lastError}")
     }
 
     @Test

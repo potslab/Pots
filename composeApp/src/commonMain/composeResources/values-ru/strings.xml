@@ -1077,6 +1077,7 @@
     <string name="settings_tts_piper_downloading">Загрузка… %1$d%%</string>
     <string name="settings_tts_piper_connecting">Начинаем загрузку…</string>
     <string name="settings_tts_piper_error_network">Не удалось скачать — проверьте соединение и повторите</string>
+    <string name="settings_tts_piper_error_checksum">Скачанный файл не прошёл проверку целостности — повторите загрузку</string>
     <string name="settings_tts_piper_error_no_space">Недостаточно места (~60 МБ)</string>
     <string name="settings_tts_piper_fallback_notice">Выбранный голос не загружен — звучит Ирина</string>
     <string name="settings_tts_piper_test">Прослушать голос</string>
