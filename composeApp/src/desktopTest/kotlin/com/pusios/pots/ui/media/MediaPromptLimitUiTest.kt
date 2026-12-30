@@ -56,6 +56,31 @@ class MediaPromptLimitUiTest {
     }
 
     @Test
+    fun `a kept over-limit prompt is not asked again after a mode round trip`() = runComposeUiTest {
+        val vm = fixture.newViewModel(apiKey = "test-key")
+        fixture.testDispatcher.scheduler.runCurrent()
+        vm.setDraft(MediaMode.Image, AudioFlow.Tts, longPrompt)
+        fixture.testDispatcher.scheduler.runCurrent()
+
+        setContent { StudioScreenBox(vm) }
+        waitForIdle()
+        onNodeWithText("Оставить текст").performClick()
+        waitForIdle()
+
+        // The same prompt re-enters the effect with the same model: the dialog
+        // was already answered for this text, so it must not pop up again.
+        vm.selectMode(MediaMode.Video)
+        fixture.testDispatcher.scheduler.runCurrent()
+        waitForIdle()
+        vm.selectMode(MediaMode.Image)
+        fixture.testDispatcher.scheduler.runCurrent()
+        waitForIdle()
+
+        onNodeWithText("Текст длиннее лимита выбранной модели").assertDoesNotExist()
+        assertEquals(longPrompt, vm.drafts.value[mediaDraftKey(MediaMode.Image, AudioFlow.Tts)])
+    }
+
+    @Test
     fun `cutting the text writes the limit-length draft`() = runComposeUiTest {
         val vm = fixture.newViewModel(apiKey = "test-key")
         fixture.testDispatcher.scheduler.runCurrent()
