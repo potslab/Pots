@@ -111,3 +111,25 @@ fun potsVoiceNoteFailed(state: PotsVoiceState, reason: String): PotsVoiceTransit
     state = state.copy(mode = PotsVoiceMode.Off, noteError = reason),
     effects = listOf(PotsVoiceEffect.CloseMicrophone),
 )
+
+/**
+ * Что верхняя кнопка голосового режима делает с микрофоном до переключения петли.
+ *
+ * Верхняя кнопка и чипы площадки делят один микрофон с распознавателем. Входя в
+ * петлю (она ещё не активна), кнопка сначала штатно закрывает другого владельца:
+ * заметка сохраняется ([StopNote]), текст диктовки остаётся в поле
+ * ([FinishDictation]). Активную петлю закрывает сам toggle — её здесь не трогаем,
+ * иначе кнопка останавливала бы и сразу заново открывала петлю.
+ */
+enum class PotsVoiceTopBarAction {
+    None,
+    StopNote,
+    FinishDictation,
+}
+
+fun potsVoiceTopBarAction(mode: PotsVoiceMode, loopActive: Boolean): PotsVoiceTopBarAction = when {
+    loopActive -> PotsVoiceTopBarAction.None
+    mode == PotsVoiceMode.Note -> PotsVoiceTopBarAction.StopNote
+    mode == PotsVoiceMode.Dictation -> PotsVoiceTopBarAction.FinishDictation
+    else -> PotsVoiceTopBarAction.None
+}

@@ -1015,6 +1015,18 @@ private fun ChatModeScreen(
     val fallbackCameraState = remember { MutableStateFlow(com.pusios.pots.camera.HandsFreeCameraState()) }
     val cameraState by (cameraController?.state ?: fallbackCameraState).collectAsStateWithLifecycle()
 
+    // Микрофон и озвучка взаимоисключающи: любое намерение говорить (ручной
+    // play ответа, полноэкранный раздел с его озвучкой) сначала отпускает
+    // микрофон тем же путём, что и смена чипа: петля стоп, заметка
+    // сохраняется штатно, подсветка площадки гаснет.
+    val releaseVoiceForSpeech: () -> Unit = {
+        if (handsFree.isActive) handsFree.stop()
+        if (voiceNoteState.active) voiceNotes?.stop()
+        if (voiceState.mode != PotsVoiceMode.Off) {
+            voiceState = potsVoiceSelect(voiceState, PotsVoiceMode.Off, noteAvailable = voiceNotes != null).state
+        }
+    }
+
     // The live camera belongs to this screen, not to a voice mode: it stays available in the
     // plain chat while the screen is alive and is switched off and released as soon as we
     // leave it (interactive mode, Pots Build, mini-app, another route). Toggling Hands-Free
@@ -1044,6 +1056,14 @@ private fun ChatModeScreen(
         onDispose {
             handsFree.stop()
         }
+    }
+
+    // Полноэкранный раздел (песочница, медиастудия) прячет площадку и полосу
+    // записи: микрофон не может остаться открытым там, где его не видно и
+    // нечем закрыть.
+    LaunchedEffect(isSandboxOpen, isMediaOpen) {
+        if (!isSandboxOpen && !isMediaOpen) return@LaunchedEffect
+        releaseVoiceForSpeech()
     }
 
     // The part of the composer that the running dictation wrote. The next
@@ -1317,6 +1337,17 @@ private fun ChatModeScreen(
                                 // regular reply already being read out before the
                                 // microphone opens.
                                 val wasActive = handsFreeStatus != HandsFreeStatus.Idle
+                                // Микрофон один: если его сейчас держит заметка или
+                                // ручная диктовка на площадке, штатно закрываем их
+                                // до открытия петли (заметка сохраняется, текст
+                                // диктовки остаётся в поле) — иначе два владельца
+                                // спорят за одну сессию распознавания, а подсветка
+                                // площадки расходится с верхней кнопкой.
+                                when (potsVoiceTopBarAction(voiceState.mode, loopActive = wasActive)) {
+                                    PotsVoiceTopBarAction.StopNote -> voiceNotes?.stop()
+                                    PotsVoiceTopBarAction.FinishDictation -> handsFree.finishListening()
+                                    PotsVoiceTopBarAction.None -> Unit
+                                }
                                 textToSpeech?.stop()
                                 uiState.actions.setIsSpeaking(false, "")
                                 handsFree.toggle()
@@ -1586,6 +1617,7 @@ private fun ChatModeScreen(
                                 chatId = uiState.currentConversationId,
                                 enabled = uiState.isSpeechOutputEnabled,
                                 handsFreeActive = handsFreeStatus != HandsFreeStatus.Idle,
+                                voiceNoteRecording = voiceNoteState.active || voiceNoteState.finishing,
                                 onSpeak = { message ->
                                     componentScope.launch(getBackgroundDispatcher()) {
                                         textToSpeech?.stop()
@@ -1746,8 +1778,13 @@ private fun ChatModeScreen(
                                                         message = history.content,
                                                         textToSpeech = textToSpeech,
                                                         isSpeaking = uiState.isSpeaking && uiState.isSpeakingContentId == history.id,
-                                                        setIsSpeaking = {
-                                                            uiState.actions.setIsSpeaking(it, history.id)
+                                                        setIsSpeaking = { speaking ->
+                                                            // Ручной play запускает речь сразу после
+                                                            // колбэка: микрофон закрывается до
+                                                            // первого сэмпла, иначе он услышит
+                                                            // ассистента и отправит его в запрос.
+                                                            if (speaking) releaseVoiceForSpeech()
+                                                            uiState.actions.setIsSpeaking(speaking, history.id)
                                                         },
                                                         onRegenerate = if (isLastAssistant) uiState.actions.regenerate else null,
                                                         isInteractive = isLastAssistant && !uiState.isLoading && frozen == null,

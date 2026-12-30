@@ -5,6 +5,7 @@ import com.pusios.pots.ui.chat.ToolCallInfo
 import com.pusios.pots.ui.chat.finalSpokenReply
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -85,6 +86,21 @@ class HandsFreeControllerTest {
         override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
             failure?.let { throw it }
             said += text
+        }
+
+        override fun stop() = Unit
+        override fun close() = Unit
+    }
+
+    /** TTS, который «говорит», пока тест не отпустит ворота: состояние видно во время речи. */
+    private class GatedTts : PotsTextToSpeech {
+        override val isAvailable: Boolean = true
+        val said = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+
+        override suspend fun say(text: String, flush: Boolean, interrupt: Boolean) {
+            said += text
+            gate.await()
         }
 
         override fun stop() = Unit
@@ -1190,5 +1206,223 @@ class HandsFreeControllerTest {
 
         assertEquals(listOf("какая погода"), submitted)
         assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+    }
+
+    // --- 3.27.2: микрофон и озвучка взаимоисключающи ---
+
+    /**
+     * Главный инвариант. Ответ, пришедший в режиме прослушивания (например,
+     * авто-ход «Толпы»), раньше говорил поверх открытого микрофона: распознаватель
+     * слышал ассистента и отправлял его текст в следующий запрос. Теперь речь
+     * начинается только после закрытия сессии распознавания.
+     */
+    @Test
+    fun aReplyArrivingWhileListeningClosesTheMicrophoneBeforeSpeaking() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = GatedTts()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, tts, onSubmit = { submitted += it })
+        controller.start()
+        runCurrent()
+        val listeningListener = stt.lastListener
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        assertTrue(controller.isCapturing)
+        val cancelsBefore = stt.cancelCalls
+
+        controller.onAssistantReply("m1", "Ответ Толпы")
+
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+        assertEquals(cancelsBefore + 1, stt.cancelCalls, "the recognizer session is cancelled before the voice starts")
+        assertTrue(!controller.isCapturing, "the microphone is closed while the voice speaks")
+        assertNull(controller.recording.value, "the recording plate goes with the microphone")
+        runCurrent()
+        assertEquals(listOf("Ответ Толпы"), tts.said)
+
+        // Голос ассистента, услышанный старым слушателем, не попадает в запрос.
+        listeningListener?.onResult("Ответ Толпы")
+        listeningListener?.onPartial("Ответ")
+        runCurrent()
+        assertTrue(submitted.isEmpty(), "the assistant's own voice must not become the next request: $submitted")
+
+        tts.gate.complete(Unit)
+        runCurrent()
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "after the reply the loop listens again")
+        assertEquals(2, stt.startCalls)
+    }
+
+    /**
+     * Ручная диктовка не разговор: микрофон захватывает речь пользователя, и
+     * приход ответа (реакция Толпы на субагента) её не прерывает. Ответ не
+     * теряется — он звучит, когда запись закончилась штатно.
+     */
+    @Test
+    fun aReplyDuringManualDictationWaitsAndKeepsTheRecordingAlive() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, tts, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("мой запрос")
+        runCurrent()
+        val cancelsBefore = stt.cancelCalls
+        val startsBefore = stt.startCalls
+
+        controller.onAssistantReply("m1", "Ответ Толпы")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the recording keeps running")
+        assertEquals(RecordingPhase.SpeechDetected, controller.recording.value?.phase, "the plate is untouched")
+        assertEquals(cancelsBefore, stt.cancelCalls, "the live session is not cancelled")
+        assertEquals(startsBefore, stt.startCalls, "no second session is opened")
+        assertTrue(tts.said.isEmpty(), "no speech over an open microphone")
+        assertTrue(submitted.isEmpty(), "the answer is not sent as a phrase")
+
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(listOf("Ответ Толпы"), tts.said, "the deferred answer is read once the mic is released")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+        assertEquals(startsBefore, stt.startCalls, "manual dictation never reopens the microphone by itself")
+        assertTrue(submitted.isEmpty())
+    }
+
+    /**
+     * После «Отправить сейчас» микрофон уже закрыт: ответ на новый вопрос звучит
+     * сразу, а ручная сессия не открывает микрофон заново. Прежний отложенный
+     * ответ выбрасывается — новый вопрос его перекрыл.
+     */
+    @Test
+    fun aReplyAfterManualSendIsSpokenAndDoesNotReopenTheMicrophone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, tts, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("мой вопрос")
+        runCurrent()
+
+        controller.onAssistantReply("m0", "старый ответ")
+        controller.sendNow("мой вопрос")
+        runCurrent()
+
+        assertEquals(listOf("мой вопрос"), submitted)
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+        assertTrue(tts.said.isEmpty(), "the stale answer is dropped when the user sends a new question")
+
+        controller.onAssistantReply("m1", "новый ответ")
+        runCurrent()
+
+        assertEquals(listOf("новый ответ"), tts.said, "the microphone is closed after sendNow")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value, "manual dictation does not reopen the microphone")
+        assertEquals(1, stt.startCalls)
+    }
+
+    /**
+     * Два ответа подряд: новый голос отменяет предыдущий, и отменённая речь не
+     * смеет открыть микрофон посреди новой.
+     */
+    @Test
+    fun aNewReplyCutsTheOldSpeechWithoutReopeningTheMicrophone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = GatedTts()
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        val startsBefore = stt.startCalls
+
+        controller.onAssistantReply("m1", "первый")
+        runCurrent()
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+
+        controller.onAssistantReply("m2", "второй")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+        assertEquals(startsBefore, stt.startCalls, "the cancelled answer must not reopen the microphone")
+        assertTrue(!controller.isCapturing, "the microphone stays closed while the new answer plays")
+        assertEquals(listOf("первый", "второй"), tts.said)
+
+        tts.gate.complete(Unit)
+        runCurrent()
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        assertEquals(startsBefore + 1, stt.startCalls)
+    }
+
+    @Test
+    fun aReplyDuringPauseDoesNotBreakThePause() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        controller.pauseListening()
+        runCurrent()
+        val startsBefore = stt.startCalls
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Paused, controller.status.value, "a paused loop is not spoken over")
+        assertTrue(tts.said.isEmpty())
+        assertEquals(startsBefore, stt.startCalls, "the microphone stays closed on pause")
+    }
+
+    @Test
+    fun aDeferredReplyIsDroppedWhenReadAloudIsSwitchedOff() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.startManual()
+        runCurrent()
+        controller.onAssistantReply("m1", "ответ")
+        controller.setSpeechOutputEnabled(false)
+        controller.finishListening()
+        runCurrent()
+
+        assertTrue(tts.said.isEmpty(), "read-aloud off means silence")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun turningReadAloudOffWhileTheDeferredAnswerSpeaksEndsTheSession() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = GatedTts()
+        val controller = controller(stt, tts)
+        controller.startManual()
+        runCurrent()
+        controller.onAssistantReply("m1", "ответ")
+        controller.finishListening()
+        runCurrent()
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+
+        controller.setSpeechOutputEnabled(false)
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Idle, controller.status.value, "manual dictation has no microphone to reopen")
+        assertEquals(1, stt.startCalls)
+    }
+
+    @Test
+    fun closingDictationWhileTheDeferredAnswerSpeaksSilencesIt() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = GatedTts()
+        val controller = controller(stt, tts)
+        controller.startManual()
+        runCurrent()
+        controller.onAssistantReply("m1", "ответ")
+        controller.finishListening()
+        runCurrent()
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+
+        // «Оставить текст» / закрытие чипа во время отложенной речи: режим
+        // закрывается, звук обрывается, микрофон не открывается.
+        controller.finishListening()
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+        assertTrue(!controller.isCapturing)
+        assertEquals(1, stt.startCalls, "dictation has no microphone to reopen")
     }
 }

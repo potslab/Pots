@@ -209,4 +209,17 @@ class PotsVoiceModesTest {
         assertEquals(off, update.state)
         assertTrue(update.effects.isEmpty())
     }
+
+    @Test
+    fun `the top-bar button closes the other microphone owner before entering the loop`() {
+        assertEquals(PotsVoiceTopBarAction.StopNote, potsVoiceTopBarAction(PotsVoiceMode.Note, loopActive = false))
+        assertEquals(
+            PotsVoiceTopBarAction.FinishDictation,
+            potsVoiceTopBarAction(PotsVoiceMode.Dictation, loopActive = false),
+        )
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Off, loopActive = false))
+        // Активную петлю закрывает сам toggle: здесь её трогать нельзя.
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.HandsFree, loopActive = true))
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Dictation, loopActive = true))
+    }
 }

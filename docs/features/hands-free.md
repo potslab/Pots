@@ -1,6 +1,6 @@
 # Hands-Free Voice Mode
 
-**Last verified:** 2026-12-29
+**Last verified:** 2026-12-30
 
 Hands-Free turns the chat into a spoken dialogue: the app listens, sends what it heard, waits for the agent, speaks the answer and listens again. The user never has to touch the screen for the whole round trip.
 
@@ -143,6 +143,10 @@ The agent can be interrupted while it is speaking. Tapping the voice button in t
 
 Recognizer and synthesizer never run at the same time. That is deliberate: with the microphone open while the agent talks, the recognizer transcribes the agent's own voice, and the agent then interrupts itself. Stopping the speech before opening the microphone is what makes the interruption predictable.
 
+**One microphone, one speaker (3.27.2).** The rule holds in both directions and in every voice mode, not only on barge-in. `HandsFreeController` keeps one flag for "the STT session is open and capturing" (`isCapturing`), set and cleared on every session entry/exit. Any speech — a reply that arrives while the loop listens (a main answer, a crowd auto-turn, a manual play of a message) — first closes the live session (`cancel`, recording plate cleared) and only then starts TTS; late callbacks of the closed session are dropped by the session-id guard, so the assistant's own voice can never become the next request. After the speech the loop returns to *Listening*. A new reply cancels the previous speech job, and a cancelled job never reopens the microphone (cancellation is rethrown, not swallowed).
+
+**Manual dictation and voice notes.** While the microphone is held by manual dictation (`startManual`), no reply interrupts it: `onAssistantReply` records the reply as deferred instead of speaking it. The deferred answer is read once when the recording ends normally (`finishListening`, `sendNow` — where a new question discards the stale one), is never followed by a reopened microphone (a manual session is not a dialogue), and is dropped when read-aloud is switched off or the session is stopped. `Paused` and `Error` likewise do not start speech and are not broken by one. In the voice-note recorder the reply is held by `LocalSpeechEffect` (`voiceNoteRecording`) and read once after the note ends. Passing the chat to a full-screen section (sandbox, media studio) releases the microphone first: the recording plate would be hidden there. The same release runs before a manual play button on a message.
+
 ### In the overlay (the cloud)
 
 The same controller drives the capsule that opens on a double tap on Потсик outside the app — see [The Cloud](potsik-cloud.md). What differs there:
@@ -159,7 +163,7 @@ The same controller drives the capsule that opens on a double tap on Потси�
 - The transcript is sent as an ordinary chat message, so it lands in the conversation history like a typed one and can be re-read, regenerated or answered afterwards
 - While the mode is running, the regular "speak every new reply" behaviour is suspended — the loop speaks the reply itself, and letting both run would talk over each other. Only the answer a finished turn ends with is read out: a reasoning-only entry, a tool-call request and the `TOOL`/`TOOL_EXECUTING` rows of a turn are never spoken, and one answer is read once — the id of the last spoken message gates a repeat
 - Starting hands-free turns speech output on automatically, because a hands-free dialogue that silently answers is not hands-free
-- The speech-output toggle keeps working in both modes. Turning it off while the loop is listening means the agent still answers and the microphone still reopens, just without reading the reply out; turning it off while the agent is speaking cuts the sentence and reopens the microphone. Turning it back on lets the next reply be spoken. The top-bar volume icon always shows the real state, whichever mode set it
+- The speech-output toggle keeps working in both modes. Turning it off while the loop is listening means the agent still answers and the microphone still reopens, just without reading the reply out; turning it off while the agent is speaking cuts the sentence and reopens the microphone (in a manual dictation session it ends the session instead — there is no microphone to reopen). Turning it back on lets the next reply be spoken. The top-bar volume icon always shows the real state, whichever mode set it
 - The microphone permission is requested when the user switches the mode on, not at first launch
 - A recognition session that ends without a result («no match») is not an error: the loop announces `HandsFreeStatus.NoMatch` for two seconds and then reopens the microphone on its own. It is a status of its own rather than *Error* on purpose — the chat pauses the loop on *Error*, and a missed phrase must not pause anything; a tap on the button during the notice skips the wait instead of stopping the mode
 - A real failure (no recognition service, denied permission, a recognizer that stops answering) pauses the loop in the *Error* state; the recording indicator shows the reason and «Повторить», and the recognised text stays in the composer
@@ -235,6 +239,8 @@ The same controller drives the capsule that opens on a double tap on Потси�
 | `composeApp/src/iosMain/.../handsfree/SpeechToText.iosMain.kt` | No recognizer on iOS — the button is hidden |
 | `composeApp/src/wasmJsMain/.../handsfree/SpeechToText.wasmJsMain.kt` | No recognizer on the web — the button is hidden |
 | `composeApp/src/commonMain/.../ui/chat/ChatScreen.kt` | Creates the controller, feeds assistant replies into it, wires the top-bar button and the recording strip to the composer |
+| `composeApp/src/commonMain/.../ui/chat/LocalSpeechEffect.kt` | Phone read-aloud of a finished reply: skips companion-voiced rows, yields the voice to the hands-free loop, and defers a reply that arrives while a voice note is recording |
+| `composeApp/src/commonMain/.../ui/chat/CrowdAutoTurn.kt` | Debounced crowd auto-turn that produces the main reply a recording must not be interrupted by |
 | `composeApp/src/commonMain/.../ui/chat/composables/HandsFreeRecordingBar.kt` | The recording indicator: level wave, LED timer, state line and the three actions |
 | `composeApp/src/commonMain/composeResources/drawable/ic_mic_done.xml` | «Stop and keep the text» icon (microphone + check), vector only |
 | `composeApp/src/commonMain/composeResources/drawable/ic_restart_dictation.xml` | «Cancel and start over» icon (undo arrow), vector only — deliberately not the retry's `ic_refresh` |

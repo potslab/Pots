@@ -181,4 +181,97 @@ class LocalSpeechEffectTest {
 
         assertEquals(emptyList(), spoken, "the hands-free loop owns the voice while it runs")
     }
+
+    /**
+     * Заметка пишет микрофоном: ответ, пришедший в это время, не звучит поверх
+     * записи и не теряется — он читается один раз сразу после её конца.
+     */
+    @Test
+    fun `an answer arriving while a voice note records waits for the recording to end`() = runComposeUiTest {
+        var screen by mutableStateOf(Screen(chatId = "chat-a", reply = null, enabled = true))
+        var noteRecording by mutableStateOf(true)
+        val spoken = mutableListOf<String>()
+
+        setContent {
+            LocalSpeechEffect(
+                reply = screen.reply,
+                chatId = screen.chatId,
+                enabled = screen.enabled,
+                handsFreeActive = screen.handsFreeActive,
+                voiceNoteRecording = noteRecording,
+                onSpeak = { spoken += it.content },
+            )
+        }
+        waitForIdle()
+
+        screen = screen.copy(reply = answer("Ответ"))
+        waitForIdle()
+        assertEquals(emptyList(), spoken, "the microphone is capturing the note")
+
+        noteRecording = false
+        waitForIdle()
+        assertEquals(listOf("Ответ"), spoken, "the answer is read once the microphone is released")
+
+        // Toggling the setting afterwards must not replay the deferred answer.
+        screen = screen.copy(enabled = false)
+        waitForIdle()
+        screen = screen.copy(enabled = true)
+        waitForIdle()
+        assertEquals(listOf("Ответ"), spoken, "one answer — one reading")
+    }
+
+    @Test
+    fun `a deferred answer is dropped when read-aloud is switched off while recording`() = runComposeUiTest {
+        var screen by mutableStateOf(Screen(chatId = "chat-a", reply = null, enabled = true))
+        var noteRecording by mutableStateOf(true)
+        val spoken = mutableListOf<String>()
+
+        setContent {
+            LocalSpeechEffect(
+                reply = screen.reply,
+                chatId = screen.chatId,
+                enabled = screen.enabled,
+                handsFreeActive = screen.handsFreeActive,
+                voiceNoteRecording = noteRecording,
+                onSpeak = { spoken += it.content },
+            )
+        }
+        waitForIdle()
+
+        screen = screen.copy(reply = answer("Ответ"))
+        waitForIdle()
+        screen = screen.copy(enabled = false)
+        waitForIdle()
+        noteRecording = false
+        waitForIdle()
+
+        assertEquals(emptyList(), spoken, "read-aloud off at release time means silence")
+    }
+
+    @Test
+    fun `a deferred answer yields to the hands-free loop that took the voice`() = runComposeUiTest {
+        var screen by mutableStateOf(Screen(chatId = "chat-a", reply = null, enabled = true))
+        var noteRecording by mutableStateOf(true)
+        val spoken = mutableListOf<String>()
+
+        setContent {
+            LocalSpeechEffect(
+                reply = screen.reply,
+                chatId = screen.chatId,
+                enabled = screen.enabled,
+                handsFreeActive = screen.handsFreeActive,
+                voiceNoteRecording = noteRecording,
+                onSpeak = { spoken += it.content },
+            )
+        }
+        waitForIdle()
+
+        screen = screen.copy(reply = answer("Ответ"))
+        waitForIdle()
+        noteRecording = false
+        screen = screen.copy(handsFreeActive = true)
+        waitForIdle()
+
+        assertEquals(emptyList(), spoken, "the loop owns the voice once it runs")
+    }
 }

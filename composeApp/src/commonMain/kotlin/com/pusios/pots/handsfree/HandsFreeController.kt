@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import com.pusios.pots.ui.dynamicui.toSpeakableText
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import com.pusios.pots.ui.tts.sayChunked
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -215,6 +216,33 @@ class HandsFreeController(
     private var sessionId = 0
 
     /**
+     * The recognizer session is open and the microphone is capturing the user's
+     * speech right now.
+     *
+     * Единственный источник правды о том, что микрофон занят речью: пока он
+     * поднят, синтезатор молчит (и наоборот — речь закрывает сессию первой).
+     * Флаг держится на всех входах/выходах STT-сессии ниже, поэтому вторая
+     * «книга учёта» микрофона не нужна.
+     */
+    private var capturing: Boolean = false
+
+    /** True while a recognition session is open and capturing the user's speech. */
+    val isCapturing: Boolean get() = capturing
+
+    /**
+     * Ответ, пришедший во время ручной диктовки: микрофон захватывает речь
+     * пользователя, и озвучка его не прерывает. Ответ не теряется — он звучит,
+     * когда запись закончилась штатно ([finishListening] / [sendNow]).
+     */
+    private var deferredReply: String? = null
+
+    /**
+     * Возвращать ли микрофон в прослушивание после озвучки. У ручной диктовки
+     * своего микрофона после ответа нет: он не должен открываться сам.
+     */
+    private var speakResumesListening: Boolean = true
+
+    /**
      * Ручной режим: микрофон открыт, автоотправки нет. Финал движка только
      * обновляет transcript; отправка — явный [sendNow]. Признак живёт на
      * контроллере, а не в профиле: профиль ManualDictation может прийти и
@@ -326,6 +354,7 @@ class HandsFreeController(
     fun startManual() {
         manualMode = true
         stopAfterReply = false
+        deferredReply = null
         resume()
     }
 
@@ -340,6 +369,8 @@ class HandsFreeController(
         // «Stop after this reply» belongs to the session that asked for it: a
         // stopped loop must not carry the flag into the next one.
         stopAfterReply = false
+        deferredReply = null
+        speakResumesListening = true
         speakJob?.cancel()
         speakJob = null
         elapsedCarryMs = 0L
@@ -368,11 +399,19 @@ class HandsFreeController(
     fun finishListening() {
         if (!isActive) return
         manualMode = false
+        stopAfterReply = false
         elapsedCarryMs = 0L
         _error.value = null
         _recording.value = null
         _status.value = HandsFreeStatus.Idle
+        // Закрытие режима — это и тишина: начавшаяся речь обрывается, а ещё
+        // отложенный ответ запустит speakDeferredReply ниже.
+        speakJob?.cancel()
+        speakJob = null
+        textToSpeech?.stop()
         finishSession()
+        // Микрофон свободен — отложенный ответ диктовки звучит теперь.
+        speakDeferredReply()
     }
 
     /**
@@ -398,6 +437,7 @@ class HandsFreeController(
         listenWatchdog?.cancel()
         listenWatchdog = null
         sessionId++
+        capturing = false
         runCatching { speechToText?.cancel() }
         _error.value = null
         _status.value = HandsFreeStatus.Paused
@@ -449,6 +489,8 @@ class HandsFreeController(
      */
     fun sendNow(text: String) {
         if (!isActive) return
+        // Новый вопрос перекрывает отложенный ответ прошлого хода.
+        deferredReply = null
         stopSession()
         submit(text, appendDraft = false)
     }
@@ -542,6 +584,25 @@ class HandsFreeController(
      */
     fun onAssistantReply(messageId: String, content: String) {
         if (!isActive || messageId == spokenMessageId) return
+        if (manualMode) {
+            // Ручная диктовка — не разговор: микрофон захватывает речь
+            // пользователя, и озвучка поверх записи не начинается. Ответ не
+            // теряется: он звучит, когда запись закончилась штатно, либо сразу,
+            // если микрофон уже закрыт («Отправить сейчас»).
+            if (!speechOutputEnabled) return
+            spokenMessageId = messageId
+            if (capturing) {
+                deferredReply = content
+            } else {
+                speakReply(content, resumeListening = false)
+            }
+            return
+        }
+        if (_status.value == HandsFreeStatus.Paused || _status.value == HandsFreeStatus.Error) {
+            // Пауза и ошибка — микрофон закрыт намеренно: озвучка не говорит
+            // поверх паузы и не открывает микрофон в обход неё.
+            return
+        }
         spokenMessageId = messageId
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
@@ -557,6 +618,20 @@ class HandsFreeController(
             }
             return
         }
+        speakReply(content, resumeListening = true)
+    }
+
+    /**
+     * Говорит [content] и переводит петлю в следующую фазу.
+     *
+     * Микрофон закрывается до первого сэмпла: пока синтезатор говорит,
+     * распознаватель не слушает, иначе голос ассистента распознаётся и уходит
+     * в следующий запрос. [resumeListening] = false у ручной диктовки — её
+     * микрофон сам не открывается.
+     */
+    private fun speakReply(content: String, resumeListening: Boolean) {
+        closeMicrophoneForSpeech()
+        speakResumesListening = resumeListening
         _status.value = HandsFreeStatus.Speaking
         speakJob?.cancel()
         speakJob = scope.launch {
@@ -564,12 +639,17 @@ class HandsFreeController(
                 textToSpeech?.sayChunked(content.toSpeakableText(), true, true)
             } catch (_: TextToSpeechSynthesisInterruptedError) {
                 // Interrupted on purpose — the barge-in path takes over from here.
+            } catch (cancelled: CancellationException) {
+                // Отменённая речь (новый ответ, стоп, barge-in) — не наша
+                // забота: переводить фазу в Listening после неё нельзя, иначе
+                // микрофон откроется посреди новой речи или поверх остановки.
+                throw cancelled
             } catch (_: Exception) {
                 // A speech failure must not break the dialogue loop.
             }
             // Only continue when the agent was not interrupted meanwhile.
             if (_status.value == HandsFreeStatus.Speaking) {
-                val shouldStop = stopAfterReply
+                val shouldStop = stopAfterReply || !speakResumesListening
                 stopAfterReply = false
                 if (shouldStop) {
                     stop()
@@ -579,6 +659,21 @@ class HandsFreeController(
                 }
             }
         }
+    }
+
+    /** Закрывает живую STT-сессию перед началом речи. */
+    private fun closeMicrophoneForSpeech() {
+        if (!capturing) return
+        stopSession()
+        _recording.value = null
+    }
+
+    /** Отложенный ответ диктовки звучит, как только микрофон отпущен. */
+    private fun speakDeferredReply() {
+        val pending = deferredReply ?: return
+        deferredReply = null
+        if (!speechOutputEnabled) return
+        speakReply(pending, resumeListening = false)
     }
 
     /**
@@ -593,12 +688,18 @@ class HandsFreeController(
             // Silence is silence: the engine stops even when the status still
             // says Thinking (a reply that began speaking a moment ago), and the
             // chunk loop drops the rest of the answer through stopGeneration.
+            deferredReply = null
             textToSpeech?.stop()
             speakJob?.cancel()
             speakJob = null
             if (_status.value == HandsFreeStatus.Speaking) {
-                _status.value = HandsFreeStatus.Listening
-                listen()
+                if (speakResumesListening) {
+                    _status.value = HandsFreeStatus.Listening
+                    listen()
+                } else {
+                    // Ручная диктовка: микрофона после ответа нет — сессия закрыта.
+                    stop()
+                }
             }
         }
     }
@@ -640,6 +741,7 @@ class HandsFreeController(
         val isManual = manualMode
         if (!isManual) startListenWatchdog(id)
         val profile = if (isManual) RecognitionProfile.ManualDictation else RecognitionProfile.Dialogue
+        capturing = true
         recognizer.start(
             object : SpeechToTextListener {
                 override fun onPartial(text: String) {
@@ -762,6 +864,7 @@ class HandsFreeController(
     private fun failSession(error: SpeechToTextError) {
         listenWatchdog?.cancel()
         listenWatchdog = null
+        capturing = false
         _error.value = error
         updateRecording { it.copy(phase = RecordingPhase.Error, level = 0f, error = error) }
         if (error == SpeechToTextError.NoMatch) {
@@ -815,6 +918,7 @@ class HandsFreeController(
         listenWatchdog?.cancel()
         listenWatchdog = null
         sessionId++
+        capturing = false
         // A dead recognition service throws from cancel() (block 8: the mode
         // could not be switched off) — reaching Idle must not depend on it.
         runCatching { speechToText?.cancel() }
@@ -830,6 +934,7 @@ class HandsFreeController(
     private fun finishSession() {
         listenWatchdog?.cancel()
         listenWatchdog = null
+        capturing = false
         runCatching { speechToText?.stop() }
     }
 
