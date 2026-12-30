@@ -44,10 +44,30 @@ class PiperVoiceInstallTest {
     private fun server(): TestServer = TestServer().also { servers += it }
 
     private val json = """
-        {"phoneme_id_map":{"_":[0],"^":[1]," ":[3],"ц":[150]}}
+        {"audio":{"sample_rate":22050},"num_speakers":1,"language":{"name_english":"Russian"},
+         "phoneme_id_map":{"_":[0],"^":[1]," ":[3],"ц":[150],"aɪ":[161]}}
     """.trimIndent().toByteArray()
 
     private val payload = ByteArray(50_000) { (it % 251).toByte() }
+
+    private fun expectedPatch(): ByteArray = PiperOnnxMetadata.patchBytes(
+        listOf(
+            "sample_rate" to "22050",
+            "n_speakers" to "1",
+            "language" to "Russian",
+            "comment" to "piper",
+        ),
+    )
+
+    private fun assertModelInstalled(file: File) {
+        val bytes = file.readBytes()
+        val patch = expectedPatch()
+        assertEquals(payload.size + patch.size, bytes.size, "patched model is the raw model plus the metadata block")
+        assertContentEquals(payload, bytes.copyOfRange(0, payload.size))
+        assertContentEquals(patch, bytes.copyOfRange(payload.size, bytes.size))
+        assertTrue(PiperOnnxMetadata.hasMetadata(file, PiperOnnxMetadata.SAMPLE_RATE_KEY))
+        assertTrue(PiperOnnxMetadata.hasMetadata(file, PiperOnnxMetadata.N_SPEAKERS_KEY))
+    }
 
     private fun voiceFor(server: TestServer, onnx: ByteArray = payload, json: ByteArray = this.json): PiperVoice {
         val id = "ru_RU-test-medium"
@@ -81,12 +101,73 @@ class PiperVoiceInstallTest {
         assertNull(downloader.lastFailure, "a clean install records no failure")
         assertNull(downloader.lastError)
         assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
-        assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+        assertModelInstalled(File(dir, "${voice.id}.onnx"))
         assertContentEquals(json, File(dir, "${voice.id}.onnx.json").readBytes())
-        assertEquals("_ 0\n^ 1\n  3\nц 150\n", File(dir, "tokens.txt").readText())
+        val tokens = File(dir, "tokens.txt")
+        assertEquals("_ 0\n^ 1\n  3\nц 150\n", tokens.readText(), "the multi-codepoint aɪ symbol must be dropped")
         assertTrue(File(dir, ".verified").isFile)
+        assertEquals(null, PiperVoiceFiles.validateRuntime(File(dir, "${voice.id}.onnx"), tokens))
         assertEquals(100, progress.last())
         assertEquals(progress.sorted(), progress, "progress must never go backwards")
+    }
+
+    @Test
+    fun `prepareForRuntime repairs an old install without downloading`() {
+        val server = server()
+        val voice = voiceFor(server)
+        val dir = File(tempDir(), voice.id).apply { mkdirs() }
+        val model = File(dir, "${voice.id}.onnx")
+        val tokens = File(dir, "tokens.txt")
+        // Install as 3.27.1 left it: raw upstream model with no metadata and a
+        // tokens file that still carries the multi-codepoint symbol.
+        model.writeBytes(payload)
+        File(dir, "${voice.id}.onnx.json").writeBytes(json)
+        tokens.writeText("_ 0\n^ 1\n  3\nц 150\naɪ 161\n")
+        File(dir, ".verified").writeText(PiperVoiceFiles.markerText(voice))
+        assertTrue(PiperVoiceFiles.isInstalled(voice, dir), "old install must count as installed")
+        assertFalse(PiperOnnxMetadata.hasMetadata(model))
+        assertNotNull(PiperVoiceFiles.validateRuntime(model, tokens), "old files must fail the runtime guard")
+
+        assertTrue(PiperVoiceFiles.prepareForRuntime(voice, dir))
+
+        assertModelInstalled(model)
+        assertEquals(payload.size.toLong() + expectedPatch().size, model.length(), "size grows only by the metadata block")
+        assertEquals("_ 0\n^ 1\n  3\nц 150\n", tokens.readText())
+        assertEquals(null, PiperVoiceFiles.validateRuntime(model, tokens))
+        assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
+        assertEquals(0, server.requests.size, "repairing must not touch the network")
+
+        val patched = model.readBytes()
+        assertTrue(PiperVoiceFiles.prepareForRuntime(voice, dir), "second call is a no-op")
+        assertContentEquals(patched, model.readBytes(), "second call must not append metadata twice")
+    }
+
+    @Test
+    fun `runtime guard rejects what sherpa-onnx would abort on`() {
+        val dir = tempDir()
+        val model = File(dir, "ru_RU-test-medium.onnx")
+        val tokens = File(dir, "tokens.txt")
+        model.writeBytes(payload)
+        tokens.writeText("_ 0\n")
+
+        val noMetadata = assertNotNull(PiperVoiceFiles.validateRuntime(model, tokens))
+        assertTrue(noMetadata.contains("sample_rate"), noMetadata)
+
+        model.writeBytes(payload + expectedPatch())
+        assertEquals(null, PiperVoiceFiles.validateRuntime(model, tokens))
+        assertEquals(null, PiperVoiceFiles.validateRuntime(model, File(dir, "tokens-without-newline.txt").apply { writeText("a 0") }))
+
+        tokens.writeText("_ 0\naɪ 161\n")
+        assertTrue(PiperVoiceFiles.validateRuntime(model, tokens).orEmpty().isNotEmpty(), "multi-codepoint symbol must be rejected")
+        tokens.writeText("")
+        assertTrue(PiperVoiceFiles.validateRuntime(model, tokens).orEmpty().isNotEmpty(), "empty tokens must be rejected")
+        tokens.writeText("a 1 2\n")
+        assertTrue(PiperVoiceFiles.validateRuntime(model, tokens).orEmpty().isNotEmpty(), "non-integer id must be rejected")
+        tokens.writeText("ab 1\n")
+        assertTrue(PiperVoiceFiles.validateRuntime(model, tokens).orEmpty().isNotEmpty(), "two-character symbol must be rejected")
+        tokens.writeText("a x\n")
+        assertTrue(PiperVoiceFiles.validateRuntime(model, tokens).orEmpty().isNotEmpty(), "non-numeric id must be rejected")
+        assertTrue(PiperVoiceFiles.validateRuntime(File(dir, "missing.onnx"), tokens).orEmpty().isNotEmpty())
     }
 
     @Test
@@ -100,7 +181,7 @@ class PiperVoiceInstallTest {
         val outcome = PiperVoiceFiles.installDownloaded(voice, dir, PiperVoiceDownloader(), {})
 
         assertEquals(PiperInstallOutcome.Installed, outcome)
-        assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+        assertModelInstalled(File(dir, "${voice.id}.onnx"))
         val onnxRequests = server.requests.filter { it.path.endsWith(".onnx") }
         assertEquals(2, onnxRequests.size, "download must retry once: ${server.requests}")
         assertEquals(null, onnxRequests[0].range)
@@ -125,7 +206,7 @@ class PiperVoiceInstallTest {
         val range = assertNotNull(server.requests.first { it.path.endsWith(".onnx") }.range)
         assertEquals("bytes=$half-", range)
         assertEquals(payload.size.toLong() - half, server.bytesSent("/ru_RU-test-medium.onnx"))
-        assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+        assertModelInstalled(File(dir, "${voice.id}.onnx"))
     }
 
     @Test
@@ -140,7 +221,7 @@ class PiperVoiceInstallTest {
         val outcome = PiperVoiceFiles.installDownloaded(voice, dir, PiperVoiceDownloader(), {})
 
         assertEquals(PiperInstallOutcome.Installed, outcome)
-        assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+        assertModelInstalled(File(dir, "${voice.id}.onnx"))
         assertEquals(payload.size.toLong(), server.bytesSent("/ru_RU-test-medium.onnx"))
     }
 
@@ -170,7 +251,7 @@ class PiperVoiceInstallTest {
 
         assertEquals(PiperInstallOutcome.Installed, retried)
         assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
-        assertContentEquals(payload, File(dir, "${voice.id}.onnx").readBytes())
+        assertModelInstalled(File(dir, "${voice.id}.onnx"))
     }
 
     @Test
@@ -238,6 +319,7 @@ class PiperVoiceInstallTest {
         val dir = File(tempDir(), voice.id)
         assertEquals(PiperInstallOutcome.Installed, PiperVoiceFiles.installDownloaded(voice, dir, PiperVoiceDownloader(), {}))
         assertTrue(PiperVoiceFiles.isInstalled(voice, dir))
+        assertTrue(File(dir, "${voice.id}.onnx").length() > voice.sizeBytes, "the installed model is patched")
 
         File(dir, ".verified").delete()
         assertFalse(PiperVoiceFiles.isInstalled(voice, dir), "no marker means not installed")
@@ -252,6 +334,13 @@ class PiperVoiceInstallTest {
         val saved = onnx.readBytes()
         onnx.writeBytes(saved.copyOf(saved.size - 1))
         assertFalse(PiperVoiceFiles.isInstalled(voice, dir), "truncated model must not count")
+        onnx.writeBytes(saved)
+
+        // A raw upstream model (no metadata block) is still a valid install of 3.27.1.
+        onnx.writeBytes(payload)
+        assertTrue(PiperVoiceFiles.isInstalled(voice, dir), "raw model of the pinned size must still count")
+        onnx.writeBytes(payload.copyOf(payload.size - 1))
+        assertFalse(PiperVoiceFiles.isInstalled(voice, dir), "a model shorter than the pinned size must not count")
         onnx.writeBytes(saved)
 
         File(dir, "tokens.txt").delete()

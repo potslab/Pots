@@ -140,6 +140,11 @@ object PiperVoiceCatalog {
      * <id>` per line (a single space separator, so the space symbol's own line
      * starts with two spaces), in `phoneme_id_map` order. Generating from the
      * bundled irina JSON reproduces its tokens.txt byte for byte.
+     *
+     * Symbols longer than one UTF-16 code unit (`aɪ`, `aʊ`, `ɔɪ`, `eɪ`, `oʊ` —
+     * English vowel clusters in upstream 1.5.0 maps) are dropped: sherpa-onnx's
+     * `ReadPiperTokens` requires every symbol to be exactly one Unicode code
+     * point and calls `_Exit(-1)` on a longer one.
      */
     fun tokensFromPhonemeIdMap(json: String): String? {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
@@ -147,9 +152,10 @@ object PiperVoiceCatalog {
         if (map.isEmpty()) return null
         val out = StringBuilder()
         for ((symbol, value) in map) {
+            if (symbol.length != 1) continue
             val id = (value as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.intOrNull } ?: return null
             out.append(symbol).append(' ').append(id).append('\n')
         }
-        return out.toString()
+        return out.takeIf { it.isNotEmpty() }?.toString()
     }
 }
