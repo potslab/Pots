@@ -382,8 +382,7 @@ class HandsFreeController(
         stopAfterReply = false
         deferredReply = null
         speakResumesListening = true
-        speakJob?.cancel()
-        speakJob = null
+        silenceSpeech()
         elapsedCarryMs = 0L
         // The transcript is deliberately kept: the recognised text is already in
         // the composer, and the next session resets the flow anyway.
@@ -417,9 +416,7 @@ class HandsFreeController(
         _status.value = HandsFreeStatus.Idle
         // Закрытие режима — это и тишина: начавшаяся речь обрывается, а ещё
         // отложенный ответ запустит speakDeferredReply ниже.
-        speakJob?.cancel()
-        speakJob = null
-        textToSpeech?.stop()
+        silenceSpeech()
         finishSession()
         // Микрофон свободен — отложенный ответ диктовки звучит теперь.
         speakDeferredReply()
@@ -538,9 +535,7 @@ class HandsFreeController(
      */
     fun interrupt() {
         if (!isActive) return
-        textToSpeech?.stop()
-        speakJob?.cancel()
-        speakJob = null
+        silenceSpeech()
         _status.value = HandsFreeStatus.Listening
         listen()
     }
@@ -562,9 +557,7 @@ class HandsFreeController(
      */
     fun interruptAndListen() {
         if (!isSupported) return
-        speakJob?.cancel()
-        speakJob = null
-        textToSpeech?.stop()
+        silenceSpeech()
         stopSession()
         _error.value = null
         _status.value = HandsFreeStatus.Listening
@@ -581,8 +574,9 @@ class HandsFreeController(
                 return@launch
             }
             _error.value = null
-            textToSpeech?.stop()
             _status.value = HandsFreeStatus.Listening
+            // listen() первой глушит идущую речь: «Повторить» во время ответа
+            // не поднимает распознаватель поверх синтезатора.
             listen()
         }
     }
@@ -596,15 +590,16 @@ class HandsFreeController(
      */
     fun onAssistantReply(messageId: String, content: String) {
         if (!isActive || messageId == spokenMessageId) return
+        // Решение «читать ли ответ» принимается в момент его прихода — одно
+        // правило для диалога, ручной диктовки, паузы и ошибки: включённая
+        // позже «Озвучка» и пересдача того же id после resumeListening() старый
+        // ответ не читают.
+        spokenMessageId = messageId
         if (_status.value == HandsFreeStatus.Paused || _status.value == HandsFreeStatus.Error) {
             // Пауза и ошибка — микрофон закрыт намеренно: ни диалог, ни ручная
             // диктовка не начинают речь поверх паузы и не снимают её.
             return
         }
-        // Решение «читать ли ответ» принимается в момент его прихода — одно
-        // правило для диалога и ручной диктовки: включённая позже «Озвучка» не
-        // читает задним числом старый ответ.
-        spokenMessageId = messageId
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
             if (!manualMode && _status.value == HandsFreeStatus.Thinking) {
@@ -647,9 +642,10 @@ class HandsFreeController(
         // две секунды микрофон открылся бы поверх синтезатора.
         cancelNoMatchRetry()
         closeMicrophoneForSpeech()
+        // Прошлая речь обрывается до запуска новой: в динамике один голос.
+        silenceSpeech()
         speakResumesListening = resumeListening
         _status.value = HandsFreeStatus.Speaking
-        speakJob?.cancel()
         speakJob = scope.launch {
             try {
                 textToSpeech?.sayChunked(content.toSpeakableText(), true, true)
@@ -665,6 +661,9 @@ class HandsFreeController(
             }
             // Only continue when the agent was not interrupted meanwhile.
             if (_status.value == HandsFreeStatus.Speaking) {
+                // Речь закончилась своим ходом: задача больше не идущая, иначе
+                // listen() счёл бы её живой речью и отменил.
+                speakJob = null
                 val shouldStop = stopAfterReply || !speakResumesListening
                 stopAfterReply = false
                 if (shouldStop) {
@@ -677,11 +676,26 @@ class HandsFreeController(
         }
     }
 
-    /** Закрывает живую STT-сессию перед началом речи. */
+    /** Закрывает живую STT-сессию перед началом речи и снимает плашку. */
     private fun closeMicrophoneForSpeech() {
-        if (!capturing) return
-        stopSession()
+        if (capturing) stopSession()
+        // Плашка гаснет всегда, даже когда микрофон уже закрыт (фаза NoMatch
+        // или Error): её кнопки «Повторить»/«Заново» открывают микрофон, и во
+        // время речи их на экране быть не должно.
         _recording.value = null
+    }
+
+    /**
+     * Тишина: отменяет идущую речь и останавливает синтезатор.
+     *
+     * Одна точка для всех входов, открывающих микрофон ([listen] зовёт её
+     * первой), и для всех стоп-путей: пока синтезатор говорит, распознаватель
+     * не поднимается.
+     */
+    private fun silenceSpeech() {
+        speakJob?.cancel()
+        speakJob = null
+        textToSpeech?.stop()
     }
 
     /** Отложенный ответ диктовки звучит, как только микрофон отпущен. */
@@ -705,9 +719,7 @@ class HandsFreeController(
             // says Thinking (a reply that began speaking a moment ago), and the
             // chunk loop drops the rest of the answer through stopGeneration.
             deferredReply = null
-            textToSpeech?.stop()
-            speakJob?.cancel()
-            speakJob = null
+            silenceSpeech()
             if (_status.value == HandsFreeStatus.Speaking) {
                 if (speakResumesListening) {
                     _status.value = HandsFreeStatus.Listening
@@ -728,6 +740,10 @@ class HandsFreeController(
     private var elapsedCarryMs: Long = 0L
 
     private fun listen() {
+        // Один инвариант для всех входов: распознаватель не поднимается поверх
+        // живой речи. «Повторить», «Заново», «Продолжить», бар-ин и новая
+        // сессия сначала гасят синтезатор — до первого сэмпла.
+        silenceSpeech()
         val recognizer = speechToText ?: return
         // Новая сессия заменяет отложенное после «не расслышал» переоткрытие.
         cancelNoMatchRetry()
