@@ -211,15 +211,17 @@ class PotsVoiceModesTest {
     }
 
     @Test
-    fun `the top-bar button closes the other microphone owner before entering the loop`() {
-        assertEquals(PotsVoiceTopBarAction.StopNote, potsVoiceTopBarAction(PotsVoiceMode.Note, loopActive = false))
+    fun `the top-bar button switches a live dictation into the loop and leaves a running loop to its toggle`() {
+        assertEquals(PotsVoiceTopBarAction.StopNote, potsVoiceTopBarAction(PotsVoiceMode.Note, manualDictation = false))
+        // Владелец микрофона — фактический (ручная сессия контроллера), а не «петля активна».
         assertEquals(
-            PotsVoiceTopBarAction.FinishDictation,
-            potsVoiceTopBarAction(PotsVoiceMode.Dictation, loopActive = false),
+            PotsVoiceTopBarAction.SwitchDictationToHandsFree,
+            potsVoiceTopBarAction(PotsVoiceMode.Dictation, manualDictation = true),
         )
-        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Off, loopActive = false))
-        // Активную петлю закрывает сам toggle: здесь её трогать нельзя.
-        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.HandsFree, loopActive = true))
-        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Dictation, loopActive = true))
+        // Активную петлю закрывает её toggle: здесь её трогать нельзя.
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.HandsFree, manualDictation = false))
+        // Диктовка уже отправлена (sendNow): ручной сессии нет, чип ещё горит — кнопка только переключает петлю.
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Dictation, manualDictation = false))
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Off, manualDictation = false))
     }
 }

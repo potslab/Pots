@@ -1,8 +1,11 @@
 package com.pusios.pots.handsfree
 
 import com.pusios.pots.ui.chat.History
+import com.pusios.pots.ui.chat.PotsVoiceMode
+import com.pusios.pots.ui.chat.PotsVoiceTopBarAction
 import com.pusios.pots.ui.chat.ToolCallInfo
 import com.pusios.pots.ui.chat.finalSpokenReply
+import com.pusios.pots.ui.chat.potsVoiceTopBarAction
 import com.pusios.pots.ui.tts.PotsTextToSpeech
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
@@ -17,6 +20,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -1424,5 +1428,158 @@ class HandsFreeControllerTest {
         assertEquals(HandsFreeStatus.Idle, controller.status.value)
         assertTrue(!controller.isCapturing)
         assertEquals(1, stt.startCalls, "dictation has no microphone to reopen")
+    }
+
+    /**
+     * Двухсекундное окно «Не расслышал, повторите» не должно открывать микрофон
+     * посреди речи: ответ, пришедший в окно, говорит, а отложенный перезапуск
+     * сессии аннулируется. Иначе распознаватель снова слышит ассистента — тот же
+     * баг, что и в исходной жалобе.
+     */
+    @Test
+    fun aReplyDuringTheNoMatchNoticeDoesNotReopenTheMicrophoneMidSpeech() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = GatedTts()
+        val controller = controller(stt, tts)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onError(SpeechToTextError.NoMatch)
+        assertEquals(HandsFreeStatus.NoMatch, controller.status.value)
+        val startsBefore = stt.startCalls
+
+        controller.onAssistantReply("m1", "Ответ ассистента")
+        runCurrent()
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value)
+        assertFalse(controller.isCapturing)
+
+        // Окно NoMatch истекло, пока синтезатор ещё говорит.
+        advanceTimeBy(HandsFreeController.NO_MATCH_NOTICE_MS + 100)
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Speaking, controller.status.value, "the NoMatch retry must not fire while the voice speaks")
+        assertFalse(controller.isCapturing, "the microphone stays closed while the assistant talks")
+        assertEquals(startsBefore, stt.startCalls, "no recognition session is opened over the voice")
+
+        // Речь кончилась — теперь слушаем, и ровно одну новую сессию.
+        tts.gate.complete(Unit)
+        runCurrent()
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+        assertTrue(controller.isCapturing)
+        assertEquals(startsBefore + 1, stt.startCalls)
+    }
+
+    @Test
+    fun stoppingDuringTheNoMatchNoticeDoesNotReopenTheMicrophone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val controller = controller(stt)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onError(SpeechToTextError.NoMatch)
+
+        controller.stop()
+        advanceTimeBy(HandsFreeController.NO_MATCH_NOTICE_MS + 100)
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Idle, controller.status.value, "a stopped loop stays stopped")
+        assertFalse(controller.isCapturing)
+        assertEquals(1, stt.startCalls)
+    }
+
+    @Test
+    fun aReplyDuringAPausedDictationLeavesThePauseAlone() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("купить хлеб")
+        runCurrent()
+        controller.pauseListening()
+        runCurrent()
+        assertEquals(HandsFreeStatus.Paused, controller.status.value)
+        val startsBefore = stt.startCalls
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Paused, controller.status.value, "the pause survives a reply in manual dictation too")
+        assertTrue(tts.said.isEmpty(), "no speech while the user holds the dictation paused")
+        assertEquals(RecordingPhase.Paused, controller.recording.value?.phase, "the plate stays on screen")
+        assertEquals(startsBefore, stt.startCalls, "the microphone stays closed")
+
+        controller.finishListening()
+        runCurrent()
+        assertTrue(tts.said.isEmpty(), "the reply of a paused dictation is not read afterwards either")
+    }
+
+    /**
+     * Верхняя кнопка петли при живой ручной диктовке: одним нажатием закрыть
+     * диктовку и открыть петлю. Ровно один владелец микрофона, а отложенный
+     * ответ диктовки сбрасывается и не звучит поверх нового микрофона.
+     */
+    @Test
+    fun theTopBarLoopButtonTurnsLiveDictationIntoTheLoop() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("мой вопрос")
+        runCurrent()
+        controller.onAssistantReply("m1", "старый ответ")
+        assertEquals(1, stt.startCalls)
+
+        val action = potsVoiceTopBarAction(PotsVoiceMode.Dictation, manualDictation = controller.isManualMode)
+        assertEquals(PotsVoiceTopBarAction.SwitchDictationToHandsFree, action)
+        if (action == PotsVoiceTopBarAction.SwitchDictationToHandsFree) controller.stop()
+        controller.toggle()
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "one tap opens the loop")
+        assertTrue(controller.isCapturing, "the loop owns the microphone")
+        assertFalse(controller.isManualMode, "the manual session is closed")
+        assertEquals(2, stt.startCalls, "dictation session + exactly one loop session")
+
+        advanceTimeBy(HandsFreeController.NO_MATCH_NOTICE_MS * 2)
+        runCurrent()
+        assertTrue(tts.said.isEmpty(), "the deferred dictation answer never speaks over the new microphone")
+        assertEquals(HandsFreeStatus.Listening, controller.status.value)
+    }
+
+    @Test
+    fun aReplyArrivingWhileReadAloudIsOffStaysSilentWhenItTurnsOnLater() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.setSpeechOutputEnabled(false)
+        controller.startManual()
+        runCurrent()
+        controller.onAssistantReply("m1", "ответ")
+        controller.setSpeechOutputEnabled(true)
+        controller.finishListening()
+        runCurrent()
+
+        assertTrue(tts.said.isEmpty(), "the read-aloud decision is made when the reply arrives, same as in the dialogue")
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+    }
+
+    @Test
+    fun silentHandsFreeStillListensAfterTheReply() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val controller = controller(stt, tts)
+        controller.setSpeechOutputEnabled(false)
+        controller.start()
+        runCurrent()
+        stt.lastListener?.onResult("привет")
+        runCurrent()
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Listening, controller.status.value, "the loop keeps listening without reading")
+        assertTrue(tts.said.isEmpty())
+        assertEquals(2, stt.startCalls)
     }
 }

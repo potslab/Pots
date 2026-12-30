@@ -1338,14 +1338,20 @@ private fun ChatModeScreen(
                                 // microphone opens.
                                 val wasActive = handsFreeStatus != HandsFreeStatus.Idle
                                 // Микрофон один: если его сейчас держит заметка или
-                                // ручная диктовка на площадке, штатно закрываем их
-                                // до открытия петли (заметка сохраняется, текст
-                                // диктовки остаётся в поле) — иначе два владельца
-                                // спорят за одну сессию распознавания, а подсветка
-                                // площадки расходится с верхней кнопкой.
-                                when (potsVoiceTopBarAction(voiceState.mode, loopActive = wasActive)) {
+                                // ручная диктовка, штатно закрываем её до открытия
+                                // петли. Ручная диктовка живёт на том же
+                                // контроллере, поэтому определяется по его
+                                // isManualMode, а не по статусу: stop() снимает
+                                // сессию (текст остаётся, отложенный ответ
+                                // сбрасывается), и toggle() ниже один раз
+                                // открывает петлю — одно нажатие, один владелец.
+                                val topBarAction = potsVoiceTopBarAction(
+                                    mode = voiceState.mode,
+                                    manualDictation = handsFree.isManualMode,
+                                )
+                                when (topBarAction) {
                                     PotsVoiceTopBarAction.StopNote -> voiceNotes?.stop()
-                                    PotsVoiceTopBarAction.FinishDictation -> handsFree.finishListening()
+                                    PotsVoiceTopBarAction.SwitchDictationToHandsFree -> handsFree.stop()
                                     PotsVoiceTopBarAction.None -> Unit
                                 }
                                 textToSpeech?.stop()
@@ -1354,7 +1360,11 @@ private fun ChatModeScreen(
                                 // Keep the platform's active-mode highlight in step
                                 // with the top bar button.
                                 voiceState = voiceState.copy(
-                                    mode = if (wasActive) PotsVoiceMode.Off else PotsVoiceMode.HandsFree,
+                                    mode = if (topBarAction == PotsVoiceTopBarAction.SwitchDictationToHandsFree || !wasActive) {
+                                        PotsVoiceMode.HandsFree
+                                    } else {
+                                        PotsVoiceMode.Off
+                                    },
                                 )
                             }
                         }

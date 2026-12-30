@@ -113,23 +113,25 @@ fun potsVoiceNoteFailed(state: PotsVoiceState, reason: String): PotsVoiceTransit
 )
 
 /**
- * Что верхняя кнопка голосового режима делает с микрофоном до переключения петли.
+ * Что верхняя кнопка петли делает с другим владельцем микрофона до переключения.
  *
- * Верхняя кнопка и чипы площадки делят один микрофон с распознавателем. Входя в
- * петлю (она ещё не активна), кнопка сначала штатно закрывает другого владельца:
- * заметка сохраняется ([StopNote]), текст диктовки остаётся в поле
- * ([FinishDictation]). Активную петлю закрывает сам toggle — её здесь не трогаем,
- * иначе кнопка останавливала бы и сразу заново открывала петлю.
+ * Владелец определяется по фактическому микрофону ([manualDictation] —
+ * `HandsFreeController.isManualMode`), а не по «петля активна»: ручная диктовка
+ * живёт на том же контроллере, и по одному статусу её от петли не отличить.
+ * Заметка закрывается штатно и сохраняется ([StopNote]); ручная диктовка
+ * закрывается через `stop()` (текст остаётся в поле, отложенный ответ
+ * сбрасывается), и тогда `toggle()` один раз открывает петлю — отложенный ответ
+ * не звучит поверх нового микрофона. Активную петлю закрывает её собственный
+ * toggle, её здесь не трогаем.
  */
 enum class PotsVoiceTopBarAction {
     None,
     StopNote,
-    FinishDictation,
+    SwitchDictationToHandsFree,
 }
 
-fun potsVoiceTopBarAction(mode: PotsVoiceMode, loopActive: Boolean): PotsVoiceTopBarAction = when {
-    loopActive -> PotsVoiceTopBarAction.None
+fun potsVoiceTopBarAction(mode: PotsVoiceMode, manualDictation: Boolean): PotsVoiceTopBarAction = when {
     mode == PotsVoiceMode.Note -> PotsVoiceTopBarAction.StopNote
-    mode == PotsVoiceMode.Dictation -> PotsVoiceTopBarAction.FinishDictation
+    manualDictation -> PotsVoiceTopBarAction.SwitchDictationToHandsFree
     else -> PotsVoiceTopBarAction.None
 }

@@ -211,6 +211,17 @@ class HandsFreeController(
 
     private var speakJob: Job? = null
     private var listenWatchdog: Job? = null
+
+    /**
+     * Отложенное переоткрытие микрофона после «не расслышал» (двухсекундное окно
+     * [NO_MATCH_NOTICE_MS]).
+     *
+     * Живёт, только пока фаза [HandsFreeStatus.NoMatch]: речь, пауза, стоп и
+     * любая новая сессия его отменяют. Иначе таймер сработал бы посреди речи
+     * ассистента и открыл распознаватель поверх синтезатора — микрофон снова
+     * услышал бы собственный голос.
+     */
+    private var noMatchRetry: Job? = null
     private var spokenMessageId: String? = null
     private var stopAfterReply: Boolean = false
     private var sessionId = 0
@@ -436,6 +447,7 @@ class HandsFreeController(
         // while the user believes the microphone is closed.
         listenWatchdog?.cancel()
         listenWatchdog = null
+        cancelNoMatchRetry()
         sessionId++
         capturing = false
         runCatching { speechToText?.cancel() }
@@ -584,29 +596,18 @@ class HandsFreeController(
      */
     fun onAssistantReply(messageId: String, content: String) {
         if (!isActive || messageId == spokenMessageId) return
-        if (manualMode) {
-            // Ручная диктовка — не разговор: микрофон захватывает речь
-            // пользователя, и озвучка поверх записи не начинается. Ответ не
-            // теряется: он звучит, когда запись закончилась штатно, либо сразу,
-            // если микрофон уже закрыт («Отправить сейчас»).
-            if (!speechOutputEnabled) return
-            spokenMessageId = messageId
-            if (capturing) {
-                deferredReply = content
-            } else {
-                speakReply(content, resumeListening = false)
-            }
-            return
-        }
         if (_status.value == HandsFreeStatus.Paused || _status.value == HandsFreeStatus.Error) {
-            // Пауза и ошибка — микрофон закрыт намеренно: озвучка не говорит
-            // поверх паузы и не открывает микрофон в обход неё.
+            // Пауза и ошибка — микрофон закрыт намеренно: ни диалог, ни ручная
+            // диктовка не начинают речь поверх паузы и не снимают её.
             return
         }
+        // Решение «читать ли ответ» принимается в момент его прихода — одно
+        // правило для диалога и ручной диктовки: включённая позже «Озвучка» не
+        // читает задним числом старый ответ.
         spokenMessageId = messageId
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
-            if (_status.value == HandsFreeStatus.Thinking) {
+            if (!manualMode && _status.value == HandsFreeStatus.Thinking) {
                 val shouldStop = stopAfterReply
                 stopAfterReply = false
                 if (shouldStop) {
@@ -615,6 +616,18 @@ class HandsFreeController(
                     _status.value = HandsFreeStatus.Listening
                     listen()
                 }
+            }
+            return
+        }
+        if (manualMode) {
+            // Ручная диктовка — не разговор: микрофон захватывает речь
+            // пользователя, и озвучка поверх записи не начинается. Ответ не
+            // теряется: он звучит, когда запись закончилась штатно, либо сразу,
+            // если микрофон уже закрыт («Отправить сейчас»).
+            if (capturing) {
+                deferredReply = content
+            } else {
+                speakReply(content, resumeListening = false)
             }
             return
         }
@@ -630,6 +643,9 @@ class HandsFreeController(
      * микрофон сам не открывается.
      */
     private fun speakReply(content: String, resumeListening: Boolean) {
+        // Отложенное «не расслышал → снова слушаю» гасится до речи: иначе через
+        // две секунды микрофон открылся бы поверх синтезатора.
+        cancelNoMatchRetry()
         closeMicrophoneForSpeech()
         speakResumesListening = resumeListening
         _status.value = HandsFreeStatus.Speaking
@@ -713,6 +729,8 @@ class HandsFreeController(
 
     private fun listen() {
         val recognizer = speechToText ?: return
+        // Новая сессия заменяет отложенное после «не расслышал» переоткрытие.
+        cancelNoMatchRetry()
         // A new id invalidates the callbacks of the session that is being replaced.
         val id = ++sessionId
         // Whether this session's engine measures the room itself and reports
@@ -867,12 +885,14 @@ class HandsFreeController(
         capturing = false
         _error.value = error
         updateRecording { it.copy(phase = RecordingPhase.Error, level = 0f, error = error) }
+        cancelNoMatchRetry()
         if (error == SpeechToTextError.NoMatch) {
             _status.value = HandsFreeStatus.NoMatch
             val id = sessionId
-            scope.launch {
+            noMatchRetry = scope.launch {
                 delay(NO_MATCH_NOTICE_MS)
-                if (id == sessionId) {
+                if (id == sessionId && _status.value == HandsFreeStatus.NoMatch) {
+                    noMatchRetry = null
                     _status.value = HandsFreeStatus.Listening
                     listen()
                 }
@@ -880,6 +900,12 @@ class HandsFreeController(
         } else {
             _status.value = HandsFreeStatus.Error
         }
+    }
+
+    /** Гасит отложенное после [SpeechToTextError.NoMatch] переоткрытие микрофона. */
+    private fun cancelNoMatchRetry() {
+        noMatchRetry?.cancel()
+        noMatchRetry = null
     }
 
     /**
@@ -917,6 +943,7 @@ class HandsFreeController(
     private fun stopSession() {
         listenWatchdog?.cancel()
         listenWatchdog = null
+        cancelNoMatchRetry()
         sessionId++
         capturing = false
         // A dead recognition service throws from cancel() (block 8: the mode
@@ -934,6 +961,7 @@ class HandsFreeController(
     private fun finishSession() {
         listenWatchdog?.cancel()
         listenWatchdog = null
+        cancelNoMatchRetry()
         capturing = false
         runCatching { speechToText?.stop() }
     }
