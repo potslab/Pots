@@ -602,8 +602,11 @@ class HandsFreeController(
         }
         if (!speechOutputEnabled) {
             // Silent hands-free: the reply is on screen, the loop keeps listening.
-            if (!manualMode && _status.value == HandsFreeStatus.Thinking) {
-                val shouldStop = stopAfterReply
+            // Ручная диктовка после «Отправить сейчас» тоже в Thinking, но её
+            // микрофон закрыт и сессия закончена: без stop() фаза висела бы
+            // вечно (живая диктовка сюда не попадает — у неё Listening).
+            if (_status.value == HandsFreeStatus.Thinking) {
+                val shouldStop = stopAfterReply || manualMode
                 stopAfterReply = false
                 if (shouldStop) {
                     stop()

@@ -1365,6 +1365,45 @@ class HandsFreeControllerTest {
     }
 
     /**
+     * Тот же ход при выключенной «Озвучке»: ответ не читается, но ручная
+     * сессия после «Отправить сейчас» закрывается, а не висит вечно в Thinking.
+     */
+    @Test
+    fun aSilentReplyAfterManualSendClosesTheSessionInsteadOfHangingInThinking() = runTest(testDispatcher) {
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val submitted = mutableListOf<String>()
+        val controller = controller(stt, tts, onSubmit = { submitted += it })
+        controller.startManual()
+        runCurrent()
+        stt.lastListener?.onPartial("мой вопрос")
+        runCurrent()
+        controller.setSpeechOutputEnabled(false)
+
+        controller.sendNow("мой вопрос")
+        runCurrent()
+        assertEquals(HandsFreeStatus.Thinking, controller.status.value)
+        assertEquals(1, stt.startCalls, "the microphone is closed by sendNow")
+
+        controller.onAssistantReply("m1", "ответ")
+        runCurrent()
+
+        assertEquals(HandsFreeStatus.Idle, controller.status.value, "the silent reply closes the finished dictation")
+        assertFalse(controller.isActive)
+        assertFalse(controller.isManualMode, "the manual mode is released with the session")
+        assertTrue(tts.said.isEmpty(), "read-aloud is off")
+        assertEquals(1, stt.startCalls, "the closed dictation never reopens the microphone")
+
+        // Следующий ответ с включённой «Озвучкой» тоже не воскрешает петлю.
+        controller.setSpeechOutputEnabled(true)
+        controller.onAssistantReply("m2", "второй ответ")
+        runCurrent()
+        assertEquals(HandsFreeStatus.Idle, controller.status.value)
+        assertTrue(tts.said.isEmpty())
+        assertEquals(1, stt.startCalls)
+    }
+
+    /**
      * Два ответа подряд: новый голос отменяет предыдущий, и отменённая речь не
      * смеет открыть микрофон посреди новой.
      */
