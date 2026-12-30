@@ -172,7 +172,8 @@ class PiperTextToSpeech internal constructor(
             // Bundled voices still need their assets copied to a real path
             // (sherpa-onnx is called with assetManager = null); downloaded
             // voices are already files in files/piper/<id>/.
-            val voiceDir = if (PiperVoices.isBundled(context, voiceId)) {
+            val bundled = PiperVoices.isBundled(context, voiceId)
+            val voiceDir = if (bundled) {
                 PiperVoices.installBundled(context, voiceId)
             } else if (PiperVoices.isInstalled(context, voiceId)) {
                 PiperVoices.dir(context, voiceId)
@@ -181,6 +182,19 @@ class PiperTextToSpeech internal constructor(
             }
             if (voiceDir == null) {
                 Log.w(TAG, "piper voice not available: $voiceId")
+                return null
+            }
+            if (!bundled && !PiperVoices.prepareForRuntime(context, voiceId)) {
+                Log.w(TAG, "piper voice files could not be prepared: $voiceId")
+                return null
+            }
+            val modelFile = File(voiceDir, "$voiceId.onnx")
+            val tokensFile = File(voiceDir, "tokens.txt")
+            // sherpa-onnx _Exit(-1)s the whole process on a model without
+            // sample_rate/n_speakers metadata or a token symbol longer than
+            // one code point; refusing the files here keeps the app alive.
+            PiperVoiceFiles.validateRuntime(modelFile, tokensFile)?.let { reason ->
+                Log.w(TAG, "piper voice files are not loadable ($voiceId): $reason")
                 return null
             }
             return try {
@@ -193,10 +207,10 @@ class PiperTextToSpeech internal constructor(
                     config = OfflineTtsConfig(
                         model = OfflineTtsModelConfig(
                             vits = OfflineTtsVitsModelConfig(
-                                model = File(voiceDir, "$voiceId.onnx").absolutePath,
+                                model = modelFile.absolutePath,
                                 // Pre-phonemized input: no lexicon needed; the
                                 // tokens file still maps phoneme ids.
-                                tokens = File(voiceDir, "tokens.txt").absolutePath,
+                                tokens = tokensFile.absolutePath,
                             ),
                             numThreads = 2,
                         ),

@@ -215,11 +215,27 @@ object PiperVoiceFiles {
         val markerText = runCatching { marker.readText() }.getOrNull() ?: return false
         if (markerText.trimEnd() != markerText(voice).trimEnd()) return false
         val onnx = onnxFile(dir, voice.id)
-        if (!onnx.isFile || onnx.length() != voice.sizeBytes) return false
         val json = onnxJsonFile(dir, voice.id)
         if (!json.isFile || json.length() != voice.jsonSizeBytes) return false
+        if (!isModelOnDisk(onnx, voice, json)) return false
         val tokens = tokensFile(dir)
         return tokens.isFile && tokens.length() > 0
+    }
+
+    /**
+     * A raw model is trusted through the `.verified` marker (its digest was
+     * checked at install time). A patched model is the raw model plus the
+     * metadata block derived from its own json, so the appended bytes are
+     * compared exactly — a truncated or foreign file is not "installed".
+     */
+    private fun isModelOnDisk(onnx: File, voice: PiperVoice, json: File): Boolean {
+        if (!onnx.isFile) return false
+        val length = onnx.length()
+        if (length == voice.sizeBytes) return true
+        if (length < voice.sizeBytes || length > voice.sizeBytes + PiperOnnxMetadata.MAX_BYTES) return false
+        val jsonText = runCatching { json.readText() }.getOrNull() ?: return false
+        val entries = PiperOnnxMetadata.entriesFromJson(jsonText) ?: return false
+        return PiperOnnxMetadata.endsWithPatch(onnx, PiperOnnxMetadata.patchBytes(entries))
     }
 
     /**
@@ -238,7 +254,7 @@ object PiperVoiceFiles {
         markerFile(dir).delete()
         val total = voice.totalBytes
         val onnx = onnxFile(dir, voice.id)
-        if (onnx.isFile && onnx.length() == voice.sizeBytes && sha256Of(onnx) == voice.onnxSha256) {
+        if (isReusableModel(onnx, voice)) {
             onProgress(((voice.sizeBytes * 100L) / total).toInt().coerceIn(0, 100))
         } else {
             onnx.delete()
@@ -270,6 +286,8 @@ object PiperVoiceFiles {
             if (!ok) return failureOutcome(dir, downloader)
         }
         val jsonText = runCatching { json.readText() }.getOrNull() ?: return cleanupFailed(dir)
+        val entries = PiperOnnxMetadata.entriesFromJson(jsonText) ?: return cleanupFailed(dir)
+        if (!PiperOnnxMetadata.injectMetadata(onnx, entries)) return cleanupFailed(dir)
         val tokensText = PiperVoiceCatalog.tokensFromPhonemeIdMap(jsonText) ?: return cleanupFailed(dir)
         val tokensPart = File(dir, "$TOKENS_FILE.part")
         if (runCatching { tokensPart.writeText(tokensText) }.isFailure) return cleanupFailed(dir)
@@ -281,12 +299,77 @@ object PiperVoiceFiles {
         return PiperInstallOutcome.Installed
     }
 
+    /**
+     * Brings an already installed voice up to what sherpa-onnx needs without
+     * downloading anything: appends the `metadata_props` the upstream export
+     * lacks and regenerates `tokens.txt` with single-codepoint symbols only.
+     * Idempotent and cheap (a ~70 byte append, a 6 KB json read) — a voice
+     * that is already patched is left untouched, so old installs are repaired
+     * on the first utterance instead of being re-downloaded.
+     */
+    fun prepareForRuntime(voice: PiperVoice, dir: File): Boolean {
+        val onnx = onnxFile(dir, voice.id)
+        val json = onnxJsonFile(dir, voice.id)
+        if (!onnx.isFile || !json.isFile) return false
+        val jsonText = runCatching { json.readText() }.getOrNull() ?: return false
+        val entries = PiperOnnxMetadata.entriesFromJson(jsonText) ?: return false
+        if (!PiperOnnxMetadata.injectMetadata(onnx, entries)) return false
+        val tokensText = PiperVoiceCatalog.tokensFromPhonemeIdMap(jsonText) ?: return false
+        val tokens = tokensFile(dir)
+        if (tokens.isFile && runCatching { tokens.readText() }.getOrNull() == tokensText) return true
+        val tokensPart = File(dir, "$TOKENS_FILE.part")
+        if (runCatching { tokensPart.writeText(tokensText) }.isFailure) return false
+        return replaceFile(tokensPart, tokens)
+    }
+
+    /**
+     * Why sherpa-onnx would kill the process on these files, or null when
+     * they are loadable. The runtime calls `_Exit(-1)` — unreachable from
+     * Kotlin — when the model has no `sample_rate`/`n_speakers` metadata
+     * (`offline-tts-vits-model.cc`) or when a token symbol is not exactly one
+     * Unicode code point (`ReadPiperTokens`). The files are therefore checked
+     * before the factory is called, and a bad voice is skipped with a log
+     * line instead of taking the app down.
+     */
+    fun validateRuntime(onnx: File, tokens: File): String? {
+        if (!onnx.isFile) return "model file missing"
+        if (!PiperOnnxMetadata.hasMetadata(onnx, PiperOnnxMetadata.SAMPLE_RATE_KEY)) {
+            return "model has no ${PiperOnnxMetadata.SAMPLE_RATE_KEY} metadata"
+        }
+        if (!PiperOnnxMetadata.hasMetadata(onnx, PiperOnnxMetadata.N_SPEAKERS_KEY)) {
+            return "model has no ${PiperOnnxMetadata.N_SPEAKERS_KEY} metadata"
+        }
+        val text = runCatching { tokens.readText() }.getOrNull() ?: return "tokens.txt unreadable"
+        val lines = text.trimEnd('\n').split('\n')
+        if (lines.isEmpty() || (lines.size == 1 && lines[0].isEmpty())) return "tokens.txt is empty"
+        for (line in lines) {
+            if (line.length < 3 || line[1] != ' ') return "tokens.txt has a malformed line"
+            if (line[0].isSurrogate()) return "tokens.txt has a multi-codepoint symbol"
+            if (line.substring(2).toIntOrNull() == null) return "tokens.txt has a non-integer id"
+        }
+        return null
+    }
+
     /** Removes a downloaded voice from disk. */
     fun delete(dir: File) {
         if (dir.exists()) dir.deleteRecursively()
     }
 
     fun sha256Of(file: File): String = sha256File(file)
+
+    /** A raw model matching the pinned digest, or that same model already patched with metadata. */
+    private fun isReusableModel(onnx: File, voice: PiperVoice): Boolean {
+        if (!onnx.isFile) return false
+        val length = onnx.length()
+        return when {
+            length == voice.sizeBytes -> sha256File(onnx) == voice.onnxSha256
+
+            length > voice.sizeBytes && length <= voice.sizeBytes + PiperOnnxMetadata.MAX_BYTES ->
+                sha256File(onnx, voice.sizeBytes) == voice.onnxSha256
+
+            else -> false
+        }
+    }
 
     private fun failureOutcome(dir: File, downloader: PiperVoiceDownloader): PiperInstallOutcome {
         if (!downloader.cancelRequested) return PiperInstallOutcome.Failed
@@ -300,14 +383,16 @@ object PiperVoiceFiles {
     }
 }
 
-private fun sha256File(file: File): String {
+private fun sha256File(file: File, limitBytes: Long = Long.MAX_VALUE): String {
     val digest = MessageDigest.getInstance("SHA-256")
+    var left = limitBytes
     file.inputStream().use { ins ->
         val buf = ByteArray(64 * 1024)
-        while (true) {
-            val n = ins.read(buf)
+        while (left > 0) {
+            val n = ins.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (n < 0) break
             digest.update(buf, 0, n)
+            left -= n
         }
     }
     val bytes = digest.digest()

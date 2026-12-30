@@ -144,6 +144,30 @@ class PiperVoiceCatalogTest {
     }
 
     @Test
+    fun `tokens generation drops symbols longer than one code point`() {
+        val json = """
+            {
+              "phoneme_id_map": {
+                "_": [0],
+                "a": [14],
+                "aɪ": [161],
+                "oʊ": [165],
+                "ц": [150]
+              }
+            }
+        """.trimIndent()
+
+        val tokens = assertNotNull(PiperVoiceCatalog.tokensFromPhonemeIdMap(json))
+
+        assertEquals("_ 0\na 14\nц 150\n", tokens)
+    }
+
+    @Test
+    fun `a map with only multi-codepoint symbols yields no tokens`() {
+        assertNull(PiperVoiceCatalog.tokensFromPhonemeIdMap("""{"phoneme_id_map":{"aɪ":[161],"oʊ":[165]}}"""))
+    }
+
+    @Test
     fun `tokens generation rejects json without a usable phoneme_id_map`() {
         assertNull(PiperVoiceCatalog.tokensFromPhonemeIdMap("not json"))
         assertNull(PiperVoiceCatalog.tokensFromPhonemeIdMap("{}"))

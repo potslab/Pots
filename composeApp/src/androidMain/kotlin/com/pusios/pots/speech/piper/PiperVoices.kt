@@ -72,6 +72,18 @@ internal object PiperVoices {
     /** The voice that actually speaks: [selectedId] when installed, else the built-in irina. */
     fun effectiveVoiceId(ctx: Context, selectedId: String): String? = PiperVoiceCatalog.effectiveVoiceId(selectedId) { id -> isInstalled(ctx, id) }
 
+    /**
+     * Makes an installed voice's files loadable by sherpa-onnx — metadata
+     * appended to the model, `tokens.txt` with single-codepoint symbols only.
+     * Bundled voices ship ready files; downloaded ones are repaired in place
+     * without re-downloading (see [PiperVoiceFiles.prepareForRuntime]).
+     */
+    fun prepareForRuntime(ctx: Context, id: String): Boolean {
+        val voice = find(id) ?: return false
+        if (voice.bundled) return true
+        return PiperVoiceFiles.prepareForRuntime(voice, dir(ctx, id))
+    }
+
     /** True when there is room for the download plus the reserve. */
     fun freeSpaceCheck(ctx: Context, voice: PiperVoice): Boolean = PiperVoiceFiles.hasEnoughSpace(ctx.filesDir.usableSpace, voice)
 

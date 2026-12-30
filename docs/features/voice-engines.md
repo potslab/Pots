@@ -1,6 +1,11 @@
 # Voice engines (Piper TTS + Vosk/neural STT)
 
-**Last verified:** 2026-12-29 (3.27.1: Piper voice `.onnx` digests are the Hugging Face LFS content SHA-256 (`x-linked-etag`), not the `x-xet-hash` storage hash — every 63 MB download used to fail checksum verification; a checksum failure now has its own settings message instead of the network one. 3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; Piper voices — all five Russian voices in the catalog, per-voice download/verify/tokens, selection and fallback; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
+**Last verified:** 2026-12-30 (3.27.2: downloaded Piper voices no longer kill
+the process — `PiperOnnxMetadata` appends the `metadata_props` (`sample_rate`,
+`n_speakers`, `language`, `comment`) upstream 1.5.0 exports lack, `tokens.txt`
+drops multi-codepoint symbols (`aɪ`, `aʊ`, `ɔɪ`, `eɪ`, `oʊ`), old installs are
+repaired in place by `prepareForRuntime`, and a fail-closed `validateRuntime`
+check runs before `OfflineTts`; 3.27.1: Piper voice `.onnx` digests are the Hugging Face LFS content SHA-256 (`x-linked-etag`), not the `x-xet-hash` storage hash — every 63 MB download used to fail checksum verification; a checksum failure now has its own settings message instead of the network one. 3.27: default TTS engine is Piper, Cloud is opt-in and its default model is `gpt-4o-mini-tts`; cloud TTS — provider/model/voice pickers, on-demand catalogs, `CloudTextToSpeech` synthesis through the media providers; Piper voices — all five Russian voices in the catalog, per-voice download/verify/tokens, selection and fallback; 3.26: GigaAM v4 quality fix — 30 s windows, 1.2 s pause cut, speech-run predicate, decode worker thread)
 
 Pots speaks and listens out of the box, offline, on Android. Two bundled
 engines make that possible: **Piper** synthesizes the voice (Ирина is built
@@ -92,6 +97,60 @@ same generator over the bundled irina json reproduces its `tokens.txt` byte
 for byte (verified by `PiperBundledTokensTest`), which is how the format was
 pinned. The 166-entry maps of the upstream voices need their own tokens, not
 irina's.
+
+**Symbols longer than one UTF-16 code unit are dropped.** The upstream 1.5.0
+maps carry five English vowel clusters (`aɪ`, `aʊ`, `ɔɪ`, `eɪ`, `oʊ`,
+`vowel_clusters`); sherpa-onnx's `ReadPiperTokens` requires every symbol to
+be exactly one Unicode code point and otherwise calls `_Exit(-1)` — the whole
+process dies and no Kotlin exception can catch it. Filtering them leaves
+161 tokens for denis (`PiperDenisTokensTest`); irina's 151 single-codepoint
+symbols are unaffected.
+
+**Upstream models carry no ONNX metadata.** sherpa-onnx reads `sample_rate`
+and `n_speakers` from the model's protobuf `metadata_props` and calls
+`_Exit(-1)` when they are missing (`offline-tts-vits-model.cc: 'sample_rate'
+does not exist in the metadata`). The bundled irina export (piper 1.0.0) has
+them; the upstream 1.5.0 exports (denis, dmitri, natasha, ruslan) have no
+metadata at all, which killed the app on the first utterance and on the
+"Прослушать голос" test. `PiperOnnxMetadata`
+(`jvmShared/.../speech/piper/PiperOnnxMetadata.kt`) appends the `metadata_props`
+entries (field 14 of `ModelProto`, reused protobuf: tag `0x72`, varint length,
+key field 1, value field 2) to the end of `$id.onnx` — protobuf allows
+repeated fields anywhere, so the 63 MB graph is not re-serialized:
+
+| entry | source in `onnx.json` |
+|---|---|
+| `sample_rate` | `audio.sample_rate` (22050) |
+| `n_speakers` | `num_speakers` (1) |
+| `language` | `language.name_english` (`Russian`) |
+| `comment` | `piper` |
+
+`installDownloaded` injects them after the checksum check and before the
+`.verified` marker; `isInstalled` accepts a patched model whose size is
+`sizeBytes` + the metadata block only when the tail matches the block derived
+from its own json (a raw model of exactly `sizeBytes` still counts — that is
+what 3.27.1 installed). **Already installed voices are repaired in place**
+without re-downloading: `PiperVoices.prepareForRuntime` →
+`PiperVoiceFiles.prepareForRuntime` runs before the engine is created
+(`PiperTextToSpeech.ensureEngine`), appends the metadata only when
+`sample_rate` is absent (a ~70-byte append, atomic `.meta.part` rename) and
+regenerates `tokens.txt` (skipped when the bytes are already identical). The
+`language` entry is `Russian`, the same value irina's metadata carries and
+that `piperPhonemizeText` already accepts for the `ru` espeak voice, so no
+language normalisation is needed.
+
+Before the factory call the files are checked fail-closed by
+`PiperVoiceFiles.validateRuntime`: the model bytes must contain `sample_rate`
+and `n_speakers`, and `tokens.txt` must be non-empty with every line being
+`<one code unit><space><integer>`. Anything else is logged with `Log.w` and
+the engine returns `null` (the usual «voice not available» path) instead of
+calling into sherpa-onnx and losing the process.
+
+Irina (bundled) and the downloaded voices were validated on the host with
+sherpa-onnx 2.0.4 (Python wheel, same version as the vendored AAR): the raw
+denis model aborts with `EXIT=255` on missing metadata and on the `aɪ` token
+line, while the patched model plus filtered tokens initialise the engine
+(`sample_rate: 22050, num_speakers: 1`).
 
 `PiperTts.shared(context, voiceId)` resolves the effective voice (chosen if
 installed, otherwise irina) and caches one engine per voice id. The engine
@@ -208,16 +267,22 @@ companion device) is synthesized with Piper as well, falling back to the
 system engine if Piper fails. Cloud is deliberately different: an unconfigured
 or failed cloud voice is **not** replaced by another voice.
 
-**Not verified on a physical device in 3.27:** downloading a real 63 MB voice
-from Hugging Face over HTTPS, loading a downloaded voice through sherpa-onnx
-on Android, and hearing the synthesized audio are covered by unit tests with a
-local test server and by the Kotlin compile/APK build only. The pinned
-upstream json sizes and SHA-256 values were verified against Hugging Face on
+**Not verified on a physical device in 3.27/3.27.2:** downloading a real
+63 MB voice from Hugging Face over HTTPS and hearing the synthesized audio on
+the phone are covered by unit tests (a local test server with tiny models) and
+by the Kotlin compile/APK build only — the device run is not permitted for
+these tasks. The 3.27.2 metadata/tokens fix was verified on the host against
+the real `ru_RU-denis-medium.onnx` with sherpa-onnx 2.0.4 (same version as the
+vendored AAR): the raw model aborts with `EXIT=255`, the model patched by
+`PiperOnnxMetadata` plus the 161-line `tokens.txt` initialises
+(`sample_rate: 22050, num_speakers: 1`), while a full synthesis through the
+Python wheel needs a phoneme path the app does not use. The pinned upstream
+json sizes and SHA-256 values were verified against Hugging Face on
 2026-12-28 (the five json files fetched and hashed), and the onnx sizes by
 `Content-Length`/`x-linked-size`; the onnx digests were taken from the task's
 verified catalog. The format of generated tokens matches the bundled file
-byte for byte, but the first real device download remains the acceptance
-step.
+byte for byte. The first real device utterance with a downloaded voice remains
+the acceptance step for the owner.
 
 ## Speech recognition (STT)
 
@@ -388,7 +453,8 @@ redistribution of the Android build.
 | `composeApp/src/androidMain/.../speech/piper/PiperTextToSpeech.kt` | Piper engine: sherpa-onnx + phonemizer + audio streaming (`StreamingCallback` must stay an explicit class for JNI), shared per voice id with fallback |
 | `composeApp/src/androidMain/.../speech/piper/PiperVoices.kt` | Device owner of Piper voices: bundled assets copy, installed check, download state, delete |
 | `composeApp/src/commonMain/.../speech/piper/PiperVoice.kt` | Catalog of the five Russian voices (pinned URLs/sizes/SHA-256), `tokens.txt` generator, effective-voice fallback |
-| `composeApp/src/jvmShared/.../speech/piper/PiperVoiceFiles.kt` | Resumable downloader + atomic verified install (`.part` → sha256 → rename, marker last, tokens from json) |
+| `composeApp/src/jvmShared/.../speech/piper/PiperVoiceFiles.kt` | Resumable downloader + atomic verified install (`.part` → sha256 → metadata → tokens → marker last), `prepareForRuntime` repair of old installs, `validateRuntime` fail-closed guard before sherpa-onnx |
+| `composeApp/src/jvmShared/.../speech/piper/PiperOnnxMetadata.kt` | Protobuf `metadata_props` append (`sample_rate`, `n_speakers`, `language`, `comment`) for upstream Piper exports without metadata |
 | `composeApp/src/commonMain/.../ui/settings/PiperVoiceSection.kt` | Piper voice list UI (statuses, download/cancel/retry/delete, test, fallback notice) + expect hooks |
 | `composeApp/src/androidMain/.../ui/settings/PiperVoiceSection.android.kt` | Android actuals: options from disk, download on a background thread, cancel, delete |
 | `composeApp/proguard-rules.pro` | Keep rules for sherpa-onnx, piper-phonemize and the streaming callback |
