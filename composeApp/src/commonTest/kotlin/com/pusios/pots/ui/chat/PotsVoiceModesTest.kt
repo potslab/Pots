@@ -209,4 +209,45 @@ class PotsVoiceModesTest {
         assertEquals(off, update.state)
         assertTrue(update.effects.isEmpty())
     }
+
+    /**
+     * Петля, запущенная в обход площадки (assist-жест/QS-плитка), живёт при
+     * `mode == Off`: чип заметки/диктовки обязан сначала закрыть её, иначе
+     * откроется второй микрофон на том же распознавателе.
+     */
+    @Test
+    fun `a loop started off the platform is closed before a chip opens another microphone`() {
+        for (target in listOf(PotsVoiceMode.Note, PotsVoiceMode.Dictation, PotsVoiceMode.HandsFree)) {
+            val transition = potsVoiceSelect(
+                PotsVoiceState(mode = PotsVoiceMode.Off),
+                target,
+                noteAvailable = true,
+                loopActive = true,
+            )
+            assertEquals(target, transition.state.mode, "target $target")
+            assertEquals(
+                listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.OpenMicrophone),
+                transition.effects,
+                "target $target",
+            )
+        }
+
+        val idle = potsVoiceSelect(PotsVoiceState(mode = PotsVoiceMode.Off), PotsVoiceMode.Note, noteAvailable = true)
+        assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), idle.effects, "no loop — just open the microphone")
+    }
+
+    @Test
+    fun `the top-bar button switches a live dictation into the loop and leaves a running loop to its toggle`() {
+        assertEquals(PotsVoiceTopBarAction.StopNote, potsVoiceTopBarAction(PotsVoiceMode.Note, manualDictation = false))
+        // Владелец микрофона — фактический (ручная сессия контроллера), а не «петля активна».
+        assertEquals(
+            PotsVoiceTopBarAction.SwitchDictationToHandsFree,
+            potsVoiceTopBarAction(PotsVoiceMode.Dictation, manualDictation = true),
+        )
+        // Активную петлю закрывает её toggle: здесь её трогать нельзя.
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.HandsFree, manualDictation = false))
+        // Диктовка уже отправлена (sendNow): ручной сессии нет, чип ещё горит — кнопка только переключает петлю.
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Dictation, manualDictation = false))
+        assertEquals(PotsVoiceTopBarAction.None, potsVoiceTopBarAction(PotsVoiceMode.Off, manualDictation = false))
+    }
 }

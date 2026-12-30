@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.chat
 
+import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 
 /**
@@ -48,11 +49,17 @@ fun potsVoiceSelect(
     state: PotsVoiceState,
     target: PotsVoiceMode,
     noteAvailable: Boolean,
+    /**
+     * Микрофон уже занят петлёй, запущенной в обход площадки (assist-жест,
+     * QS-плитка): чип её не показывает (`mode == Off`), но закрыть её перед
+     * открытием своего микрофона всё равно нужно.
+     */
+    loopActive: Boolean = false,
 ): PotsVoiceTransition {
     if (target == PotsVoiceMode.Note && !noteAvailable) {
         return PotsVoiceTransition(state, listOf(PotsVoiceEffect.UnavailableNoteRecorder))
     }
-    val closing = if (state.mode == PotsVoiceMode.Off) {
+    val closing = if (state.mode == PotsVoiceMode.Off && !loopActive) {
         emptyList()
     } else {
         listOf(PotsVoiceEffect.CloseMicrophone)
@@ -111,3 +118,60 @@ fun potsVoiceNoteFailed(state: PotsVoiceState, reason: String): PotsVoiceTransit
     state = state.copy(mode = PotsVoiceMode.Off, noteError = reason),
     effects = listOf(PotsVoiceEffect.CloseMicrophone),
 )
+
+/**
+ * Что верхняя кнопка петли делает с другим владельцем микрофона до переключения.
+ *
+ * Владелец определяется по фактическому микрофону ([manualDictation] —
+ * `HandsFreeController.isManualMode`), а не по «петля активна»: ручная диктовка
+ * живёт на том же контроллере, и по одному статусу её от петли не отличить.
+ * Заметка закрывается штатно и сохраняется ([StopNote]); ручная диктовка
+ * закрывается через `stop()` (текст остаётся в поле, отложенный ответ
+ * сбрасывается), и тогда `toggle()` один раз открывает петлю — отложенный ответ
+ * не звучит поверх нового микрофона. Активную петлю закрывает её собственный
+ * toggle, её здесь не трогаем.
+ */
+enum class PotsVoiceTopBarAction {
+    None,
+    StopNote,
+    SwitchDictationToHandsFree,
+}
+
+fun potsVoiceTopBarAction(mode: PotsVoiceMode, manualDictation: Boolean): PotsVoiceTopBarAction = when {
+    mode == PotsVoiceMode.Note -> PotsVoiceTopBarAction.StopNote
+    manualDictation -> PotsVoiceTopBarAction.SwitchDictationToHandsFree
+    else -> PotsVoiceTopBarAction.None
+}
+
+/**
+ * Освобождает микрофон у фактического владельца перед сменой чипа.
+ *
+ * Исполняет [PotsVoiceEffect.CloseMicrophone] по факту, а не по прошлому чипу:
+ * петля могла быть запущена в обход площадки (assist-жест/QS-плитка) при
+ * `mode == Off`, а ручная диктовка живёт на том же [HandsFreeController], что и
+ * петля, — `isManualMode` отличает её от разговора.
+ *
+ * Переход в другой микрофон ([opening]) — не «конец диктовки»: ручная сессия
+ * гасится через [HandsFreeController.stop] (текст остаётся в поле, отложенный
+ * ответ сбрасывается). Иначе `finishListening()` начал бы говорить отложенный
+ * ответ уже поверх нового владельца (заметки) и хвостом речи увёл бы общий
+ * распознаватель из-под него. Закрытие в Off — штатный конец диктовки: микрофон
+ * свободен, и отложенный ответ звучит.
+ */
+internal fun closePotsVoiceMicrophone(
+    opening: Boolean,
+    handsFree: HandsFreeController,
+    noteRecording: Boolean,
+    stopNote: () -> Unit,
+) {
+    if (noteRecording) {
+        stopNote()
+        return
+    }
+    when {
+        handsFree.isManualMode ->
+            if (opening) handsFree.stop() else handsFree.finishListening()
+
+        handsFree.isActive -> handsFree.stop()
+    }
+}
