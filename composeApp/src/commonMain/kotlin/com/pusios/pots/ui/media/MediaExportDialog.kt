@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -52,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.pusios.pots.media.captureVideoFrame
 import com.pusios.pots.ui.handCursor
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +87,38 @@ internal fun MediaExportDialog(
     onPickRegion: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        MediaExportDialogContent(
+            layers = layers,
+            region = region,
+            loadImageBytes = loadImageBytes,
+            onSave = onSave,
+            onAskModel = onAskModel,
+            onPickRegion = onPickRegion,
+            onDismiss = onDismiss,
+            modifier = Modifier.fillMaxHeight(0.95f).widthIn(max = 420.dp).overlayEscape(onDismiss),
+        )
+    }
+}
+
+/**
+ * The dialog's content, separable from the `Dialog` host for the layout tests
+ * of W9: it renders inside a sized `Box` like any other `*Content` composable.
+ */
+@Composable
+internal fun MediaExportDialogContent(
+    layers: List<CanvasLayer>,
+    region: ExportScope.Region?,
+    loadImageBytes: suspend (ImageLayer) -> ByteArray?,
+    onSave: (ImageBitmap) -> Unit,
+    onAskModel: () -> Unit,
+    onPickRegion: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val measurer = rememberTextMeasurer()
     val fonts = rememberCanvasFonts()
     // The screen's density, not 1: the renderer takes positions in px and boxes
@@ -97,8 +133,8 @@ internal fun MediaExportDialog(
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var rendering by remember { mutableStateOf(true) }
 
-    // Decoding the sources once per layer list: a switch of background or scope
-    // must not re-read the files.
+    // Decoding the sources once per layer list: a switch of background or
+    // scope must not re-read the files.
     LaunchedEffect(layers) {
         framesReady = false
         frames = withContext(Dispatchers.Default) { exportFrames(layers, loadImageBytes) }
@@ -130,186 +166,184 @@ internal fun MediaExportDialog(
         rendering = false
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.widthIn(max = 360.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-        ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Экспорт",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp).handCursor()) {
-                        Icon(Icons.Filled.Close, contentDescription = "Закрыть", modifier = Modifier.size(18.dp))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExportChoice(
-                        label = "Весь канвас",
-                        selected = !regionMode,
-                        modifier = Modifier.weight(1f),
-                    ) { regionMode = false }
-                    ExportChoice(
-                        label = "Выделенная область",
-                        selected = regionMode,
-                        modifier = Modifier.weight(1f),
-                    ) { if (region != null) regionMode = true else onPickRegion() }
-                }
-                Spacer(Modifier.height(12.dp))
-
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Фон",
+                    "Экспорт",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp).handCursor()) {
+                    Icon(Icons.Filled.Close, contentDescription = "Закрыть", modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExportChoice(
+                    label = "Весь канвас",
+                    selected = !regionMode,
+                    modifier = Modifier.weight(1f),
+                ) { regionMode = false }
+                ExportChoice(
+                    label = "Выделенная область",
+                    selected = regionMode,
+                    modifier = Modifier.weight(1f),
+                ) { if (region != null) regionMode = true else onPickRegion() }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Фон",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ExportChoice(
+                    label = "Прозрачный",
+                    selected = backgroundIndex == 0,
+                    modifier = Modifier.weight(1f),
+                    swatch = { CheckerSwatch() },
+                ) { backgroundIndex = 0 }
+                ExportChoice(
+                    label = "Тёмный",
+                    selected = backgroundIndex == 1,
+                    modifier = Modifier.weight(1f),
+                    swatch = { SolidSwatch(EXPORT_DARK_BACKGROUND) },
+                ) { backgroundIndex = 1 }
+                ExportChoice(
+                    label = "Светлый",
+                    selected = backgroundIndex == 2,
+                    modifier = Modifier.weight(1f),
+                    swatch = { SolidSwatch(EXPORT_LIGHT_BACKGROUND) },
+                ) { backgroundIndex = 2 }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(206.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                // The checkerboard is UI only: it says «this area is
+                // transparent», it is not part of the file.
+                if (background == null) Checkerboard(Modifier.fillMaxSize())
+                val preview = bitmap
+                when {
+                    regionMode && region == null -> Text(
+                        "Область не выделена",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    preview != null -> Image(
+                        bitmap = preview,
+                        contentDescription = "Превью экспорта",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(8.dp),
+                    )
+
+                    rendering -> CircularProgressIndicator(Modifier.size(28.dp))
+
+                    else -> Text(
+                        "Нечего сохранять: в кадре нет видимого содержимого",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val size = bitmap?.let { it.width.toString() + " × " + it.height } ?: "—"
+                Text(
+                    size + " · PNG",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExportChoice(
-                        label = "Прозрачный",
-                        selected = backgroundIndex == 0,
-                        modifier = Modifier.weight(1f),
-                        swatch = { CheckerSwatch() },
-                    ) { backgroundIndex = 0 }
-                    ExportChoice(
-                        label = "Тёмный",
-                        selected = backgroundIndex == 1,
-                        modifier = Modifier.weight(1f),
-                        swatch = { SolidSwatch(EXPORT_DARK_BACKGROUND) },
-                    ) { backgroundIndex = 1 }
-                    ExportChoice(
-                        label = "Светлый",
-                        selected = backgroundIndex == 2,
-                        modifier = Modifier.weight(1f),
-                        swatch = { SolidSwatch(EXPORT_LIGHT_BACKGROUND) },
-                    ) { backgroundIndex = 2 }
-                }
-                Spacer(Modifier.height(12.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(206.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // The checkerboard is UI only: it says «this area is
-                    // transparent», it is not part of the file.
-                    if (background == null) Checkerboard(Modifier.fillMaxSize())
-                    val preview = bitmap
-                    when {
-                        regionMode && region == null -> Text(
-                            "Область не выделена",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        preview != null -> Image(
-                            bitmap = preview,
-                            contentDescription = "Превью экспорта",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().padding(8.dp),
-                        )
-
-                        rendering -> CircularProgressIndicator(Modifier.size(28.dp))
-
-                        else -> Text(
-                            "Нечего сохранять: в кадре нет видимого содержимого",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val size = bitmap?.let { it.width.toString() + " × " + it.height } ?: "—"
+                if (background == null) {
                     Text(
-                        size + " · PNG",
+                        "альфа",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
                     )
-                    if (background == null) {
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            if (regionMode && region == null) {
+                TextButton(onClick = onPickRegion, modifier = Modifier.fillMaxWidth()) {
+                    Text("Выделить область на канвасе")
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .handCursor()
+                        .clickable(enabled = bitmap != null) { bitmap?.let(onSave) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Row(
+                        Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            "альфа",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "Сохранить в галерею",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-
-                if (regionMode && region == null) {
-                    TextButton(onClick = onPickRegion, modifier = Modifier.fillMaxWidth()) {
-                        Text("Выделить область на канвасе")
-                    }
-                } else {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .handCursor()
-                            .clickable(enabled = bitmap != null) { bitmap?.let(onSave) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                // The same picture, one step further: the model path renders
+                // the annotation in and an opaque background under it, and the
+                // prompt screen shows exactly what will be sent.
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .handCursor()
+                        .clickable(enabled = bitmap != null) { onAskModel() },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(
+                        Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Сохранить в галерею",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Спросить модель по канвасу",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
                     }
-                    // The same picture, one step further: the model path renders
-                    // the annotation in and an opaque background under it, and the
-                    // prompt screen shows exactly what will be sent.
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .handCursor()
-                            .clickable(enabled = bitmap != null) { onAskModel() },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Row(
-                            Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Спросить модель по канвасу",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-                    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                        Text("Отмена")
-                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("Отмена")
                 }
             }
         }

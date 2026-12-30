@@ -7,17 +7,22 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +31,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +52,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.FlipToFront
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MovieFilter
@@ -88,11 +97,17 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -173,10 +188,23 @@ internal fun MediaCanvas(
     onMakeClip: (AudioLayer) -> Unit,
     onEditImage: (ImageLayer) -> Unit,
     onEditVideo: (VideoLayer) -> Unit,
-    /** A tap on a text layer opens the text editor (the card's rule: tap = edit). */
+    /** A tap on a text layer selects it; a second tap (or a double tap) opens the editor. */
     onEditText: (TextLayer) -> Unit = {},
     /** Width factor of a text layer's box, from the «уже»/«шире» chips. */
     onTextWidth: (String, Float) -> Unit = { _, _ -> },
+    /** The layer whose text editor is open: a second tap on it re-opens the editor. */
+    editingTextId: String? = null,
+    /** Gesture transaction of a layer drag (plan W2): one undo record per gesture. */
+    onTransformStart: (String) -> Unit = {},
+    onTransformEnd: () -> Unit = {},
+    /** The mode decides the empty-state text (plan W11). */
+    mode: MediaMode = MediaMode.Image,
+    /** The failed generation of this session: the §8 card on the canvas (plan W12). */
+    generationError: MediaGenerationErrorUi? = null,
+    onRetryGeneration: (String) -> Unit = {},
+    onDismissGenerationError: (String) -> Unit = {},
+    onAnotherModel: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
     /** Non-null while the draw mode is on: the active tool and where its strokes go. */
     draw: DrawSurface? = null,
     /**
@@ -214,6 +242,9 @@ internal fun MediaCanvas(
     // One filtered list for every pass (shadows, renderer, overlay): a hidden
     // layer is not composed, so it can neither draw nor take a tap.
     val visibleLayers = layers.visibleLayers()
+    // Stable display names («Картинка 1», «Текст: …»): the same ones the layers
+    // panel shows, so a screen reader names a layer the user can find there.
+    val layerTitles = remember(layers) { layers.layerTitles() }
 
     // A finished stroke never changes, so its Path is built once per layer list
     // change and reused by every frame; the draw pass does not rebuild 20 paths
@@ -345,6 +376,7 @@ internal fun MediaCanvas(
             CanvasLayerOverlay(
                 layer = layer,
                 box = canvasLayerBox(layer, frames[layer.id], measurer, fonts),
+                title = layerTitles[layer.id].orEmpty(),
                 // Draw mode and the region tool show no selection: the finger
                 // inks or frames, and a border left over from before would read
                 // as a target to hit.
@@ -357,18 +389,37 @@ internal fun MediaCanvas(
                 onMove = onMove,
                 onRotate = onRotate,
                 onScale = onScale,
+                onTransformStart = onTransformStart,
+                onTransformEnd = onTransformEnd,
             )
         }
 
         if (pendingJobs.isNotEmpty()) {
             Row(Modifier.align(Alignment.Center)) {
                 pendingJobs.forEach { job ->
-                    GenerationSkeleton(job, Modifier.padding(8.dp))
+                    GenerationSkeleton(job, onOpenHistory = onOpenHistory, modifier = Modifier.padding(8.dp))
                 }
             }
         }
 
-        if (layers.isEmpty() && pendingJobs.isEmpty()) {
+        // The §8 error card takes the placeholder's place (plan W12): what
+        // failed, which prompt, and the three ways out.
+        val errorCard = generationError?.takeIf { layers.isEmpty() && pendingJobs.isEmpty() }
+        if (errorCard != null) {
+            Box(Modifier.align(Alignment.Center).padding(24.dp), contentAlignment = Alignment.Center) {
+                MediaCanvasErrorCard(
+                    error = errorCard,
+                    onRetry = { onRetryGeneration(errorCard.jobId) },
+                    onAnotherModel = onAnotherModel,
+                    onDismiss = { onDismissGenerationError(errorCard.jobId) },
+                )
+            }
+        } else if (layers.isEmpty() && pendingJobs.isEmpty()) {
+            val emptyText = when (mode) {
+                MediaMode.Image -> "Опиши картинку и нажми «Создать»"
+                MediaMode.Video -> "Опиши ролик и нажми «Создать»"
+                MediaMode.Audio -> "Опиши звук или озвучь текст"
+            }
             Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                     Icon(
@@ -379,15 +430,41 @@ internal fun MediaCanvas(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Сгенерируй первое изображение или видео",
+                        emptyText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("studioEmptyState"),
                     )
-                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+
+        // Recenter (plan W4, §6.2): only while the view is moved or zoomed.
+        val moved = canvasScale != 1f || canvasOffset != Offset.Zero
+        if (moved) {
+            val percent = (canvasScale * 100).roundToInt()
+            Surface(
+                onClick = onRecenter,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(44.dp)
+                    .handCursor()
+                    .semantics {
+                        contentDescription = "Сбросить масштаб и положение, $percent%"
+                        role = Role.Button
+                    },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(MediaRecenterIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     Text(
-                        "Опиши идею внизу и нажми кнопку со звёздочками",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "$percent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
                     )
                 }
             }
@@ -480,6 +557,16 @@ internal fun MediaCanvas(
             LayerToolbarCloud(
                 actions = actions,
                 layout = plan,
+                // «Наверх»/«Вниз» live in the overflow only (plan W5): the row
+                // actions and the geometry plan of t_869c0cf9 stay unchanged.
+                extras = listOf(
+                    LayerToolbarAction(Icons.Filled.KeyboardDoubleArrowUp, "Наверх", MaterialTheme.colorScheme.onSurface) {
+                        onAction(selectedLayer.id, CanvasAction.ToTop)
+                    },
+                    LayerToolbarAction(Icons.Filled.KeyboardDoubleArrowDown, "Вниз", MaterialTheme.colorScheme.onSurface) {
+                        onAction(selectedLayer.id, CanvasAction.ToBottom)
+                    },
+                ),
                 modifier = Modifier.offset { IntOffset(placement.x.roundToInt(), placement.y.roundToInt()) },
             )
         }
@@ -525,41 +612,53 @@ private suspend fun PointerInputScope.drawPointerInput(
         fun toCanvas(position: Offset): Offset = (position - pan.value) / pxPerUnit.value
 
         var inking = surface.tool == DrawTool.Brush
+        var erasing = !inking
         if (inking) {
             onCurrentStroke(CurrentStroke(listOf(toCanvas(down.position)), surface.colorArgb, surface.widthPx))
         } else {
+            surface.onEraseStart()
             surface.onErase(toCanvas(down.position))
         }
         down.consume()
 
         var pinching = false
-        while (true) {
-            val event = awaitPointerEvent()
-            if (event.changes.count { it.pressed } >= 2) {
-                if (inking) {
-                    // Second finger: this is a pinch, not a stroke. The half-drawn
-                    // line is dropped rather than committed with a straight jump.
-                    onCurrentStroke(null)
-                    inking = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.changes.count { it.pressed } >= 2) {
+                    if (inking) {
+                        // Second finger: this is a pinch, not a stroke. The half-drawn
+                        // line is dropped rather than committed with a straight jump.
+                        onCurrentStroke(null)
+                        inking = false
+                    }
+                    if (erasing) {
+                        // The eraser gesture is over: the erase record is closed and
+                        // the rest of the pinch pans and zooms.
+                        erasing = false
+                        surface.onEraseEnd()
+                    }
+                    pinching = true
+                    val zoom = event.calculateZoom()
+                    val panChange = event.calculatePan()
+                    if (zoom != 1f || panChange != Offset.Zero) onTransform(zoom, panChange)
+                    event.changes.forEach { if (it.pressed) it.consume() }
+                    continue
                 }
-                pinching = true
-                val zoom = event.calculateZoom()
-                val panChange = event.calculatePan()
-                if (zoom != 1f || panChange != Offset.Zero) onTransform(zoom, panChange)
-                event.changes.forEach { if (it.pressed) it.consume() }
-                continue
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                change.consume()
+                if (pinching) continue
+                val point = toCanvas(change.position)
+                if (inking) {
+                    val stroke = currentStroke() ?: continue
+                    onCurrentStroke(stroke.copy(points = stroke.points.withThinnedPoint(point)))
+                } else {
+                    surface.onErase(point)
+                }
             }
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) break
-            change.consume()
-            if (pinching) continue
-            val point = toCanvas(change.position)
-            if (inking) {
-                val stroke = currentStroke() ?: continue
-                onCurrentStroke(stroke.copy(points = stroke.points.withThinnedPoint(point)))
-            } else {
-                surface.onErase(point)
-            }
+        } finally {
+            if (erasing) surface.onEraseEnd()
         }
 
         val finished = currentStroke()
@@ -735,10 +834,12 @@ private fun Modifier.layerBox(
         alpha = layer.transform.opacity,
     )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CanvasLayerOverlay(
     layer: CanvasLayer,
     box: Size,
+    title: String,
     selected: Boolean,
     canvasScale: Float,
     canvasOffset: Offset,
@@ -749,6 +850,8 @@ private fun CanvasLayerOverlay(
     onMove: (String, Float, Float) -> Unit,
     onRotate: (String, Float) -> Unit,
     onScale: (String, Float) -> Unit,
+    onTransformStart: (String) -> Unit = {},
+    onTransformEnd: () -> Unit = {},
 ) {
     // A hidden layer keeps its data and its place in the draw order; it just
     // is not composited.
@@ -757,6 +860,19 @@ private fun CanvasLayerOverlay(
     val media = layer as? MediaLayer
     val url = media?.url
     val local = media?.localPath
+    // Audio cards never transform (plan W8, OQ-5): no drag, zoom or rotation —
+    // the card's own player buttons take the pointer.
+    val transformEnabled = interactive && layer !is AudioLayer
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val kindNoun = when (layer) {
+        is AudioLayer -> "Аудио-элемент"
+        is VideoLayer -> "Видео-элемент"
+        is ImageLayer -> "Изображение"
+        is TextLayer -> "Текст"
+        is StrokeLayer -> "Штрих"
+        is ArrowLayer -> "Стрелка"
+    }
     Box(
         Modifier
             .layerBox(layer, box, canvasScale, canvasOffset)
@@ -784,34 +900,66 @@ private fun CanvasLayerOverlay(
                     Modifier
                 } else {
                     Modifier
-                        .pointerInput(layer.id) {
-                            detectTransformGestures { _, pan, zoom, rotation ->
-                                // A stroke's position is in canvas units, every
-                                // other layer's is in px: one px of drag has to
-                                // move a stroke by 1/density units, or it runs
-                                // away from the finger on a dense screen.
-                                val unit = if (layer is StrokeLayer) 1f / density else 1f
-                                onMove(layer.id, pan.x * unit, pan.y * unit)
-                                if (zoom != 1f) onScale(layer.id, zoom)
-                                if (rotation != 0f) onRotate(layer.id, rotation)
-                            }
-                        }
+                        .hoverable(interaction)
+                        .then(
+                            if (hovered) Modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), CanvasCardShape) else Modifier,
+                        )
+                        .then(
+                            if (transformEnabled) {
+                                Modifier.pointerInput(layer.id) {
+                                    // One undo record per gesture (plan W2): the view
+                                    // model opens it on the first down and closes it
+                                    // when the gesture ends or the system cancels it.
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        onTransformStart(layer.id)
+                                        try {
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                // A stroke's position is in canvas units, every
+                                                // other layer's is in px: one px of drag has to
+                                                // move a stroke by 1/density units, or it runs
+                                                // away from the finger on a dense screen.
+                                                val unit = if (layer is StrokeLayer) 1f / density else 1f
+                                                val pan = event.calculatePan()
+                                                val zoom = event.calculateZoom()
+                                                val rotation = event.calculateRotation()
+                                                if (pan != Offset.Zero) onMove(layer.id, pan.x * unit, pan.y * unit)
+                                                if (zoom != 1f) onScale(layer.id, zoom)
+                                                if (rotation != 0f) onRotate(layer.id, rotation)
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } while (event.changes.any { it.pressed })
+                                        } finally {
+                                            onTransformEnd()
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .semantics {
-                            contentDescription = when (layer) {
-                                is AudioLayer -> "Аудио-элемент"
-                                is VideoLayer -> "Видео-элемент"
-                                is ImageLayer -> "Изображение"
-                                is TextLayer -> "Текст"
-                                is StrokeLayer -> "Штрих"
-                                is ArrowLayer -> "Стрелка"
-                            }
+                            contentDescription = "$kindNoun: $title"
+                            role = Role.Button
+                            this.selected = selected
+                            stateDescription = if (layer.transform.visible) "видим" else "скрыт"
                         }
-                        // Tap = select, except for a text layer: a tap on it
-                        // opens the editor (the card's rule — the caret lives
-                        // in the input field).
-                        .clickable(role = Role.Button) {
-                            if (layer is TextLayer) onEditText(layer) else onSelect()
-                        }
+                        .handCursor()
+                        // Tap = select. A text layer: a tap on the selected one or a
+                        // double tap opens the editor (plan W3).
+                        .then(
+                            if (layer is TextLayer) {
+                                Modifier.combinedClickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { if (selected) onEditText(layer) else onSelect() },
+                                    onDoubleClick = { onEditText(layer) },
+                                )
+                            } else {
+                                Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onSelect)
+                            },
+                        )
                 },
             ),
     ) {
@@ -968,6 +1116,8 @@ internal fun LayerToolbarCloud(
     actions: List<LayerToolbarAction>,
     layout: LayerToolbarLayout,
     modifier: Modifier = Modifier,
+    /** Actions that never take a slot in the rows: they are always in the «…» menu. */
+    extras: List<LayerToolbarAction> = emptyList(),
 ) {
     Surface(
         modifier = modifier,
@@ -990,8 +1140,8 @@ internal fun LayerToolbarCloud(
                         val action = actions[index]
                         ToolbarIconButton(action.icon, action.label, action.tint, action.onClick)
                     }
-                    if (rowIndex == layout.rows.lastIndex && layout.overflow.isNotEmpty()) {
-                        ToolbarOverflowButton(actions, layout.overflow)
+                    if (rowIndex == layout.rows.lastIndex && (layout.overflow.isNotEmpty() || extras.isNotEmpty())) {
+                        ToolbarOverflowButton(actions, layout.overflow, extras)
                     }
                 }
             }
@@ -1003,13 +1153,13 @@ internal fun LayerToolbarCloud(
 private fun ToolbarOverflowButton(
     actions: List<LayerToolbarAction>,
     overflow: List<Int>,
+    extras: List<LayerToolbarAction> = emptyList(),
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
         ToolbarIconButton(Icons.Filled.MoreHoriz, "Ещё действия", MaterialTheme.colorScheme.onSurface) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            overflow.forEach { index ->
-                val action = actions[index]
+            (overflow.map { actions[it] } + extras).forEach { action ->
                 DropdownMenuItem(
                     text = { Text(action.label, style = MaterialTheme.typography.bodyMedium) },
                     leadingIcon = { Icon(action.icon, contentDescription = null, tint = action.tint) },
@@ -1017,6 +1167,7 @@ private fun ToolbarOverflowButton(
                         open = false
                         action.onClick()
                     },
+                    modifier = Modifier.heightIn(min = 48.dp).handCursor(),
                 )
             }
         }
@@ -1039,28 +1190,33 @@ private fun ToolbarIconButton(
 
 /** Skeleton card standing in for a result that is still generating. */
 @Composable
-private fun GenerationSkeleton(job: MediaJobState, modifier: Modifier = Modifier) {
+private fun GenerationSkeleton(job: MediaJobState, onOpenHistory: () -> Unit = {}, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition()
     val alpha by transition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.9f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
     )
+    val modelLabel = job.model?.takeIf { it.isNotBlank() }?.let { com.pusios.pots.media.modelDisplayName(it) }
     Surface(
-        modifier = modifier.size(width = (CANVAS_ELEMENT_SIZE_DP * 0.8).dp, height = (CANVAS_ELEMENT_SIZE_DP * 0.6).dp),
+        onClick = onOpenHistory,
+        modifier = modifier
+            .size(width = (CANVAS_ELEMENT_SIZE_DP * 0.8).dp, height = (CANVAS_ELEMENT_SIZE_DP * 0.6).dp)
+            .handCursor()
+            .semantics { role = Role.Button },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha),
         tonalElevation = 2.dp,
     ) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Text(
-                job.model ?: "Генерация…",
+                text = if (modelLabel != null) "Создаю: $modelLabel…" else "Создаю…",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Создаю…",
+                "Открыть журнал",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1070,4 +1226,88 @@ private fun GenerationSkeleton(job: MediaJobState, modifier: Modifier = Modifier
             )
         }
     }
+}
+
+/**
+ * The §8 generation error card (plan W12): title, detail, category and the
+ * prompt preview — «видно, что именно не удалось» — with three ways out:
+ * retry (same idempotency key), another model, hide.
+ */
+@Composable
+internal fun MediaCanvasErrorCard(
+    error: MediaGenerationErrorUi,
+    onRetry: () -> Unit,
+    onAnotherModel: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.widthIn(max = 380.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        tonalElevation = 4.dp,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(MediaErrorIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    error.info.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                error.info.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            val categoryLabel = mediaErrorCategoryLabel(error.info.category)
+            if (categoryLabel.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    categoryLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            if (error.promptPreview.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        error.promptPreview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 44.dp).handCursor()) { Text("Повторить") }
+                TextButton(onClick = onAnotherModel, modifier = Modifier.heightIn(min = 44.dp).handCursor()) { Text("Другая модель") }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 44.dp).handCursor()) { Text("Скрыть") }
+            }
+        }
+    }
+}
+
+/** The Russian label of a §8 error category; an unknown one adds no line. */
+internal fun mediaErrorCategoryLabel(category: com.pusios.pots.media.MediaErrorCategory): String = when (category) {
+    com.pusios.pots.media.MediaErrorCategory.Network -> "Сеть"
+    com.pusios.pots.media.MediaErrorCategory.Provider -> "Сервис"
+    com.pusios.pots.media.MediaErrorCategory.Limits -> "Лимиты"
+    com.pusios.pots.media.MediaErrorCategory.Key -> "Ключ доступа"
+    com.pusios.pots.media.MediaErrorCategory.Parameters -> "Параметры запроса"
+    com.pusios.pots.media.MediaErrorCategory.File -> "Файл"
+    com.pusios.pots.media.MediaErrorCategory.Tool -> "Инструмент"
+    com.pusios.pots.media.MediaErrorCategory.Storage -> "Хранилище"
+    com.pusios.pots.media.MediaErrorCategory.Other -> ""
 }

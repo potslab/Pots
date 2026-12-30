@@ -388,4 +388,35 @@ class MediaCanvasToolbarUiTest {
         assertTrue(CanvasToolbarButtonSize >= 44.dp)
         assertEquals(48.dp, CanvasToolbarButtonSize)
     }
+
+    @Test
+    fun `ordering actions ToTop and ToBottom live in the overflow menu`() = runComposeUiTest {
+        setContent { CanvasHarness(listOf(textLayer()), "t1", viewportWidth = 360, viewportHeight = 600) }
+        waitForIdle()
+
+        onNodeWithContentDescription("Ещё действия").performClick()
+        waitForIdle()
+        onNodeWithText("Наверх").performClick()
+        waitForIdle()
+        assertEquals(listOf("t1" to CanvasAction.ToTop), callbacks.actions)
+
+        onNodeWithContentDescription("Ещё действия").performClick()
+        waitForIdle()
+        onNodeWithText("Вниз").performClick()
+        waitForIdle()
+        assertEquals(listOf("t1" to CanvasAction.ToTop, "t1" to CanvasAction.ToBottom), callbacks.actions)
+    }
+
+    @Test
+    fun `every toolbar button and the overflow trigger are 48 dp`() = runComposeUiTest {
+        setContent { CanvasHarness(listOf(textLayer()), "t1", viewportWidth = 360, viewportHeight = 600) }
+        waitForIdle()
+
+        val shown = visibleLabels()
+        assertTrue(shown.isNotEmpty())
+        for (label in shown + "Ещё действия") {
+            val bounds = onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.width >= 48f && bounds.height >= 48f, "$label bounds $bounds")
+        }
+    }
 }

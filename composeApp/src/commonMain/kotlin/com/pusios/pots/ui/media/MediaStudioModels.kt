@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import com.pusios.pots.media.AudioFlow
 import com.pusios.pots.media.MediaElementKind
+import com.pusios.pots.media.MediaErrorInfo
 import com.pusios.pots.media.MediaProjectElement
 import com.pusios.pots.media.SequenceClip
 import com.pusios.pots.media.SequenceTransition
@@ -229,11 +230,34 @@ enum class CanvasAction {
     Rotate,
     Duplicate,
     Delete,
+
+    /** One step up in the draw order; «Наверх» is [ToTop]. */
     BringForward,
+
+    /** One step down in the draw order; «Вниз» is [ToBottom]. */
     SendBack,
+    ToTop,
+    ToBottom,
     UseAsReference,
     ClearSelection,
 }
+
+/** The layer a delete removed, for the «Элемент удалён» snackbar with «Отменить». */
+@Immutable
+data class DeletedInfo(val layerId: String, val title: String, val token: String)
+
+/** The generation running in the current project session (status row above the dock). */
+@Immutable
+data class ActiveGeneration(val jobId: String, val modelId: String, val startedAtMs: Long)
+
+/** A failed generation of the current session: the §8 card on the canvas (plan §6.4). */
+@Immutable
+data class MediaGenerationErrorUi(
+    val jobId: String,
+    val modelId: String,
+    val info: MediaErrorInfo,
+    val promptPreview: String,
+)
 
 /**
  * The assembly sequence (spec §7): clips in playback order plus one
@@ -301,6 +325,25 @@ internal fun List<CanvasLayer>.toTop(id: String): List<CanvasLayer> = firstOrNul
 
 /** Draw order: the layer [id] goes to the bottom; unknown ids leave the list alone. */
 internal fun List<CanvasLayer>.toBottom(id: String): List<CanvasLayer> = firstOrNull { it.id == id }?.let { layer -> listOf(layer) + filterNot { it.id == id } } ?: this
+
+/**
+ * Draw order: the layer [id] moves by [delta] steps (positive = towards the
+ * top), clamped to the list bounds. An unknown id or a move that would leave
+ * the list is a no-op that returns the same list.
+ */
+internal fun List<CanvasLayer>.movedBy(id: String, delta: Int): List<CanvasLayer> {
+    val from = indexOfFirst { it.id == id }
+    if (from < 0) return this
+    val to = (from + delta).coerceIn(0, lastIndex)
+    if (to == from) return this
+    val next = toMutableList()
+    val layer = next.removeAt(from)
+    next.add(to, layer)
+    return next
+}
+
+/** Places the layer at ([x], [y]) in its own position space, keeping everything else. */
+fun CanvasLayer.withPosition(x: Float, y: Float): CanvasLayer = retransform { it.copy(x = x, y = y) }
 
 // -- Project serialization (spec §12) ----------------------------------------
 

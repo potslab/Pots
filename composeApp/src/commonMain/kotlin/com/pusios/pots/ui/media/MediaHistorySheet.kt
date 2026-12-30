@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -85,7 +86,7 @@ internal fun MediaHistorySheet(
     var showClearDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        MediaHistorySheetBody(
+        MediaHistorySheetContent(
             entries = entries,
             onOpen = onOpen,
             onSave = onSave,
@@ -93,6 +94,7 @@ internal fun MediaHistorySheet(
             onPlaceOnCanvas = onPlaceOnCanvas,
             onDelete = { entry -> pendingDelete = entry },
             onRequestClear = { showClearDialog = true },
+            modifier = Modifier.overlayEscape(onDismiss),
         )
     }
 
@@ -132,11 +134,12 @@ internal fun MediaHistorySheet(
 }
 
 /**
- * The sheet body without the ModalBottomSheet host (an AWT dialog on desktop,
- * cannot run headless) — Compose UI tests render this directly.
+ * The sheet content without the ModalBottomSheet host (an AWT dialog on
+ * desktop cannot run headless) — Compose UI tests and the layout tests of
+ * W9 render it directly inside a sized box.
  */
 @Composable
-internal fun MediaHistorySheetBody(
+internal fun MediaHistorySheetContent(
     entries: List<MediaHistoryEntry>,
     onOpen: (MediaHistoryEntry, Int) -> Unit,
     onSave: (String, Int) -> Unit,
@@ -144,9 +147,10 @@ internal fun MediaHistorySheetBody(
     onPlaceOnCanvas: (String, Int) -> Unit,
     onDelete: (MediaHistoryEntry) -> Unit,
     onRequestClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val rows = remember(entries) { historyRows(entries) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Журнал генераций", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -169,7 +173,9 @@ internal fun MediaHistorySheetBody(
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().height(520.dp),
+                // No fixed 520 dp (plan W9): the sheet's height is the parent's,
+                // and this max keeps the list from pushing the sheet to full screen.
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
             ) {
                 items(rows, key = { it.key }) { row ->
                     HistoryCard(

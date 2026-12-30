@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -36,11 +37,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.pusios.pots.ui.handCursor
 import kotlin.math.roundToInt
@@ -85,6 +92,8 @@ internal fun MediaTextPanel(
     onDone: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Reports the editor field's focus so Back leaves the text editor first (§6.6). */
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -113,7 +122,11 @@ internal fun MediaTextPanel(
                 BasicTextField(
                     value = layer.text,
                     onValueChange = onTextChange,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).focusRequester(focusRequester),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { onTextFieldFocusChanged(it.isFocused) },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     maxLines = 3,
@@ -194,7 +207,7 @@ private fun PanelIcon(
     selected: Boolean = false,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(40.dp).handCursor()) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp).handCursor()) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
@@ -209,29 +222,41 @@ private fun PanelIcon(
 private fun FontSegment(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.handCursor(),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .handCursor()
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            },
         shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            maxLines = 1,
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 
-/** A colour sample of the text ink; the 32 dp box is the tap target. */
+/** A colour sample of the text ink; the 44 dp box is the tap target (plan §7 inv. 6). */
 @Composable
 private fun InkSwatch(argb: Int, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(44.dp)
             .handCursor()
-            .clickable(onClick = onClick),
+            .semantics {
+                contentDescription = "Цвет текста"
+                role = Role.RadioButton
+                this.selected = selected
+            }
+            .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(

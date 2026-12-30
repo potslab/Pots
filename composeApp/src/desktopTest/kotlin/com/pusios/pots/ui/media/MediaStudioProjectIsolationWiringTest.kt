@@ -365,4 +365,29 @@ class MediaStudioProjectIsolationWiringTest {
         assertEquals(1, h.viewModel.elements.value.size, "the restored result lands exactly once")
         assertEquals(MediaHistoryStatus.Success, h.viewModel.historyEntries.value.single().status)
     }
+
+    /** A failed generation of the previous project must not show its card in the new one. */
+    @Test
+    fun failedGenerationOfPreviousProjectDoesNotRaiseACardInNewOne() = runTest(testDispatcher) {
+        val provider = ScriptedJobsProvider(imageCatalog())
+        provider.polls["job-1"] = ArrayDeque(
+            listOf(MediaJobState(jobId = "job-1", status = MediaJobStatus.Fail, failMsg = "сбой провайдера")),
+        )
+        val h = harness(provider)
+        runCurrent()
+
+        h.viewModel.generateImage("кот")
+        runCurrent()
+        advance(3_000)
+        assertTrue(h.viewModel.lastGenerationError.value != null, "the failed request shows its card")
+
+        h.viewModel.newProject()
+        runCurrent()
+        assertNull(h.viewModel.lastGenerationError.value, "the new project starts without the old failure")
+
+        // A tick of the jobs stream in the new project must not bring the old card back.
+        h.viewModel.generateImage("пёс")
+        runCurrent()
+        assertNull(h.viewModel.lastGenerationError.value)
+    }
 }

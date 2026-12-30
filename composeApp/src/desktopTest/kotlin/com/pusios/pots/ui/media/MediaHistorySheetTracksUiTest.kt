@@ -38,7 +38,7 @@ class MediaHistorySheetTracksUiTest {
     fun twoTrackEntryShowsTwoCardsWithVersionMetaLine() = runComposeUiTest {
         setContent {
             MaterialTheme {
-                MediaHistorySheetBody(
+                MediaHistorySheetContent(
                     entries = listOf(twoTrackEntry),
                     onOpen = { _, _ -> },
                     onSave = { _, _ -> },

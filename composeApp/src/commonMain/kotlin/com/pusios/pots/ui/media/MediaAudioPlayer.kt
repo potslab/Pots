@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.pusios.pots.media.decodeAudioToPcm
 import com.pusios.pots.media.peaks
 import com.pusios.pots.readAppStorageBytes
+import com.pusios.pots.ui.handCursor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -162,7 +163,7 @@ internal fun MediaAudioPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = { engine.seek((positionMs - 10_000L).coerceAtLeast(0L)) }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { engine.seek((positionMs - 10_000L).coerceAtLeast(0L)) }, modifier = Modifier.size(44.dp).handCursor()) {
                     Icon(
                         Icons.Filled.FastRewind,
                         contentDescription = "Назад 10 секунд",
@@ -188,7 +189,7 @@ internal fun MediaAudioPlayer(
                         )
                     }
                 }
-                IconButton(onClick = { engine.seek((positionMs + 10_000L).coerceAtMost(durationMs)) }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { engine.seek((positionMs + 10_000L).coerceAtMost(durationMs)) }, modifier = Modifier.size(44.dp).handCursor()) {
                     Icon(
                         Icons.Filled.FastForward,
                         contentDescription = "Вперёд 10 секунд",
@@ -282,7 +283,7 @@ internal fun AudioExtendedControls(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onToggleMute, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onToggleMute, modifier = Modifier.size(44.dp).handCursor()) {
             Icon(
                 if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
                 contentDescription = if (muted) "Включить звук" else "Выключить звук",
@@ -301,7 +302,7 @@ internal fun AudioExtendedControls(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.width(8.dp))
-        IconButton(onClick = onToggleLoop, modifier = Modifier.size(34.dp)) {
+        IconButton(onClick = onToggleLoop, modifier = Modifier.size(44.dp).handCursor()) {
             Icon(
                 Icons.Filled.Repeat,
                 contentDescription = if (looping) "Выключить зацикливание" else "Зациклить",

@@ -210,6 +210,27 @@ class MediaStudioProjectWiringTest {
         assertTrue(viewModel.elements.value.isEmpty())
     }
 
+    /** W7: «Сохранить копию» becomes the open project and the autosave lands in its file. */
+    @Test
+    fun saveCopyBecomesOpenAndAutosavesIntoItsOwnFile() = runTest(testDispatcher) {
+        val viewModel = newViewModel()
+        runCurrent()
+        viewModel.importFromGallery("media/imports/one.png", isVideo = false)
+        assertTrue(viewModel.saveProjectNow())
+        val copy = viewModel.activeProjectId.value
+
+        viewModel.importFromGallery("media/imports/two.png", isVideo = false)
+        advanceTimeBy(2500)
+        runCurrent()
+
+        viewModel.openProject(copy)
+        assertEquals(
+            2,
+            viewModel.elements.value.size,
+            "the autosave must land in the open copy, not in the anonymous snapshot",
+        )
+    }
+
     /** Every network method refuses: the suite must never reach a provider. */
     private class OfflineMediaProvider : MediaProvider {
         override suspend fun listModels(key: String): List<MediaModel> = emptyList()

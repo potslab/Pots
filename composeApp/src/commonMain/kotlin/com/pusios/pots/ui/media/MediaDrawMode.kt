@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,8 +45,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pusios.pots.ui.handCursor
 import kotlin.math.min
 
 /** The pen or the eraser. The eraser removes whole strokes, it never cuts pixels. */
@@ -213,6 +217,10 @@ internal data class DrawSurface(
     val onStroke: (points: List<Offset>, colorArgb: Int, widthPx: Float) -> Unit,
     /** The eraser crossed this point (canvas units). */
     val onErase: (point: Offset) -> Unit,
+    /** Start of an eraser gesture: one undo record for the whole gesture (plan W2). */
+    val onEraseStart: () -> Unit = {},
+    /** End (or system cancellation) of an eraser gesture. */
+    val onEraseEnd: () -> Unit = {},
 )
 
 /**
@@ -290,28 +298,47 @@ internal fun MediaDrawDock(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
                         .semantics { contentDescription = "Готово" }
-                        .clickable(role = Role.Button, onClick = onDone),
+                        .clickable(role = Role.Button, onClick = onDone)
+                        .handCursor(),
                 ) {
-                    Text(
-                        "Готово",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Готово",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/** Ink names for screen readers: the palette is colour-coded, so say which colour it is. */
+internal fun inkColorName(colorArgb: Int): String = when (colorArgb) {
+    0xFFFDD835.toInt() -> "жёлтый"
+    0xFFBB86FC.toInt() -> "фиолетовый"
+    0xFF43D0C8.toInt() -> "бирюзовый"
+    0xFFE53935.toInt() -> "красный"
+    0xFFFFFFFF.toInt() -> "белый"
+    else -> "цвет"
+}
+
 @Composable
 private fun InkSwatch(colorArgb: Int, selected: Boolean, onClick: () -> Unit) {
+    // 44 dp hit box around the 22 dp dot (plan §7 inv. 6, W10).
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .semantics { contentDescription = "Цвет" }
-            .clickable(role = Role.Button, onClick = onClick),
+            .size(44.dp)
+            .handCursor()
+            .semantics {
+                contentDescription = "Цвет: ${inkColorName(colorArgb)}"
+                role = Role.RadioButton
+                this.selected = selected
+            }
+            .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -339,9 +366,14 @@ private fun InkSwatch(colorArgb: Int, selected: Boolean, onClick: () -> Unit) {
 private fun WidthPreset(widthPx: Float, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .semantics { contentDescription = "Толщина ${widthPx.toInt()}" }
-            .clickable(role = Role.Button, onClick = onClick),
+            .size(44.dp)
+            .handCursor()
+            .semantics {
+                contentDescription = "Толщина: ${widthPx.toInt()}"
+                role = Role.RadioButton
+                this.selected = selected
+            }
+            .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -363,7 +395,7 @@ private fun DockIconButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(44.dp).handCursor()) {
         Icon(
             imageVector = icon,
             contentDescription = label,

@@ -21,11 +21,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -60,14 +63,17 @@ internal fun MediaPromptSheet(
     micState: MediaDictationUiState? = null,
     onMicClick: () -> Unit = {},
     onMicCancel: () -> Unit = {},
+    /** Reports text-field focus so Back collapses the keyboard before the overlay (Plan §7 inv. 1). */
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val overLimit = promptLimit != null && prompt.length > promptLimit
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(Modifier.fillMaxWidth().overlayEscape(onDismiss).padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Промпт", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp).handCursor()) {
                     Icon(Icons.Filled.Close, contentDescription = "Свернуть", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -78,6 +84,7 @@ internal fun MediaPromptSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 240.dp)
+                    .onFocusChanged { onTextFieldFocusChanged(it.isFocused) }
                     .semantics { contentDescription = "Расширенный промпт" }
                     .onPreviewKeyEvent { event ->
                         // Desktop: Enter wraps, Ctrl+Enter sends.

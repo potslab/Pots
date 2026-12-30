@@ -65,8 +65,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -344,7 +352,30 @@ private fun LayerRow(
             .then(if (selected) Modifier.border(1.dp, accent.copy(alpha = 0.34f), shape) else Modifier)
             .handCursor()
             .clickable(onClick = onSelect)
-            .semantics { contentDescription = "Слой $title" },
+            .semantics {
+                contentDescription = "Слой $title"
+                role = Role.Button
+                this.selected = selected
+                stateDescription = if (visible) "видим" else "скрыт"
+                customActions = listOf(
+                    CustomAccessibilityAction("Выше") {
+                        if (drawIndex < layerCount - 1) {
+                            onReorder(drawIndex, drawIndex + 1)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    CustomAccessibilityAction("Ниже") {
+                        if (drawIndex > 0) {
+                            onReorder(drawIndex, drawIndex - 1)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                )
+            },
     ) {
         if (selected) {
             Box(
@@ -480,6 +511,7 @@ private fun OpacityRail(
     val railWidth = 44.dp
     val railWidthPx = with(LocalDensity.current) { railWidth.toPx() }
     val accent = MaterialTheme.colorScheme.primary
+    val knobColor = MaterialTheme.colorScheme.surface
     val latest = rememberUpdatedState(value)
     val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     val labelColor = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
@@ -501,7 +533,21 @@ private fun OpacityRail(
                     onChange(opacityAfterDrag(latest.value, dragAmount, railWidthPx))
                 }
             }
-            .semantics { contentDescription = "Прозрачность " + opacityLabel(value) },
+            .semantics {
+                contentDescription = "Прозрачность " + opacityLabel(value)
+                stateDescription = "Прозрачность " + opacityLabel(value)
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
+                customActions = listOf(
+                    CustomAccessibilityAction("Увеличить прозрачность") {
+                        onChange((latest.value + OPACITY_TAP_STEP).coerceAtMost(1f))
+                        true
+                    },
+                    CustomAccessibilityAction("Уменьшить прозрачность") {
+                        onChange((latest.value - OPACITY_TAP_STEP).coerceAtLeast(0f))
+                        true
+                    },
+                )
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -522,7 +568,7 @@ private fun OpacityRail(
                 )
                 val knobRadius = 6.5.dp.toPx()
                 val knobX = (size.width * value.coerceIn(0f, 1f)).coerceIn(knobRadius, size.width - knobRadius)
-                drawCircle(Color.White, knobRadius, Offset(knobX, size.height / 2f))
+                drawCircle(knobColor, knobRadius, Offset(knobX, size.height / 2f))
             }
         }
         Text(
