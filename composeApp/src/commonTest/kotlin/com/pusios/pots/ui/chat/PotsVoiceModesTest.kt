@@ -210,6 +210,32 @@ class PotsVoiceModesTest {
         assertTrue(update.effects.isEmpty())
     }
 
+    /**
+     * Петля, запущенная в обход площадки (assist-жест/QS-плитка), живёт при
+     * `mode == Off`: чип заметки/диктовки обязан сначала закрыть её, иначе
+     * откроется второй микрофон на том же распознавателе.
+     */
+    @Test
+    fun `a loop started off the platform is closed before a chip opens another microphone`() {
+        for (target in listOf(PotsVoiceMode.Note, PotsVoiceMode.Dictation, PotsVoiceMode.HandsFree)) {
+            val transition = potsVoiceSelect(
+                PotsVoiceState(mode = PotsVoiceMode.Off),
+                target,
+                noteAvailable = true,
+                loopActive = true,
+            )
+            assertEquals(target, transition.state.mode, "target $target")
+            assertEquals(
+                listOf(PotsVoiceEffect.CloseMicrophone, PotsVoiceEffect.OpenMicrophone),
+                transition.effects,
+                "target $target",
+            )
+        }
+
+        val idle = potsVoiceSelect(PotsVoiceState(mode = PotsVoiceMode.Off), PotsVoiceMode.Note, noteAvailable = true)
+        assertEquals(listOf(PotsVoiceEffect.OpenMicrophone), idle.effects, "no loop — just open the microphone")
+    }
+
     @Test
     fun `the top-bar button switches a live dictation into the loop and leaves a running loop to its toggle`() {
         assertEquals(PotsVoiceTopBarAction.StopNote, potsVoiceTopBarAction(PotsVoiceMode.Note, manualDictation = false))

@@ -1,5 +1,6 @@
 package com.pusios.pots.ui.chat
 
+import com.pusios.pots.handsfree.HandsFreeController
 import com.pusios.pots.handsfree.HandsFreeStatus
 
 /**
@@ -48,11 +49,17 @@ fun potsVoiceSelect(
     state: PotsVoiceState,
     target: PotsVoiceMode,
     noteAvailable: Boolean,
+    /**
+     * Микрофон уже занят петлёй, запущенной в обход площадки (assist-жест,
+     * QS-плитка): чип её не показывает (`mode == Off`), но закрыть её перед
+     * открытием своего микрофона всё равно нужно.
+     */
+    loopActive: Boolean = false,
 ): PotsVoiceTransition {
     if (target == PotsVoiceMode.Note && !noteAvailable) {
         return PotsVoiceTransition(state, listOf(PotsVoiceEffect.UnavailableNoteRecorder))
     }
-    val closing = if (state.mode == PotsVoiceMode.Off) {
+    val closing = if (state.mode == PotsVoiceMode.Off && !loopActive) {
         emptyList()
     } else {
         listOf(PotsVoiceEffect.CloseMicrophone)
@@ -134,4 +141,37 @@ fun potsVoiceTopBarAction(mode: PotsVoiceMode, manualDictation: Boolean): PotsVo
     mode == PotsVoiceMode.Note -> PotsVoiceTopBarAction.StopNote
     manualDictation -> PotsVoiceTopBarAction.SwitchDictationToHandsFree
     else -> PotsVoiceTopBarAction.None
+}
+
+/**
+ * Освобождает микрофон у фактического владельца перед сменой чипа.
+ *
+ * Исполняет [PotsVoiceEffect.CloseMicrophone] по факту, а не по прошлому чипу:
+ * петля могла быть запущена в обход площадки (assist-жест/QS-плитка) при
+ * `mode == Off`, а ручная диктовка живёт на том же [HandsFreeController], что и
+ * петля, — `isManualMode` отличает её от разговора.
+ *
+ * Переход в другой микрофон ([opening]) — не «конец диктовки»: ручная сессия
+ * гасится через [HandsFreeController.stop] (текст остаётся в поле, отложенный
+ * ответ сбрасывается). Иначе `finishListening()` начал бы говорить отложенный
+ * ответ уже поверх нового владельца (заметки) и хвостом речи увёл бы общий
+ * распознаватель из-под него. Закрытие в Off — штатный конец диктовки: микрофон
+ * свободен, и отложенный ответ звучит.
+ */
+internal fun closePotsVoiceMicrophone(
+    opening: Boolean,
+    handsFree: HandsFreeController,
+    noteRecording: Boolean,
+    stopNote: () -> Unit,
+) {
+    if (noteRecording) {
+        stopNote()
+        return
+    }
+    when {
+        handsFree.isManualMode ->
+            if (opening) handsFree.stop() else handsFree.finishListening()
+
+        handsFree.isActive -> handsFree.stop()
+    }
 }
