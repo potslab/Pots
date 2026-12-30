@@ -113,6 +113,7 @@ internal fun MediaVoiceCloneSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .overlayEscape(onDismiss)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {

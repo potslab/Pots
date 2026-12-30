@@ -531,12 +531,12 @@ fun MediaStudioScreenFull(
             }
 
             // While a text field has focus, its own undo owns Ctrl+Z/Y.
-            undoModifier && !isTextFieldFocused && event.key == Key.Z && event.isShiftPressed -> {
+            undoModifier && !isTextFieldFocused && (event.key == Key.Y || (event.key == Key.Z && event.isShiftPressed)) -> {
                 viewModel.redo()
                 true
             }
 
-            undoModifier && !isTextFieldFocused && (event.key == Key.Z || event.key == Key.Y) -> {
+            undoModifier && !isTextFieldFocused && event.key == Key.Z -> {
                 viewModel.undo()
                 true
             }

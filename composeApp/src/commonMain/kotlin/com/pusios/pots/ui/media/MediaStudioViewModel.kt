@@ -1102,6 +1102,9 @@ class MediaStudioViewModel(
     /** A project boundary: the previous project's jobs stop auto-placing from here on. */
     private fun beginProjectSession() {
         projectEpoch += 1
+        // The failure card belongs to the session that failed: the new project
+        // starts on a clean canvas, and the old failure stays hidden for good.
+        clearGenerationError()
     }
 
     private fun oversizedReferenceIndex(references: List<MediaReference>): Int? = references.indexOfFirst { ref ->

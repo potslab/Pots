@@ -86,7 +86,7 @@ internal fun MediaHistorySheet(
     var showClearDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        MediaHistorySheetBody(
+        MediaHistorySheetContent(
             entries = entries,
             onOpen = onOpen,
             onSave = onSave,
@@ -94,6 +94,7 @@ internal fun MediaHistorySheet(
             onPlaceOnCanvas = onPlaceOnCanvas,
             onDelete = { entry -> pendingDelete = entry },
             onRequestClear = { showClearDialog = true },
+            modifier = Modifier.overlayEscape(onDismiss),
         )
     }
 
@@ -133,11 +134,12 @@ internal fun MediaHistorySheet(
 }
 
 /**
- * The sheet body without the ModalBottomSheet host (an AWT dialog on desktop,
- * cannot run headless) — Compose UI tests render this directly.
+ * The sheet content without the ModalBottomSheet host (an AWT dialog on
+ * desktop cannot run headless) — Compose UI tests and the layout tests of
+ * W9 render it directly inside a sized box.
  */
 @Composable
-internal fun MediaHistorySheetBody(
+internal fun MediaHistorySheetContent(
     entries: List<MediaHistoryEntry>,
     onOpen: (MediaHistoryEntry, Int) -> Unit,
     onSave: (String, Int) -> Unit,
@@ -145,9 +147,10 @@ internal fun MediaHistorySheetBody(
     onPlaceOnCanvas: (String, Int) -> Unit,
     onDelete: (MediaHistoryEntry) -> Unit,
     onRequestClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val rows = remember(entries) { historyRows(entries) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Журнал генераций", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)

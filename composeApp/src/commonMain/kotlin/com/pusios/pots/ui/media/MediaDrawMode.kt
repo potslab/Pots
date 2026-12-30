@@ -317,7 +317,7 @@ internal fun MediaDrawDock(
 }
 
 /** Ink names for screen readers: the palette is colour-coded, so say which colour it is. */
-private fun inkColorName(colorArgb: Int): String = when (colorArgb) {
+internal fun inkColorName(colorArgb: Int): String = when (colorArgb) {
     0xFFFDD835.toInt() -> "жёлтый"
     0xFFBB86FC.toInt() -> "фиолетовый"
     0xFF43D0C8.toInt() -> "бирюзовый"

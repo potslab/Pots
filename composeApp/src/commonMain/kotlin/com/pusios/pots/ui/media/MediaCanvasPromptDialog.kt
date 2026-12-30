@@ -156,7 +156,7 @@ internal fun MediaCanvasPromptDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = Modifier.widthIn(max = 380.dp),
+            modifier = Modifier.widthIn(max = 380.dp).overlayEscape(onDismiss),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,

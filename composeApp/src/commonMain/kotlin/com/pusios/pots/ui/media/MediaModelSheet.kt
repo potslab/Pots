@@ -125,7 +125,7 @@ internal fun MediaModelSheet(
             onDismiss = onDismiss,
             onTextFieldFocusChanged = onTextFieldFocusChanged,
             initialFocusRequester = null,
-            modifier = Modifier.fillMaxHeight(0.85f).navigationBarsPadding(),
+            modifier = Modifier.fillMaxHeight(0.85f).navigationBarsPadding().overlayEscape(onDismiss),
         )
     }
 }

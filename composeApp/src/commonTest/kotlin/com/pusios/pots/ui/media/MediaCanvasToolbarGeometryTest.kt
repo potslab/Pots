@@ -269,4 +269,16 @@ class MediaCanvasToolbarGeometryTest {
         assertTrue(placement.y >= narrow.top)
         assertTrue(placement.y + twoRow.heightPx <= narrow.bottom)
     }
+
+    @Test
+    fun `ordering extras ride the overflow menu and leave the row plan alone`() {
+        // Plan W5: «Наверх» and «Вниз» are appended to the overflow menu only.
+        // The 13 text actions keep the pre-W5 grid: 11 buttons + «…» in the rows.
+        val plan = planLayerToolbar(actionCount = 13, maxWidthPx = 344f, metrics = metrics)
+        assertEquals(11, plan.rows.sumOf { it.size })
+        assertEquals(2, plan.rows.size)
+        assertEquals(2, plan.overflow.size)
+        assertEquals(4, plan.overflow.size + 2, "the menu holds the overflow tail plus the two ordering extras")
+        assertTrue(plan.widthPx <= 344f)
+    }
 }

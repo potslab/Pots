@@ -114,7 +114,7 @@ internal fun MediaProjectSheet(
             onDismiss = onDismiss,
             isFileOpRunning = isFileOpRunning,
             onTextFieldFocusChanged = onTextFieldFocusChanged,
-            modifier = Modifier.fillMaxHeight(0.85f).navigationBarsPadding(),
+            modifier = Modifier.fillMaxHeight(0.85f).navigationBarsPadding().overlayEscape(onDismiss),
         )
     }
 }

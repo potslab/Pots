@@ -1,6 +1,6 @@
 # Media Studio
 
-**Last verified:** 2026-12-29
+**Last verified:** 2026-12-30
 
 Media Studio is the in-app creative surface for generating and editing images, video and audio with the currently active cloud media provider (PlusVibeAPI first). The main chat top bar switches to it: the media icon opens the studio, and while the studio is open the same slot shows a chat icon that returns to chat. The studio takes over the chat area. While it is open, the chat input is hidden: the studio has its own single prompt field in the dock. Speech output, if on, announces “генерация готова” in Russian when a job finishes.
 
@@ -237,7 +237,7 @@ The send goes to the **image** model, whatever mode the studio is in: the screen
 - **Model sheet.** Lazy list with a search field over id, display name, note and task, grouped by kind/flow, 85 % height; changing a model resets its parameters and says so in a snackbar. Human model names come from `modelDisplayName` (`gpt-image-2` → «GPT Image 2»).
 - **Projects.** The sheet lists saved projects with a cover thumbnail, an «Открыт» badge and a per-row menu: duplicate, rename (max 80 chars), export, delete (with confirmation); «+» asks before discarding a non-empty canvas; «Сохранить копию» creates a new project id (`<name> (копия)`).
 - **Files.** Every export (element to gallery, canvas PNG, project `.potsproj`) goes through a suspending `fileSaver` seam injected into `MediaStudioViewModel`; tests replace it with an in-memory collector and never touch the disk.
-- **Generation status.** While a generation of this session runs, a status row above the dock shows the model, the elapsed time and a «Журнал» link; the running layer is a skeleton with «Создаю: <модель>…». A failed generation shows a card with title, cause, category, prompt preview and «Повторить» / «Другая модель» / «Скрыть».
+- **Generation status.** While a generation of this session runs, a status row above the dock shows the model, the elapsed time and a «Журнал» link; the running layer is a skeleton with «Создаю: <модель>…». A failed generation shows a card with title, cause, category, prompt preview and «Повторить» / «Другая модель» / «Скрыть». «Скрыть» remembers the journal id, so the same job's next status tick never brings the card back, and a new request or a project switch clears it for good.
 
 ## Key Files
 

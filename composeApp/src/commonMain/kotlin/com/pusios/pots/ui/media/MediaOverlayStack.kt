@@ -1,5 +1,29 @@
 package com.pusios.pots.ui.media
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+
+/**
+ * Desktop: Escape inside a sheet or dialog closes that overlay.
+ *
+ * The sheet lives in its own popup root, and the screen's root key handler
+ * sits in the window's root — once a sheet holds focus, keys never reach it.
+ * Each host wraps its content with this modifier, so Escape there is the same
+ * «close only the top frame» as Back (plan §6.1, W1).
+ */
+internal fun Modifier.overlayEscape(onClose: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+        onClose()
+        true
+    } else {
+        false
+    }
+}
+
 /**
  * The modal surfaces of the studio. One enum, one stack: every modal overlay
  * (sheet, dialog, full-screen editor, lightbox) is an entry of [MediaOverlayStack],
